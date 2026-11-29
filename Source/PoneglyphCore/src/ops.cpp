@@ -8,7 +8,7 @@
 #include <algorithm>
 namespace pg {
 const char* proxyKindText(ProxyKind k){
-    switch(k){ case ProxyKind::None: return "none"; case ProxyKind::Poneglyph: return "Poneglyph"; case ProxyKind::NovaFix: return "NovaFix";
+    switch(k){ case ProxyKind::None: return "none"; case ProxyKind::Poneglyph: return "Poneglyph";
     case ProxyKind::Dxvk: return "DXVK"; case ProxyKind::Other: return "unknown/other"; default: return "unreadable"; } }
 static bool contains(const std::string& hay,const std::string& needle){ return hay.find(needle)!=std::string::npos; }
 ProxyKind classifyD3D9(const fs::path& dll){
@@ -16,7 +16,6 @@ ProxyKind classifyD3D9(const fs::path& dll){
     std::ifstream f(dll,std::ios::binary); if(!f) return ProxyKind::Unreadable;
     std::string d((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());
     if(contains(d,"PONEGLYPH_ENGINE_ID_7A3F")) return ProxyKind::Poneglyph;
-    if(contains(d,"NovaFix")||contains(d,"NOVAFIX")) return ProxyKind::NovaFix;
     if(contains(d,"dxvk")||contains(d,"DXVK")) return ProxyKind::Dxvk;
     return ProxyKind::Other;
 }
@@ -53,7 +52,7 @@ OpResult installEngine(const ProfilePaths& pp,GameId game,const fs::path& engine
     // 3 existing?
     ProxyKind k=classifyD3D9(target);
     log.log(LogLevel::Info,"installEngine: existing d3d9.dll kind=%s",proxyKindText(k));
-    if((k==ProxyKind::NovaFix||k==ProxyKind::Dxvk||k==ProxyKind::Other)&&!opt.replaceForeignProxy){
+    if((k==ProxyKind::Dxvk||k==ProxyKind::Other)&&!opt.replaceForeignProxy){
         r.message=std::string("A ")+proxyKindText(k)+" d3d9.dll is already installed in this game folder. Two Direct3D 9 proxies cannot run together. "
                   "Poneglyph did NOT change anything. If you want to switch, choose 'Replace with backup' - your current file will be saved and can be restored."; return r; }
     if(k==ProxyKind::Unreadable){ r.message="The existing d3d9.dll could not be read. Nothing changed."; return r; }

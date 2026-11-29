@@ -17,8 +17,8 @@ B. SELECT A GAME (start with Final Fantasy XIII-2, or whichever you play)
  6. Memory (4 GB) page > "Check Status": it should say whether the 4 GB flag is ON or OFF.  (Do not press Enable yet.)
 
 C. INSTALL THE ENGINE
- 7. Home > "2. Install Poneglyph". If you use NovaFix, it will ask before replacing - answer Yes only if you accept that
-    (your NovaFix d3d9.dll is saved in <game folder>\.Poneglyph\Backups and can be restored with "Uninstall Poneglyph (undo)").
+ 7. Home > "2. Install Poneglyph". If another d3d9.dll is already installed, it will ask before replacing - answer Yes only if you accept that
+    (your existing d3d9.dll is saved in <game folder>\.Poneglyph\Backups and can be restored with "Uninstall Poneglyph (undo)").
  8. CHECK: a message says installed and verified. A folder "Poneglyph" now exists next to the game's exe.
 
 D. START THE GAME

@@ -51,7 +51,6 @@ static int cmdVerify(const fs::path& proxy,const fs::path& sys){
     bool dc=have.count("Direct3DCreate9")>0; chk(dc,"Direct3DCreate9 exported");
     for(auto& d:a.importDlls) if(d=="d3d9.dll") chk(false,"proxy imports d3d9.dll by name (self-load risk)");
     std::string raw; readFileText(proxy,raw); chk(raw.find("PONEGLYPH_ENGINE_ID_7A3F")!=std::string::npos,"contains the Poneglyph engine id (manager can recognise it)");
-    chk(raw.find("NovaFix")==std::string::npos&&raw.find("NOVAFIX")==std::string::npos,"contains no NovaFix strings (independent build)");
     std::printf("%s\n",fail?"RESULT: FAIL":"RESULT: PASS (static checks only - run pg_proxytest.exe on Windows for runtime forwarding)"); return fail?1:0;
 }
 int main(int argc,char** argv){

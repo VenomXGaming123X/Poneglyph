@@ -8,11 +8,11 @@
 #include "poneglyph/games.hpp"
 #include "poneglyph/log.hpp"
 namespace pg {
-enum class ProxyKind { None, Poneglyph, NovaFix, Dxvk, Other, Unreadable };
+enum class ProxyKind { None, Poneglyph, Dxvk, Other, Unreadable };
 const char* proxyKindText(ProxyKind k);
 ProxyKind classifyD3D9(const std::filesystem::path& dll);
 struct OpResult { bool ok=false; std::string message; std::vector<std::string> changed; };
-struct InstallOptions { bool replaceForeignProxy=false; /* NovaFix/other: only with explicit user consent */ };
+struct InstallOptions { bool replaceForeignProxy=false; /* another d3d9 proxy: only with explicit user consent */ };
 // 'engineDll' = the Poneglyph d3d9.dll build to install (must be x86 + export Direct3DCreate9).
 OpResult installEngine(const ProfilePaths& pp,GameId game,const std::filesystem::path& engineDll,const InstallOptions& opt,Logger& log);
 OpResult uninstallEngine(const ProfilePaths& pp,Logger& log);   // restores the previous d3d9.dll if we backed one up

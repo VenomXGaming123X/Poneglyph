@@ -21,7 +21,7 @@ One mod loader for all three games: loads .asi/.dll add-ons in a safe order, bac
 Extract anywhere, run Poneglyph.exe, choose the game's executable, press Install Poneglyph Engine. Full steps in Read_Me.txt.
 
 [size=5][b]Compatibility[/b][/size]
-Only one Direct3D 9 proxy can be installed per game. If NovaFix or another d3d9.dll exists, Poneglyph asks first, backs it up, and can restore it.
+Only one Direct3D 9 proxy can be installed per game. If another d3d9.dll already exists, Poneglyph asks first, backs it up, and can restore it.
 
 [size=5][b]Not included in 1.0[/b][/size]
 In-game overlay, per-callback add-on profiling, renderer/shader replacement, game-specific memory patches.

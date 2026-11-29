@@ -40,6 +40,8 @@ std::string buildReport(const ReportInput& in){
     if(in.samples.empty()) o+=" (no samples recorded)\n"; else {
         double cs=0,cm=0; uint64_t wm=0,ws=0; for(auto& s:in.samples){ cs+=s.cpuPct; cm=std::max(cm,s.cpuPct); wm=std::max(wm,s.workingSetBytes); ws+=s.workingSetBytes; }
         std::snprintf(b,sizeof b," samples=%zu  CPU avg %.1f%%  max %.1f%%   Working set avg %s  peak %s\n",in.samples.size(),cs/(double)in.samples.size(),cm,formatBytes(ws/in.samples.size()).c_str(),formatBytes(wm).c_str()); o+=b; }
+    if(!in.exitDiagnosis.empty()) o+="\nLAST GAME EXIT\n "+in.exitDiagnosis+"\n";
+    if(in.hangEvents>0){ std::snprintf(b,sizeof b," The game window stopped responding for 10 seconds or more %d time(s) while it was monitored.\n",in.hangEvents); o+="\nHANGS\n"+std::string(b); }
     o+="\nFRAME PERFORMANCE (Level 2)\n";
     if(!in.haveFrames) o+=" No measured frame data. Poneglyph does not invent FPS values; enable 'Frame statistics' in Settings and play a session.\n";
     else { auto& f=in.frames; std::snprintf(b,sizeof b," frames=%zu  avg %.1f FPS (%.2f ms)  median %.2f ms  p95 %.2f  p99 %.2f  max %.2f ms  1%% low %.1f FPS  0.1%% low %.1f FPS  spikes %zu\n",f.frames,f.fps,f.avgMs,f.p50,f.p95,f.p99,f.maxMs,f.low1Fps,f.low01Fps,f.spikes); o+=b; }

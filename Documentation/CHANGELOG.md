@@ -5,3 +5,13 @@ safe ZIP install, LAA flag patcher with backup/restore, process monitor, optiona
 ## Update 8
 Removed every reference to other tools' names from code, comments and documents Also removed documents that are not part of Poneglyph itself (old archive listing, third-party study notes, package-comparison notes, feature comparison). (no behaviour change: another d3d9.dll is still detected, backed up only with consent, and restorable).
 Note: Update 7 features (Play button, info box, solid dropdowns, graphics-engine choice) and the newest diagnostics are written but not yet built or run on Windows.
+## Update 9
+- Fonts: each embedded font is now registered with a logged result; if Windows does not show it, a private copy is saved under %APPDATA%\Poneglyph\Fonts and registered from there. manager.log shows the outcome for every font.
+- New optional setting "Explain how the game ended" (on by default): after a game started with Play ends, Poneglyph explains the exit code, session length, what Windows recorded (crash, freeze and graphics-driver reset events) and what the engine log shows. It does not poll or sample while the game runs.
+- New optional setting "Hide in tray while playing" (off by default): Poneglyph rests in the system tray while the game runs and shows itself again when the game ends. A hidden Poneglyph runs no timers.
+- Lag is not guessed after the fact; the summary points to Frame statistics for real numbers.
+## Update 10
+- Home: while a game started with Play is running, the next-step box says "Now playing", names the game, shows when it started and which graphics engine it is using. It goes back to normal when the game ends.
+- Game Options: new "What is active" block at the top (last game start, graphics engine actually used - DXVK or Windows Direct3D 9, the 20-second DXVK check, automatic fallback, add-on loading). It reads the engine's own log once when you open the page, and once about 6 seconds after Play. Nothing runs or polls while you play.
+- Includes everything from Update 9 (font registration fix, optional tray, quiet exit watcher, "how the game ended" summary).
+

@@ -18,6 +18,7 @@
 #include <uxtheme.h>
 #include <richedit.h>
 #include <dbt.h>
+#include <winevt.h>
 #include <dwmapi.h>
 #include <windowsx.h>
 #include <functional>
@@ -39,6 +40,7 @@
 #include "poneglyph/report.hpp"
 #include "poneglyph/sha256.hpp"
 #include "poneglyph/launchopts.hpp"
+#include "poneglyph/diagnose.hpp"
 #include "controllers.hpp"
 #define PG_MANAGER_VERSION "1.1.0"
 using namespace pg;
@@ -60,7 +62,7 @@ enum { B_CHOOSE_EXE=200,B_SEARCH_DIR,B_INSTALL_ENGINE,B_REMOVE_ENGINE,B_LAUNCH,B
        T_ENABLED,T_LOADADDONS,T_FRAMESTATS,C_SUMMARY,C_LOGLEVEL,C_THEME,B_SAVE_SETTINGS,
        B_README,B_OPEN_LOGS,B_SUPPORT,
        H_VOICE,O_FULLSCREEN,O_VOICEJP,O_DECIDE,C_RES,C_MSAA,C_SHADOW,B_OPT_SAVE,ID_MEMCARD,
-       C_FONT,C_FSIZE,T_BOLD,T_WELCOME,ID_HERO,ID_HOMEVIEW,C_RENDERER,ID_QUICKPLAY };
+       C_FONT,C_FSIZE,T_BOLD,T_WELCOME,ID_HERO,ID_HOMEVIEW,C_RENDERER,ID_QUICKPLAY,T_TRAY,T_EXPLAIN };
 #define WM_APP_DONE (WM_APP+1)
 struct Page { std::vector<HWND> buttons; HWND main=nullptr, second=nullptr, card=nullptr; };
 static HINSTANCE g_inst; static HWND g_hwnd, g_status, g_progress; static Page g_pages[PG_COUNT];
@@ -68,7 +70,7 @@ static int g_page=PG_HOME, g_theme=0, g_cur=0, g_dpi=96; static HFONT g_fBody,g_
 static int g_laaState=-1; static LaunchOptions g_opt; static std::vector<ControllerInfo> g_ctl;
 static const wchar_t* kFontNames[5]={L"Inter",L"Exo 2",L"Rajdhani",L"Chakra Petch",L"Nunito"};
 static const wchar_t* kSizeNames[4]={L"Small",L"Medium",L"Large",L"Extra large"}; static const int kSizeTenths[4]={90,100,110,130};
-static int g_fontIdx=0,g_sizeIdx=1,g_hover=0,g_capHover=0,g_homeScroll=0; static bool g_bold=false,g_welcome=true,g_helpOpen=false; static RECT g_helpRect{}; static int g_renderMode=0;
+static int g_fontIdx=0,g_sizeIdx=1,g_hover=0,g_capHover=0,g_homeScroll=0; static bool g_bold=false,g_welcome=true,g_helpOpen=false; static RECT g_helpRect{}; static int g_renderMode=0; static std::string g_exitText; static bool g_trayOpt=false,g_explainOpt=true; static bool g_running=false; static std::string g_runInfo,g_runName,g_runSince,g_runStamp; static HangTracker g_hang; static uint64_t g_lastWS=0,g_lastPriv=0;
 static HBRUSH g_brBg,g_brSide,g_brEdit; static std::map<int,bool> g_toggle; static int g_summarySecs=10, g_logLevel=2;
 static Logger g_mlog, g_oplog; static std::mutex g_mx; static bool g_busy=false;
 struct Profile { GameId id; fs::path exe; };
@@ -117,15 +119,23 @@ static void RunAsync(const std::string& msg,std::function<void()> work,std::func
 }
 // ------------------------------------------------------------------ settings persistence
 static void LoadManagerSettings(){
-    IniFile i; i.load(appDataDir()/"manager.ini"); g_theme=std::clamp(i.getInt("UI","Theme",0),0,kThemeCount-1); g_cur=std::clamp(i.getInt("UI","Profile",0),0,2); g_fontIdx=std::clamp(i.getInt("UI","Font",0),0,4); g_sizeIdx=std::clamp(i.getInt("UI","Size",1),0,3); g_bold=i.getBool("UI","Bold",false); g_welcome=i.getBool("UI","Welcome",true);
+    IniFile i; i.load(appDataDir()/"manager.ini"); g_theme=std::clamp(i.getInt("UI","Theme",0),0,kThemeCount-1); g_cur=std::clamp(i.getInt("UI","Profile",0),0,2); g_fontIdx=std::clamp(i.getInt("UI","Font",0),0,4); g_sizeIdx=std::clamp(i.getInt("UI","Size",1),0,3); g_bold=i.getBool("UI","Bold",false); g_welcome=i.getBool("UI","Welcome",true); g_trayOpt=i.getBool("UI","TrayWhilePlaying",false); g_explainOpt=i.getBool("UI","ExplainExit",true);
     for(auto& p:g_prof){ auto gi=gameInfo(p.id); auto e=i.get(std::string("Game.")+gi->key,"Exe"); if(!e.empty()) p.exe=pathFromUtf8(e); }
 }
 static void SaveManagerSettings(){
-    IniFile i; i.setInt("UI","Theme",g_theme); i.setInt("UI","Profile",g_cur); i.setInt("UI","Font",g_fontIdx); i.setInt("UI","Size",g_sizeIdx); i.setBool("UI","Bold",g_bold); i.setBool("UI","Welcome",g_welcome);
+    IniFile i; i.setInt("UI","Theme",g_theme); i.setInt("UI","Profile",g_cur); i.setInt("UI","Font",g_fontIdx); i.setInt("UI","Size",g_sizeIdx); i.setBool("UI","Bold",g_bold); i.setBool("UI","Welcome",g_welcome); i.setBool("UI","TrayWhilePlaying",g_trayOpt); i.setBool("UI","ExplainExit",g_explainOpt);
     for(auto& p:g_prof){ auto gi=gameInfo(p.id); if(!p.exe.empty()) i.set(std::string("Game.")+gi->key,"Exe",pathToUtf8(p.exe)); }
     i.save(appDataDir()/"manager.ini");
 }
 // ------------------------------------------------------------------ status computation (plain language)
+static std::string RuntimeStatus(GameId g){
+    wchar_t p[MAX_PATH]; UINT n=GetSystemWow64DirectoryW(p,MAX_PATH); if(!n||n>=MAX_PATH) n=GetSystemDirectoryW(p,MAX_PATH); if(!n||n>=MAX_PATH) return "Could not check.";
+    std::error_code ec; fs::path d=p; bool dx=fs::exists(d/L"d3dx9_43.dll",ec);   // all three game programs import d3dx9_43.dll (verified in their import tables)
+    std::string t=dx?"DirectX 9 runtime (d3dx9_43.dll): found.":"DirectX 9 runtime (d3dx9_43.dll): NOT found - the game needs it and Poneglyph does not install it.";
+    if(g==GameId::LR){ bool a=fs::exists(d/L"msvcr100.dll",ec), b=fs::exists(d/L"msvcp100.dll",ec); t+=(a&&b)?" Visual C++ 2010 runtime (msvcr100/msvcp100): found.":" Visual C++ 2010 32-bit runtime (msvcr100/msvcp100): NOT found - this game needs it."; }
+    else t+=" This game's program file does not list a Visual C++ runtime.";
+    return t;
+}
 struct HomeStep { std::string title, pill, desc; int kind=2; };   // kind: 0 done, 1 to do, 2 waiting, 3 needs you
 struct HomeModel { std::string kicker, title, desc, label; HomeStep steps[3]; std::vector<std::pair<std::string,std::string>> chips; };
 static HomeModel g_home;
@@ -143,7 +153,7 @@ static void ComputeHomeModel(){
     ProxyKind k=classifyD3D9(pp.gameDir/"d3d9.dll"); IniFile cfg; cfg.load(pp.config); bool enabled=cfg.getBool("General","Enabled",true);
     ScanOptions so; so.game=g_prof[g_cur].id; auto all=scanAddons(pp.addons,cfg,so); int ready=0,dis=0,bad=0; for(auto& a:all){ if(a.status==AddonStatus::Ready) ready++; else if(a.status==AddonStatus::Disabled) dis++; else bad++; }
     auto recs=readLoadStatus(pp.status); IniFile st; bool started=st.load(pp.status)&&st.has("Engine","Written"); bool failed=false; for(auto& r:recs) if(r.result=="Failed") failed=true;
-    bool foreign=(k==ProxyKind::NovaFix||k==ProxyKind::Dxvk||k==ProxyKind::Other); bool outdated=false;
+    bool foreign=(k==ProxyKind::Dxvk||k==ProxyKind::Other); bool outdated=false;
     if(k==ProxyKind::Poneglyph){ std::string hi,hb; if(Sha256::ofFile(pp.gameDir/"d3d9.dll",hi)&&Sha256::ofFile(exeDir()/"Engine"/"d3d9.dll",hb)&&hi!=hb) outdated=true; }
     setStep(0,"Find your game",0,"Found and checked: "+pathToUtf8(g_prof[g_cur].exe));
     if(k==ProxyKind::None){ g_nextStep=B_INSTALL_ENGINE; m.label="Next: Install Poneglyph"; m.title="Install Poneglyph"; m.desc="It saves a safe copy of anything it replaces, and you can undo it any time.";
@@ -153,6 +163,7 @@ static void ComputeHomeModel(){
     else if(outdated){ g_nextStep=B_INSTALL_ENGINE; m.label="A Poneglyph update is ready"; m.title="Update Poneglyph"; m.desc="A newer Poneglyph engine came with this download. Your settings and mods stay as they are.";
         setStep(1,"Install Poneglyph",3,"Press Install Poneglyph to update it. It takes a second."); setStep(2,"Play the game",2,"Waiting for step 2."); }
     else { g_nextStep=B_LAUNCH; m.label=enabled?((failed||bad)?"One thing needs your attention":"Everything looks good"):"Poneglyph is switched off"; m.title="Play the Game"; m.desc=enabled?((failed||bad)?"Poneglyph is installed. Open the Add-ons page to see what needs attention.":"Poneglyph is installed and ready."):"Poneglyph is installed but switched off in Settings.";
+        if(g_running){ m.kicker="Now playing"; m.label="Game is running"; m.title="Running now: "+g_runName; m.desc="Started "+g_runSince+". Graphics engine: "+g_runInfo+". Poneglyph is resting and does nothing while you play."; }
         setStep(1,"Install Poneglyph",0,std::string("Installed")+(enabled?".":", but switched OFF in Settings.")); setStep(2,"Play the game",1,"Press Play the Game, or start it from Steam as usual."); }
     g_ctl=DetectControllers(); std::string cl; for(auto& c:g_ctl) cl+=(cl.empty()?"":", ")+c.name;
     m.chips.push_back({"4 GB memory setting",chk.pe.laa?"On - the game may use up to 4 GB":"Off - turn it on in Memory (4 GB)"});
@@ -160,6 +171,8 @@ static void ComputeHomeModel(){
     m.chips.push_back({"Controllers",g_ctl.empty()?"None found - plug yours in BEFORE you start the game":cl});
     m.chips.push_back({"Last game start",started?(st.get("Engine","Written")+(recs.empty()?" - ran fine, no mods to load":"")):"None yet"});
     { std::string cm=toLower(cfg.get("Renderer","Mode","system"))=="dxvk"?"dxvk":"system", used=st.get("Engine","Renderer"); std::string txt=cm=="dxvk"?"DXVK (Vulkan)":"Windows Direct3D 9 (default)"; if(started&&!used.empty()&&used!=cm) txt+=" - last start used "+std::string(used=="dxvk"?"DXVK":"Windows")+" instead"; m.chips.push_back({"Graphics engine",txt}); }
+    { std::string perr; bool w1=canWriteDirectory(pp.gameDir,perr); std::string pt=w1?"Poneglyph can write to the game folder.":("Poneglyph can NOT write to the game folder: "+perr); if(isProtectedInstallPath(pp.gameDir)) pt+=" The game is inside 'Program Files', which Windows protects, so installing may fail unless the game is moved or Poneglyph is run as administrator."; m.chips.push_back({"Folder permissions",pt}); }
+    m.chips.push_back({"Required runtimes",RuntimeStatus(g_prof[g_cur].id)});
     m.chips.push_back({"Safety copies",pathToUtf8(pp.backups)}); m.chips.push_back({"Log files",pathToUtf8(pp.logs)});
     if(!migNote.empty()) m.chips.push_back({"Folders",migNote}); if(g_mon.h) m.chips.push_back({"Game is running","Changes work after you restart the game"});
     g_home=m;
@@ -234,7 +247,7 @@ static void InstallEngine(){
     if(g_mon.h){ Msg("The game is running","Please close the game first, then press this button again."); return; }
     fs::path eng=exeDir()/"Engine"/"d3d9.dll"; std::error_code ec; if(!fs::exists(eng,ec)){ Msg("A Poneglyph file is missing","Poneglyph's own file  Engine\\d3d9.dll  is not next to Poneglyph.exe.\n\nPlease unzip the WHOLE Poneglyph download again (all files together, in one folder) and try again.\n\nLooked here: "+pathToUtf8(eng),MB_ICONERROR); return; }
     auto pp=curPaths(); InstallOptions io; ProxyKind k=classifyD3D9(pp.gameDir/"d3d9.dll");
-    if(k==ProxyKind::NovaFix||k==ProxyKind::Dxvk||k==ProxyKind::Other){
+    if(k==ProxyKind::Dxvk||k==ProxyKind::Other){
         if(!Ask("Another helper file is already installed",std::string("This game already has a file named d3d9.dll made by: ")+proxyKindText(k)+".\n\nWHY THIS MATTERS\nOnly one such file can work at a time.\n\nIF YOU PRESS YES\nYour current file is copied to a safe backup folder first (and checked to be an exact copy). Then Poneglyph is installed.\n\nHOW TO UNDO\nPress 'Uninstall Poneglyph (undo)' and your old file comes back.\n\nInstall Poneglyph anyway?")) return;
         io.replaceForeignProxy=true; }
     auto res=installEngine(pp,g_prof[g_cur].id,eng,io,g_oplog);
@@ -260,6 +273,86 @@ static DWORD LaunchGame(){
     if(!CreateProcessW(exe.c_str(),&cmd[0],nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&si,&pi)){ Msg("Could not start the game","Windows error "+std::to_string(GetLastError())+".\n\nSome Steam editions must be started through Steam. Start the game from Steam; Poneglyph still loads because it sits next to the game's executable.",MB_ICONWARNING); return 0; }
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess); g_mlog.log(LogLevel::Info,"launched %s pid %lu",U(exe).c_str(),pi.dwProcessId); SetStatus("Game started."); return pi.dwProcessId;
 }
+// ------------------------------------------------------------------ quiet game watcher (no polling) + tray + "what happened" summary
+static void ShowPage(int p); static void ShowOptionsText();
+enum { WM_APP_GAMEEXIT=WM_APP+3, WM_APP_TRAY=WM_APP+4 };
+struct Watch { HANDLE proc=nullptr, wait=nullptr; std::wstring exeName; fs::path engineLog; bool hidden=false; } g_watch;
+static VOID CALLBACK WatchCb(PVOID,BOOLEAN){ if(g_hwnd) PostMessageW(g_hwnd,WM_APP_GAMEEXIT,0,0); }   // Windows wakes us only when the game process ends
+static void WatchStop(){ if(g_watch.wait){ UnregisterWaitEx(g_watch.wait,INVALID_HANDLE_VALUE); g_watch.wait=nullptr; } if(g_watch.proc){ CloseHandle(g_watch.proc); g_watch.proc=nullptr; } }
+static void TrayRemove(){ NOTIFYICONDATAW n{}; n.cbSize=sizeof n; n.hWnd=g_hwnd; n.uID=1; Shell_NotifyIconW(NIM_DELETE,&n); }
+static void TrayShow(){ TrayRemove(); ShowWindow(g_hwnd,SW_SHOW); ShowWindow(g_hwnd,SW_RESTORE); SetForegroundWindow(g_hwnd); g_watch.hidden=false; }
+static void TrayHide(){ NOTIFYICONDATAW n{}; n.cbSize=sizeof n; n.hWnd=g_hwnd; n.uID=1; n.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP; n.uCallbackMessage=WM_APP_TRAY;
+    n.hIcon=(HICON)GetClassLongPtrW(g_hwnd,GCLP_HICONSM); if(!n.hIcon) n.hIcon=(HICON)GetClassLongPtrW(g_hwnd,GCLP_HICON); if(!n.hIcon) n.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
+    wcscpy_s(n.szTip,L"Poneglyph - resting quietly while the game runs"); if(!Shell_NotifyIconW(NIM_ADD,&n)) return; ShowWindow(g_hwnd,SW_HIDE); g_watch.hidden=true; }
+static FILETIME ShiftFt(FILETIME ft,int secs){ ULARGE_INTEGER u; u.LowPart=ft.dwLowDateTime; u.HighPart=ft.dwHighDateTime; LONGLONG q=(LONGLONG)u.QuadPart+(LONGLONG)secs*10000000LL; u.QuadPart=(ULONGLONG)q; FILETIME r; r.dwLowDateTime=u.LowPart; r.dwHighDateTime=u.HighPart; return r; }
+static std::wstring IsoUtc(FILETIME ft,int secs){ FILETIME f=ShiftFt(ft,secs); SYSTEMTIME st{}; FileTimeToSystemTime(&f,&st); wchar_t b[40]; swprintf(b,40,L"%04d-%02d-%02dT%02d:%02d:%02d.000Z",(int)st.wYear,(int)st.wMonth,(int)st.wDay,(int)st.wHour,(int)st.wMinute,(int)st.wSecond); return b; }
+static std::string LocalStamp(FILETIME ft,int secs){ FILETIME f=ShiftFt(ft,secs),fl{}; SYSTEMTIME st{}; FileTimeToLocalFileTime(&f,&fl); FileTimeToSystemTime(&fl,&st); char b[40]; snprintf(b,sizeof b,"%04d-%02d-%02d %02d:%02d:%02d",(int)st.wYear,(int)st.wMonth,(int)st.wDay,(int)st.wHour,(int)st.wMinute,(int)st.wSecond); return b; }
+static int CountEvents(const wchar_t* channel,const std::wstring& xp){
+    EVT_HANDLE q=EvtQuery(nullptr,channel,xp.c_str(),EvtQueryChannelPath|EvtQueryReverseDirection); if(!q) return 0;
+    int n=0; EVT_HANDLE ev[16]; DWORD got=0; while(n<200&&EvtNext(q,16,ev,1500,0,&got)){ n+=(int)got; for(DWORD i=0;i<got;i++) EvtClose(ev[i]); }
+    EvtClose(q); return n; }
+struct EngNotes { bool found=false, goodbye=false, recovery=false; };
+static EngNotes ReadEngineNotes(const fs::path& p,const std::string& minStamp){
+    EngNotes r; std::ifstream f(p,std::ios::binary); if(!f) return r; f.seekg(0,std::ios::end); long long sz=(long long)f.tellg(); long long from=std::max(0LL,sz-65536); f.seekg(from);
+    std::string s((size_t)(sz-from),'\0'); f.read(&s[0],(std::streamsize)s.size()); size_t k=s.rfind("starting in"); if(k==std::string::npos) return r;
+    size_t ls=s.rfind('[',k); if(ls==std::string::npos||ls+20>s.size()) return r; if(s.substr(ls+1,19)<minStamp) return r;   // that start belongs to an older session
+    std::string t=s.substr(k); r.found=true; r.goodbye=t.find("shutdown")!=std::string::npos; r.recovery=t.find("RECOVERY")!=std::string::npos; return r; }
+struct EngInfo { bool found=false, ended=false, dxvk=false, sys=false, rec=false, health=false, addonsOff=false; std::string stamp; };
+static EngInfo ReadEngineInfo(const fs::path& p,const std::string& minStamp){
+    EngInfo r; std::ifstream f(p,std::ios::binary); if(!f) return r; f.seekg(0,std::ios::end); long long sz=(long long)f.tellg(); long long from=std::max(0LL,sz-65536); f.seekg(from);
+    std::string s((size_t)(sz-from),'\0'); f.read(&s[0],(std::streamsize)s.size()); size_t k=s.rfind("starting in"); if(k==std::string::npos) return r;
+    size_t ls=s.rfind('[',k); if(ls==std::string::npos||ls+20>s.size()) return r; r.stamp=s.substr(ls+1,19); if(!minStamp.empty()&&r.stamp<minStamp) return r;
+    std::string t=s.substr(k); r.found=true; r.ended=t.find("shutdown")!=std::string::npos; r.dxvk=t.find("Forwarding to DXVK")!=std::string::npos||t.find("Chained to DXVK")!=std::string::npos;
+    r.sys=t.find("Forwarding to the genuine Windows d3d9.dll")!=std::string::npos; r.rec=t.find("RECOVERY")!=std::string::npos; r.health=t.find("DXVK health check passed")!=std::string::npos; r.addonsOff=t.find("Add-on loading is turned off")!=std::string::npos; return r; }
+static void UpdateRunInfo(){ EngInfo e=ReadEngineInfo(curPaths().logs/"poneglyph.log",g_runStamp); g_runInfo=e.found?(e.dxvk?"DXVK (Vulkan)":e.sys?"Windows Direct3D 9":"not reported"):"waiting for the engine to report"; }
+static std::string ActiveBlock(){
+    EngInfo e=ReadEngineInfo(curPaths().logs/"poneglyph.log",""); std::string r="WHAT IS ACTIVE\n";
+    if(g_running) r+="  Right now: "+g_runName+" is running (started "+g_runSince+"). Poneglyph is resting.\n";
+    if(!e.found){ r+="  The Poneglyph engine has not started this game yet, so there is nothing to report. Press Play the Game once.\n\n"; return r; }
+    r+="  Last game start: "+e.stamp+((e.ended&&!g_running)?" (that session has ended)":"")+"\n";
+    r+=std::string("  Graphics engine used: ")+(e.dxvk?"DXVK (Vulkan)":e.sys?"Windows Direct3D 9":"not reported")+"\n";
+    if(e.dxvk) r+=e.health?"  DXVK check: the game stayed up for 20 seconds, so DXVK stays on.\n":"  DXVK check: not finished yet (the game has not run 20 seconds with DXVK).\n";
+    if(e.rec) r+="  DXVK was switched off automatically at this start because the previous DXVK start failed.\n";
+    if(e.addonsOff) r+="  Add-ons: loading is turned off.\n";
+    return r+"\n"; }
+static void OnGameExit(){
+    HANDLE h=g_watch.proc; if(!h) return; bool wasHidden=g_watch.hidden;
+    if(g_mon.on||!g_explainOpt){ g_running=false; WatchStop(); if(wasHidden) TrayShow(); RefreshHome(); ShowOptionsText(); return; }   // the Performance monitor reports this exit, or the explanation is switched off
+    DWORD ec=STILL_ACTIVE; bool gotEc=GetExitCodeProcess(h,&ec)&&ec!=STILL_ACTIVE;
+    FILETIME ct{},et{},kt{},ut{}; bool gotT=GetProcessTimes(h,&ct,&et,&kt,&ut)!=0; std::string out="HOW IT ENDED\n";
+    if(gotEc){ auto dg=translateExitCode((uint32_t)ec,0,0); out+=" "+dg.title+"\n "+dg.explanation+"\n"; g_mlog.log(LogLevel::Info,"game exited with code 0x%08lX: %s",(unsigned long)ec,dg.title.c_str()); }
+    else { out+=" Windows would not tell Poneglyph the exit code.\n"; g_mlog.log(LogLevel::Info,"game exited (exit code unavailable)"); }
+    int crashes=0,hangs=0,gpu=0; EngNotes en;
+    if(gotT){
+        ULARGE_INTEGER a,b; a.LowPart=ct.dwLowDateTime; a.HighPart=ct.dwHighDateTime; b.LowPart=et.dwLowDateTime; b.HighPart=et.dwHighDateTime; unsigned long long secs=b.QuadPart>a.QuadPart?(b.QuadPart-a.QuadPart)/10000000ULL:0ULL;
+        out+="\nTHIS SESSION\n Ran for "+std::to_string(secs/60)+" min "+std::to_string(secs%60)+" s.\n";
+        std::wstring t0=IsoUtc(ct,0), t1=IsoUtc(et,20), tr=L"TimeCreated[@SystemTime>='"+t0+L"' and @SystemTime<='"+t1+L"']", ex=L"EventData[Data='"+g_watch.exeName+L"']";
+        crashes=CountEvents(L"Application",L"*[System[EventID=1000 and "+tr+L"] and "+ex+L"]");
+        hangs=CountEvents(L"Application",L"*[System[EventID=1002 and "+tr+L"] and "+ex+L"]");
+        gpu=CountEvents(L"System",L"*[System[Provider[@Name='Display'] and EventID=4101 and "+tr+L"]]");
+        out+=" Windows recorded "+std::to_string(crashes)+" crash report(s), "+std::to_string(hangs)+" freeze report(s) and "+std::to_string(gpu)+" graphics-driver reset(s) while the game ran.\n";
+        en=ReadEngineNotes(g_watch.engineLog,LocalStamp(ct,-10));
+        if(en.found) out+=std::string(" Poneglyph engine: ")+(en.goodbye?"the game shut down normally.":"the game never reached a normal shutdown (it was stopped from outside or crashed hard).")+(en.recovery?" DXVK was switched off automatically because the previous start failed.":"")+"\n";
+    }
+    std::string v;
+    if(crashes>0) v="Windows recorded a crash report for this game during the session (Event Viewer > Windows Logs > Application > 'Application Error'). That is the strongest sign the game itself crashed.";
+    else if(gpu>0) v="Windows reset the graphics driver during this session (Display event 4101). A driver reset can freeze or end a game, so check the graphics driver and temperatures first.";
+    else if(hangs>0) v="Windows recorded that the game stopped responding. The game froze; Poneglyph cannot see the reason unless Performance monitoring was on.";
+    else if(gotEc&&ec==0) v="The game closed normally. Windows recorded no crash, freeze or graphics reset.";
+    else if(en.found&&!en.goodbye) v="Windows recorded no crash, but the game never reached a normal shutdown. That usually means it froze and was closed from outside (End task) or was killed. Poneglyph cannot see why it froze unless Performance monitoring was on.";
+    else v="Windows recorded no crash, freeze or graphics reset, so the exit code above is the only clue.";
+    out+="\nWHAT THIS MEANS\n "+v+"\n\nLAG\n Lag cannot be explained after the fact without measuring. Turn on Frame statistics in Settings for real frame numbers; Poneglyph never invents them.\n";
+    g_exitText=out; g_running=false; WatchStop(); RefreshHome(); ShowOptionsText(); if(wasHidden){ TrayShow(); ShowPage(PG_PERF); }
+    SetMain(PG_PERF,"THE GAME HAS ENDED\n\n"+out); SetStatus("The game ended. Open Performance to see what happened."); }
+static void WatchStart(DWORD pid){
+    if(!pid||g_mon.on) return; WatchStop();
+    HANDLE h=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid); if(!h){ g_mlog.log(LogLevel::Warn,"watcher: could not open pid %lu (error %lu)",(unsigned long)pid,(unsigned long)GetLastError()); return; }
+    g_watch.proc=h; g_watch.exeName=g_prof[g_cur].exe.filename().wstring(); g_watch.engineLog=curPaths().logs/"poneglyph.log";
+    if(!RegisterWaitForSingleObject(&g_watch.wait,h,WatchCb,nullptr,INFINITE,WT_EXECUTEONLYONCE|WT_EXECUTEINWAITTHREAD)){ WatchStop(); return; }
+    g_mlog.log(LogLevel::Info,"quiet watcher on for pid %lu (no polling)",(unsigned long)pid);
+    FILETIME nowF; GetSystemTimeAsFileTime(&nowF); g_runStamp=LocalStamp(nowF,-10); SYSTEMTIME lt; GetLocalTime(&lt); char hm[16]; snprintf(hm,sizeof hm,"%02d:%02d",(int)lt.wHour,(int)lt.wMinute); g_runSince=hm;
+    g_runName=curGame()->displayName; g_running=true; g_runInfo="waiting for the engine to report"; SetTimer(g_hwnd,77,6000,nullptr); RefreshHome();   // one-shot refresh once the engine has written its start line
+    if(g_trayOpt) TrayHide(); }
 // ------------------------------------------------------------------ performance monitor (Level 1) + frame stats (Level 2)
 static DWORD FindPid(const std::wstring& exeName){
     HANDLE s=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0); if(s==INVALID_HANDLE_VALUE) return 0; PROCESSENTRY32W pe{}; pe.dwSize=sizeof pe; DWORD pid=0;
@@ -267,18 +360,25 @@ static DWORD FindPid(const std::wstring& exeName){
 }
 static ULONGLONG Ft(const FILETIME& f){ return ((ULONGLONG)f.dwHighDateTime<<32)|f.dwLowDateTime; }
 static void MonitorStop(){ if(g_mon.on){ KillTimer(g_hwnd,1); g_mon.on=false; } if(g_mon.h){ CloseHandle(g_mon.h); g_mon.h=nullptr; } g_mon.pid=0; }
+struct WinFind { DWORD pid; HWND h; };
+static HWND FindGameWindow(DWORD pid){ WinFind f{pid,nullptr}; EnumWindows([](HWND w,LPARAM l)->BOOL{ auto* q=(WinFind*)l; DWORD wp=0; GetWindowThreadProcessId(w,&wp); if(wp==q->pid&&IsWindowVisible(w)&&GetWindow(w,GW_OWNER)==nullptr){ q->h=w; return FALSE; } return TRUE; },(LPARAM)&f); return f.h; }
 static void MonitorTick(){
     if(!g_mon.h){ DWORD pid=FindPid(g_prof[g_cur].exe.filename().wstring()); if(!pid){ SetMain(PG_PERF,"Monitoring is ON. Waiting for "+std::string(curGame()->exeName)+" to start...\nSamples so far: "+std::to_string(g_samples.size())); return; }
         g_mon.h=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid); if(!g_mon.h) return; g_mon.pid=pid; g_mon.lastCpu=0; g_mon.lastTick=0; g_mlog.log(LogLevel::Info,"monitor attached to pid %lu",pid); }
-    DWORD ec=0; if(!GetExitCodeProcess(g_mon.h,&ec)||ec!=STILL_ACTIVE){ CloseHandle(g_mon.h); g_mon.h=nullptr; SetMain(PG_PERF,"The game has exited. Samples kept: "+std::to_string(g_samples.size())+". You can export the CSV or view the report."); return; }
+    DWORD ec=0; BOOL gotEc=GetExitCodeProcess(g_mon.h,&ec);
+    if(!gotEc||ec!=STILL_ACTIVE){ CloseHandle(g_mon.h); g_mon.h=nullptr;
+        if(!gotEc){ g_exitText="The game stopped, but Windows would not tell Poneglyph why (exit code unavailable)."; SetMain(PG_PERF,"THE GAME HAS EXITED\n\n"+g_exitText+"\n\nSamples kept: "+std::to_string(g_samples.size())+"."); return; }
+        auto dg=translateExitCode((uint32_t)ec,g_lastWS,g_lastPriv); g_exitText=dg.title+"\n "+dg.explanation; g_mlog.log(LogLevel::Info,"game exited with code 0x%08lX: %s",(unsigned long)ec,dg.title.c_str());
+        SetMain(PG_PERF,"THE GAME HAS EXITED\n\n"+dg.title+"\n"+dg.explanation+"\n\nSamples kept: "+std::to_string(g_samples.size())+". You can export the CSV or view the report."); return; }
     FILETIME c,e,k,u; if(!GetProcessTimes(g_mon.h,&c,&e,&k,&u)) return; ULONGLONG cpu=Ft(k)+Ft(u), now=GetTickCount64(); SYSTEM_INFO si; GetSystemInfo(&si);
-    PROCESS_MEMORY_COUNTERS_EX pmc{}; pmc.cb=sizeof pmc; GetProcessMemoryInfo(g_mon.h,(PROCESS_MEMORY_COUNTERS*)&pmc,sizeof pmc);
+    PROCESS_MEMORY_COUNTERS_EX pmc{}; pmc.cb=sizeof pmc; GetProcessMemoryInfo(g_mon.h,(PROCESS_MEMORY_COUNTERS*)&pmc,sizeof pmc); g_lastWS=pmc.WorkingSetSize; g_lastPriv=pmc.PrivateUsage;
+    { HWND gw=FindGameWindow(g_mon.pid); bool hung=(gw!=nullptr)&&IsHungAppWindow(gw); if(g_hang.tick(hung)){ g_mlog.log(LogLevel::Warn,"the game window stopped responding for 10 seconds or more"); SetStatus("The game window has stopped responding for 10 seconds or more."); } }
     if(g_mon.lastTick){ double wall100ns=(double)(now-g_mon.lastTick)*10000.0; double pct=wall100ns>0?(double)(cpu-g_mon.lastCpu)/wall100ns/(double)si.dwNumberOfProcessors*100.0:0; if(pct<0) pct=0;
-        ProcSample s; s.time=nowStamp(); s.cpuPct=pct; s.workingSetBytes=pmc.WorkingSetSize; if(g_samples.size()<36000) g_samples.push_back(s); if(g_page==PG_MEM&&g_pages[PG_MEM].card) InvalidateRect(g_pages[PG_MEM].card,nullptr,TRUE);
+        ProcSample s; s.time=nowStamp(); s.cpuPct=pct; s.workingSetBytes=pmc.WorkingSetSize; s.privateBytes=pmc.PrivateUsage; if(g_samples.size()<36000) g_samples.push_back(s); if(g_page==PG_MEM&&g_pages[PG_MEM].card) InvalidateRect(g_pages[PG_MEM].card,nullptr,TRUE);
         char b[256]; snprintf(b,sizeof b,"Monitoring the game (pid %lu)\nCPU (share of all cores): %.1f %%\nWorking set: %s   Private bytes: %s\nSamples: %zu   (one per second; negligible overhead)\n",g_mon.pid,pct,formatBytes(pmc.WorkingSetSize).c_str(),formatBytes(pmc.PrivateUsage).c_str(),g_samples.size()); SetMain(PG_PERF,b); }
     g_mon.lastCpu=cpu; g_mon.lastTick=now;
 }
-static void MonitorStart(){ if(!haveExe()){ Msg("Choose the game first","Select this game's executable first."); return; } if(g_mon.on) return; g_samples.clear(); g_mon.on=true; SetTimer(g_hwnd,1,1000,nullptr); MonitorTick(); SetStatus("Monitoring started. It only samples once per second while this is on."); }
+static void MonitorStart(){ if(!haveExe()){ Msg("Choose the game first","Select this game's executable first."); return; } if(g_mon.on) return; g_samples.clear(); g_exitText.clear(); g_hang=HangTracker(); g_mon.on=true; SetTimer(g_hwnd,1,1000,nullptr); MonitorTick(); SetStatus("Monitoring started. It only samples once per second while this is on."); }
 struct CsvAgg { size_t rows=0, frames=0, spikes=0; double seconds=0, worstP99=0, worstLow1=1e9; FrameSummary last; };
 static CsvAgg ReadFrameCsv(const fs::path& f){
     CsvAgg a; std::ifstream in(f); std::string line; bool first=true;
@@ -291,7 +391,7 @@ static ReportInput BuildInput(){
     ReportInput in; in.gameName=curGame()->displayName; in.exePath=pathToUtf8(g_prof[g_cur].exe); in.managerVersion=PG_MANAGER_VERSION; auto pp=curPaths();
     if(haveExe()){ in.exe=inspectPe(g_prof[g_cur].exe,{false,false,false}); IniFile cfg; cfg.load(pp.config); ScanOptions so; so.game=g_prof[g_cur].id; so.computeHash=true; in.addons=scanAddons(pp.addons,cfg,so); in.loadRecords=readLoadStatus(pp.status);
         IniFile st; st.load(pp.status); in.engineVersion=st.get("Engine","Version"); in.engineStarted=st.has("Engine","Written"); in.engineLastStart=st.get("Engine","Written"); auto agg=ReadFrameCsv(pp.logs/"framestats.csv"); if(agg.rows){ in.haveFrames=true; in.frames=agg.last; in.frames.frames=agg.frames; in.frames.spikes=agg.spikes; in.frames.seconds=agg.seconds; if(agg.seconds>0) in.frames.fps=(double)agg.frames/agg.seconds; in.frames.p99=agg.worstP99; in.frames.low1Fps=agg.worstLow1; in.note="Frame figures aggregate "+std::to_string(agg.rows)+" summary window(s); p99 and 1% low are the WORST window. Frame time = interval between Present calls (CPU-side), not GPU time."; } }
-    in.samples=g_samples; if(!haveExe()) in.warnings.push_back("No game executable selected."); return in;
+    in.samples=g_samples; in.exitDiagnosis=g_exitText; in.hangEvents=g_hang.events; if(!haveExe()) in.warnings.push_back("No game executable selected."); return in;
 }
 static void ShowReport(){ if(!haveExe()){ Msg("Choose the game first","Select this game's executable first."); return; } auto in=std::make_shared<ReportInput>(); auto txt=std::make_shared<std::string>();
     RunAsync("Building report...",[=]{ *in=BuildInput(); *txt=buildReport(*in); },[=]{ SetMain(PG_PERF,*txt); SetStatus("Report ready."); }); }
@@ -358,7 +458,7 @@ static void RefreshSettingButtons(){
     auto set=[&](int id,const std::wstring& t){ for(HWND h:g_pages[PG_SETTINGS].buttons) if(GetDlgCtrlID(h)==id){ SetWindowTextW(h,t.c_str()); InvalidateRect(h,nullptr,TRUE); } };
     set(C_SUMMARY,L"Summary every "+std::to_wstring(g_summarySecs)+L" s"); set(C_LOGLEVEL,std::wstring(L"Log detail: ")+W(kLogNames[g_logLevel])); set(C_THEME,std::wstring(L"Theme: ")+T().name);
     set(C_FONT,std::wstring(L"Font: ")+kFontNames[g_fontIdx]); set(C_FSIZE,std::wstring(L"Text size: ")+kSizeNames[g_sizeIdx]);
-    g_toggle[T_BOLD]=g_bold; g_toggle[T_WELCOME]=g_welcome; for(HWND h:g_pages[PG_SETTINGS].buttons) InvalidateRect(h,nullptr,TRUE);
+    g_toggle[T_BOLD]=g_bold; g_toggle[T_WELCOME]=g_welcome; g_toggle[T_TRAY]=g_trayOpt; g_toggle[T_EXPLAIN]=g_explainOpt; for(HWND h:g_pages[PG_SETTINGS].buttons) InvalidateRect(h,nullptr,TRUE);
 }
 static void LoadSettingsFromProfile(){
     g_toggle[T_ENABLED]=true; g_toggle[T_LOADADDONS]=true; g_toggle[T_FRAMESTATS]=false; g_summarySecs=10; g_logLevel=2; if(haveExe()){ IniFile c; c.load(curPaths().config); g_toggle[T_ENABLED]=c.getBool("General","Enabled",true); g_toggle[T_LOADADDONS]=c.getBool("Addons","LoadAddons",true); g_toggle[T_FRAMESTATS]=c.getBool("Diagnostics","FrameStats",false);
@@ -407,7 +507,7 @@ static void ShowOptionsText(){
     if(!launchOptionsSupported(g_prof[g_cur].id)) t="GAME OPTIONS\n\nLightning Returns does not read these launch options, so Poneglyph does not offer them for this game. Nothing is guessed: when a safe, tested way exists for this game, it will appear on this page.\n";
     else t="GAME OPTIONS\n\nThese are the same start-up options the game's own launcher uses. Poneglyph does not change any game file or add anything to the game. It simply starts the game with the choices you make here.\n\nHOW TO USE\n  1. Pick your choices with the buttons above.\n  2. Press 'Save Game Options'.\n  3. Start the game with 'Play the Game' on the Home page.\n\nIMPORTANT\n  These options apply only when the game is started from Poneglyph. If you start it from Steam, Steam's own launcher decides.\n\nWHAT EACH ONE DOES\n  Resolution - the size of the picture. 'Game default' lets the game decide.\n  Full screen - OFF means the game runs in a window.\n  Anti-aliasing - smoother edges (2x to 16x). Higher looks nicer but needs a stronger graphics card.\n  Shadow quality - sharper shadows at higher numbers (uses more video memory).\n  Japanese voice - uses the Japanese voice-over. It works only if your copy contains Japanese audio. Some editions have only Japanese, some have both. Choosing a language in Steam's Properties does not change the voice - this option does.\n  Swap Confirm / Cancel - exchanges the two buttons.\n\nNOT GUESSED\n  The presets are the safe choices. Other sizes are accepted by the game's start-up options but have not been tested by us. If the picture looks wrong, set Resolution back to 'Game default'.\n";
     t+="\nGRAPHICS ENGINE (all three games)\n  Windows (default) - the game uses Windows' own Direct3D 9, as always.\n  DXVK (Vulkan) - Poneglyph starts the game through DXVK instead. It needs Poneglyph installed and a Vulkan-capable graphics card, and it can be switched back here at any time. If the game cannot stay running for 20 seconds with DXVK, Poneglyph switches back by itself.\n";
-    PutText(g_pages[PG_OPTIONS].main,t);
+    PutText(g_pages[PG_OPTIONS].main,ActiveBlock()+t);
 }
 // ------------------------------------------------------------------ graphics engine (DXVK) - chained by the Poneglyph engine, never copied over d3d9.dll
 static bool HasEmbeddedDxvk(){ return FindResourceW(nullptr,MAKEINTRESOURCEW(301),RT_RCDATA)!=nullptr; }
@@ -477,12 +577,12 @@ static void DrawMemCard(DRAWITEMSTRUCT* d){
     RECT tb=r; tb.bottom=tb.top+S(36); VGrad(dc,tb,Mix(T().accent,RGB(255,255,255),0.10),Mix(T().accent,T().bg,0.35)); SelectObject(dc,g_fHead); SetTextColor(dc,T().accentText); RECT tt=tb; tt.left+=S(16); DrawTextW(dc,L"Large Address Aware   (the 4 GB setting)",-1,&tt,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
     std::wstring st=g_laaState==1?L"Status:  ON  -  the game may use up to 4096 MB of memory space.":(g_laaState==0?L"Status:  OFF  -  the game is limited to 2048 MB. Use 'Enable 4 GB Flag' below to turn it on (a backup is made first).":L"Status:  unknown  -  choose your game on the Home page first.");
     RECT sr={r.left+S(16),tb.bottom+S(8),r.right-S(16),tb.bottom+S(34)}; SelectObject(dc,g_fBold); SetTextColor(dc,g_laaState==1?T().ok:(g_laaState==0?T().warn:T().dim)); DrawTextW(dc,st.c_str(),-1,&sr,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
-    int limit=g_laaState==1?4096:2048; ULONGLONG ws=g_samples.empty()?0:g_samples.back().workingSetBytes; double used=(double)ws/1048576.0;
+    int limit=g_laaState==1?4096:2048; ULONGLONG ws=g_samples.empty()?0:(g_samples.back().privateBytes?g_samples.back().privateBytes:g_samples.back().workingSetBytes); double used=(double)ws/1048576.0;
     RECT bar={r.left+S(16),sr.bottom+S(8),r.right-S(16),sr.bottom+S(26)}; Fill(dc,bar,T().sidebar);
-    if(ws>0){ double f=std::min(1.0,used/limit); RECT fl=bar; fl.right=bar.left+(int)((bar.right-bar.left)*f); Fill(dc,fl,T().accent); }
+    if(ws>0){ double f=std::min(1.0,used/limit); RECT fl=bar; fl.right=bar.left+(int)((bar.right-bar.left)*f); COLORREF fc=T().accent; if(limit==4096){ auto lv=commitLevel(used); fc=lv==CommitLevel::Good?T().ok:(lv==CommitLevel::Caution?T().warn:T().danger); } Fill(dc,fl,fc); }
     HBRUSH fr=CreateSolidBrush(T().border); FrameRect(dc,&bar,fr); DeleteObject(fr);
-    wchar_t buf[220]; if(ws>0) swprintf(buf,220,L"Game memory in use right now: %.0f MB   (limit %d MB, %.0f%% used)",used,limit,100.0*used/limit); else lstrcpyW(buf,L"Press 'Start Monitoring' on the Performance page while the game runs to see live memory here.");
-    RECT lr={r.left+S(16),bar.bottom+S(4),r.right-S(16),r.bottom-S(2)}; SelectObject(dc,g_fSmall); SetTextColor(dc,T().dim); DrawTextW(dc,buf,-1,&lr,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+    wchar_t buf[220]; if(ws>0) swprintf(buf,220,L"Game memory committed right now: %.0f MB   (limit %d MB, %.0f%% used)",used,limit,100.0*used/limit); else lstrcpyW(buf,L"Press 'Start Monitoring' on the Performance page while the game runs to see live memory here.");
+    RECT lr={r.left+S(16),bar.bottom+S(4),r.right-S(16),r.bottom-S(2)}; SelectObject(dc,g_fSmall); SetTextColor(dc,T().dim); { std::wstring full=buf; if(ws>0&&limit==4096) full+=L"   -   "+W(commitLevelText(commitLevel(used))); DrawTextW(dc,full.c_str(),-1,&lr,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS); }
 }
 static void DrawHero(DRAWITEMSTRUCT* d){
     HDC dc=d->hDC; RECT r=d->rcItem; Fill(dc,r,T().bg); RoundPanel(dc,r,Mix(T().panelHi,T().accent,0.10),Mix(T().panelLo,T().bg,0.30),T().frame,S(16)); SetBkMode(dc,TRANSPARENT);
@@ -713,7 +813,14 @@ static bool FontExists(const wchar_t* face){
 }
 static void PickFace(wchar_t* out,std::initializer_list<const wchar_t*> c,const wchar_t* fallback){ for(auto f:c) if(FontExists(f)){ lstrcpyW(out,f); return; } lstrcpyW(out,fallback); }
 static void LoadBundledFonts(){   // Google Fonts embedded in Poneglyph.exe (SIL Open Font License), or a Fonts folder next to it - loaded for this program only
-    for(int id=201;id<=205;id++){ HRSRC r=FindResourceW(nullptr,MAKEINTRESOURCEW(id),RT_RCDATA); if(!r) continue; HGLOBAL g=LoadResource(nullptr,r); if(!g) continue; void* data=LockResource(g); DWORD sz=SizeofResource(nullptr,r); DWORD n=0; if(data&&sz) AddFontMemResourceEx(data,sz,nullptr,&n); }
+    fs::path cache=appDataDir()/"Fonts"; static const char* kFiles[5]={"inter.ttf","exo2.ttf","rajdhani.ttf","chakrapetch.ttf","nunito.ttf"};
+    for(int id=201;id<=205;id++){ int k=id-201;
+        HRSRC r=FindResourceW(nullptr,MAKEINTRESOURCEW(id),RT_RCDATA); if(!r){ g_mlog.log(LogLevel::Info,"font %s: not inside this build",kFiles[k]); continue; }
+        HGLOBAL g=LoadResource(nullptr,r); void* data=g?LockResource(g):nullptr; DWORD sz=SizeofResource(nullptr,r);
+        if(!data||!sz){ g_mlog.log(LogLevel::Warn,"font %s: embedded data could not be read",kFiles[k]); continue; }
+        DWORD n=0; SetLastError(0); HANDLE h=AddFontMemResourceEx(data,sz,nullptr,&n); DWORD err=h?0:GetLastError(); bool seen=h&&FontExists(kFontNames[k]); int viaFile=0;
+        if(!seen){ fs::path fp=cache/kFiles[k]; if(writeFileAtomic(fp,std::string((const char*)data,sz))) viaFile=AddFontResourceExW(fp.c_str(),FR_PRIVATE,nullptr); }   // fallback: register a private copy from a file
+        g_mlog.log(LogLevel::Info,"font %s: memory=%s (fonts %lu, error %lu), visible=%s, file fallback=%d",kFiles[k],h?"added":"refused",(unsigned long)n,(unsigned long)err,FontExists(kFontNames[k])?"yes":"no",viaFile); }
     std::error_code ec; fs::path d=exeDir()/"Fonts"; if(!fs::is_directory(d,ec)) return;
     for(auto& e:fs::directory_iterator(d,ec)){ auto ext=toLower(pathToUtf8(e.path().extension())); if(ext==".ttf"||ext==".otf") AddFontResourceExW(e.path().c_str(),FR_PRIVATE,nullptr); }
 }
@@ -740,7 +847,7 @@ static void ShowPage(int p){
     switch(p){ case PG_HOME: LoadOptionsFromProfile(); RefreshHome(); break; case PG_ADDONS: if(haveExe()&&g_scan.empty()) DoScan(); else FillAddonList(); UpdateAddonDetails(); break;
       case PG_PERF: if(!g_mon.on) SetMain(PG_PERF,"PERFORMANCE\n\nThis page watches how hard the game works your computer. It does this from OUTSIDE the game, once per second, and never touches the game.\n\n  Start Monitoring - begin watching (then play).\n  View Report - a summary you can send to whoever is helping you.\n  Export CSV - saves the numbers to a file.\n"); break;
       case PG_MEM: LaaCheck(); break; case PG_OPTIONS: LoadOptionsFromProfile(); ShowOptionsText(); break; case PG_BACKUPS: FillBackups(); break;
-      case PG_SETTINGS: LoadSettingsFromProfile(); SetMain(PG_SETTINGS,"SETTINGS\n\nLook settings (theme, font, size, bold, welcome note) are for Poneglyph itself. The other settings are stored for each game in that game's .Poneglyph folder and apply the next time the game starts.\n\n  Poneglyph engine OFF - Poneglyph only passes the game's graphics straight to Windows. Nothing else runs.\n  Load add-ons OFF - no mods (.asi/.dll) are loaded.\n  Frame statistics - a tiny recorder writes one summary line every few seconds. OFF by default; there is no per-frame logging.\n\nPress Save Settings to keep your changes."); break;
+      case PG_SETTINGS: LoadSettingsFromProfile(); SetMain(PG_SETTINGS,"SETTINGS\n\nLook settings (theme, font, size, bold, welcome note) are for Poneglyph itself. The other settings are stored for each game in that game's .Poneglyph folder and apply the next time the game starts.\n\n  Poneglyph engine OFF - Poneglyph only passes the game's graphics straight to Windows. Nothing else runs.\n  Load add-ons OFF - no mods (.asi/.dll) are loaded.\n  Frame statistics - a tiny recorder writes one summary line every few seconds. OFF by default; there is no per-frame logging.\n  Hide in tray while playing - after you press Play, Poneglyph hides in the tray and uses no CPU, then shows itself again when the game ends. OFF by default.\n  Explain how the game ended - after the game closes, Poneglyph says in plain words how it ended and what Windows recorded. It never polls or samples while you play.\n\nPress Save Settings to keep your changes."); break;
       case PG_HELP: SetMain(PG_HELP,kHelpText); break; default: break; }
     for(int i=0;i<PG_COUNT;i++) if(HWND n=GetDlgItem(g_hwnd,ID_NAV+i)) InvalidateRect(n,nullptr,TRUE); InvalidateRect(g_hwnd,nullptr,FALSE);
 }
@@ -775,21 +882,21 @@ static void BuildUi(){
     MakeBtn(PG_MEM,B_LAA_CHECK,L"Check Status"); MakeBtn(PG_MEM,B_LAA_ENABLE,L"Enable 4 GB Flag"); MakeBtn(PG_MEM,B_LAA_RESTORE,L"Restore Original"); g_pages[PG_MEM].card=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_OWNERDRAW,0,0,10,10,g_hwnd,(HMENU)(INT_PTR)ID_MEMCARD,g_inst,nullptr); g_pages[PG_MEM].main=MakeRich(ID_EDIT+3);
     MakeBtn(PG_OPTIONS,C_RES,L"Resolution: Game default"); MakeBtn(PG_OPTIONS,C_MSAA,L"Anti-aliasing: Off"); MakeBtn(PG_OPTIONS,C_SHADOW,L"Shadow quality: Game default"); MakeBtn(PG_OPTIONS,O_FULLSCREEN,L"Full screen"); MakeBtn(PG_OPTIONS,O_VOICEJP,L"Japanese voice"); MakeBtn(PG_OPTIONS,O_DECIDE,L"Swap Confirm / Cancel"); MakeBtn(PG_OPTIONS,C_RENDERER,L"Graphics engine: Windows (default)"); MakeBtn(PG_OPTIONS,B_OPT_SAVE,L"Save Game Options"); g_pages[PG_OPTIONS].main=MakeRich(ID_EDIT+7);
     MakeBtn(PG_BACKUPS,B_BK_RESTORE,L"Restore Selected"); MakeBtn(PG_BACKUPS,B_BK_OPEN,L"Open Backups Folder"); g_pages[PG_BACKUPS].main=MakeList(g_hwnd,ID_LIST_BACKUPS,{{L"Backup file",S(520)},{L"Size",S(110)},{L"Type",S(220)}}); g_pages[PG_BACKUPS].second=MakeRich(ID_EDIT+4);
-    MakeBtn(PG_SETTINGS,T_ENABLED,L"Poneglyph engine ON"); MakeBtn(PG_SETTINGS,T_LOADADDONS,L"Load add-ons"); MakeBtn(PG_SETTINGS,T_FRAMESTATS,L"Frame statistics (light)"); MakeBtn(PG_SETTINGS,T_BOLD,L"Bold text"); MakeBtn(PG_SETTINGS,T_WELCOME,L"Show welcome note");
+    MakeBtn(PG_SETTINGS,T_ENABLED,L"Poneglyph engine ON"); MakeBtn(PG_SETTINGS,T_LOADADDONS,L"Load add-ons"); MakeBtn(PG_SETTINGS,T_FRAMESTATS,L"Frame statistics (light)"); MakeBtn(PG_SETTINGS,T_BOLD,L"Bold text"); MakeBtn(PG_SETTINGS,T_WELCOME,L"Show welcome note"); MakeBtn(PG_SETTINGS,T_TRAY,L"Hide in tray while playing"); MakeBtn(PG_SETTINGS,T_EXPLAIN,L"Explain how the game ended");
     MakeBtn(PG_SETTINGS,C_THEME,L"Theme"); MakeBtn(PG_SETTINGS,C_FONT,L"Font"); MakeBtn(PG_SETTINGS,C_FSIZE,L"Text size"); MakeBtn(PG_SETTINGS,C_SUMMARY,L"Summary every 10 s"); MakeBtn(PG_SETTINGS,C_LOGLEVEL,L"Log detail: Normal"); MakeBtn(PG_SETTINGS,B_SAVE_SETTINGS,L"Save Settings"); g_pages[PG_SETTINGS].main=MakeRich(ID_EDIT+5);
     MakeBtn(PG_HELP,B_README,L"Open Read_Me"); MakeBtn(PG_HELP,B_OPEN_LOGS,L"Open Logs Folder"); MakeBtn(PG_HELP,B_SUPPORT,L"Create Support Report"); g_pages[PG_HELP].main=MakeRich(ID_EDIT+6);
     for(int i=0;i<PG_COUNT;i++){ for(HWND b:g_pages[i].buttons) ShowWindow(b,SW_HIDE); if(g_pages[i].main) ShowWindow(g_pages[i].main,SW_HIDE); if(g_pages[i].second) ShowWindow(g_pages[i].second,SW_HIDE); if(g_pages[i].card) ShowWindow(g_pages[i].card,SW_HIDE); }
     for(int pg:{PG_ADDONS,PG_BACKUPS}) SetWindowSubclass(ListView_GetHeader(g_pages[pg].main),HeaderProc,1,0);
-    g_toggle[T_ENABLED]=true; g_toggle[T_LOADADDONS]=true; g_toggle[T_FRAMESTATS]=false; g_toggle[T_BOLD]=g_bold; g_toggle[T_WELCOME]=g_welcome; g_toggle[O_FULLSCREEN]=false; g_toggle[O_VOICEJP]=false; g_toggle[O_DECIDE]=false;
+    g_toggle[T_ENABLED]=true; g_toggle[T_LOADADDONS]=true; g_toggle[T_FRAMESTATS]=false; g_toggle[T_BOLD]=g_bold; g_toggle[T_WELCOME]=g_welcome; g_toggle[T_TRAY]=g_trayOpt; g_toggle[T_EXPLAIN]=g_explainOpt; g_toggle[O_FULLSCREEN]=false; g_toggle[O_VOICEJP]=false; g_toggle[O_DECIDE]=false;
 }
 static void OpenFolder(const fs::path& p){ std::error_code ec; fs::create_directories(p,ec); ShellExecuteW(g_hwnd,L"open",p.wstring().c_str(),nullptr,nullptr,SW_SHOW); }
 static void SwitchProfile(int i){ g_cur=i; g_scan.clear(); g_samples.clear(); g_homeScroll=0; MonitorStop(); SaveManagerSettings(); ShowPage(g_page); for(int k=0;k<3;k++) InvalidateRect(GetDlgItem(g_hwnd,ID_PROFILE+k),nullptr,TRUE); }
 static void OnCommand(int id){
     if(id>=ID_NAV&&id<ID_NAV+PG_COUNT){ ShowPage(id-ID_NAV); return; } if(id>=ID_PROFILE&&id<ID_PROFILE+3){ SwitchProfile(id-ID_PROFILE); return; }
     switch(id){
-    case ID_QUICKPLAY: LaunchGame(); break;
+    case ID_QUICKPLAY: { DWORD pid=LaunchGame(); if(pid) WatchStart(pid); } break;
     case B_CHOOSE_EXE: ChooseExe(); break; case B_SEARCH_DIR: SearchFolder(); break; case B_INSTALL_ENGINE: InstallEngine(); break; case B_REMOVE_ENGINE: RemoveEngine(); break;
-    case B_LAUNCH: LaunchGame(); break; case B_OPEN_GAME: if(haveExe()) OpenFolder(g_prof[g_cur].exe.parent_path()); break;
+    case B_LAUNCH: { DWORD pid=LaunchGame(); if(pid) WatchStart(pid); } break; case B_OPEN_GAME: if(haveExe()) OpenFolder(g_prof[g_cur].exe.parent_path()); break;
     case H_VOICE: if(!launchOptionsSupported(g_prof[g_cur].id)) break;
                   g_opt.voiceJP=!g_opt.voiceJP; if(SaveOptions(true)) SetStatus(g_opt.voiceJP?"Voice set to Japanese. It applies the next time you press 'Play the Game'. (Needs Japanese audio in your copy.)":"Voice set to English. It applies the next time you press 'Play the Game'."); RefreshOptionButtons(); break;
     case O_FULLSCREEN: g_opt.fullscreen=!g_opt.fullscreen; RefreshOptionButtons(); break; case O_VOICEJP: g_opt.voiceJP=!g_opt.voiceJP; RefreshOptionButtons(); break; case O_DECIDE: g_opt.decideReverse=!g_opt.decideReverse; RefreshOptionButtons(); break;
@@ -802,6 +909,8 @@ static void OnCommand(int id){
     case B_BK_RESTORE: RestoreSelectedBackup(); break; case B_BK_OPEN: if(haveExe()) OpenFolder(curPaths().backups); break;
     case T_ENABLED: case T_LOADADDONS: case T_FRAMESTATS: g_toggle[id]=!g_toggle[id]; for(HWND h:g_pages[PG_SETTINGS].buttons) InvalidateRect(h,nullptr,TRUE); break;
     case T_BOLD: g_bold=!g_bold; g_toggle[T_BOLD]=g_bold; SaveManagerSettings(); ApplyFonts(); ShowPage(g_page); RedrawWindow(g_hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN); break;
+    case T_TRAY: g_trayOpt=!g_trayOpt; g_toggle[T_TRAY]=g_trayOpt; SaveManagerSettings(); InvalidateRect(GetDlgItem(g_hwnd,T_TRAY),nullptr,TRUE); break;
+    case T_EXPLAIN: g_explainOpt=!g_explainOpt; g_toggle[T_EXPLAIN]=g_explainOpt; SaveManagerSettings(); InvalidateRect(GetDlgItem(g_hwnd,T_EXPLAIN),nullptr,TRUE); break;
     case T_WELCOME: g_welcome=!g_welcome; g_toggle[T_WELCOME]=g_welcome; SaveManagerSettings(); InvalidateRect(GetDlgItem(g_hwnd,T_WELCOME),nullptr,TRUE); break;
     case B_SAVE_SETTINGS: SaveSettings(); break;
     case B_README: { fs::path r=exeDir()/"Read_Me.txt"; ShellExecuteW(g_hwnd,L"open",r.wstring().c_str(),nullptr,nullptr,SW_SHOW); break; }
@@ -875,10 +984,12 @@ static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_APP_DD: OnDropdownPick((int)w,(int)l); return 0;
     case WM_NOTIFY: return OnNotify(l);
     case WM_DEVICECHANGE: if(w==DBT_DEVNODES_CHANGED||w==DBT_DEVICEARRIVAL||w==DBT_DEVICEREMOVECOMPLETE) SetTimer(h,2,1200,nullptr); return TRUE;
-    case WM_TIMER: if(w==1) MonitorTick(); else if(w==2){ KillTimer(h,2); if(g_page==PG_HOME&&!g_busy) RefreshHome(); } return 0;
+    case WM_TIMER: if(w==1) MonitorTick(); else if(w==2){ KillTimer(h,2); if(g_page==PG_HOME&&!g_busy) RefreshHome(); } else if(w==77){ KillTimer(h,77); UpdateRunInfo(); if(g_page==PG_HOME&&!g_busy) RefreshHome(); if(g_page==PG_OPTIONS) ShowOptionsText(); } return 0;
+    case WM_APP_GAMEEXIT: OnGameExit(); return 0;
+    case WM_APP_TRAY: if(l==WM_LBUTTONUP||l==WM_RBUTTONUP||l==WM_LBUTTONDBLCLK) TrayShow(); return 0;
     case WM_APP_DONE: { auto* d=(std::function<void()>*)l; g_busy=false; SetStatus("Ready"); if(*d) (*d)(); delete d; return 0; }
     case WM_CLOSE: if(g_busy&&!Ask("Operation running","An operation is still running. Closing now could interrupt it. Close anyway?")) return 0; MonitorStop(); SaveManagerSettings(); DestroyWindow(h); return 0;
-    case WM_DESTROY: g_mlog.log(LogLevel::Info,"manager closed"); PostQuitMessage(0); return 0;
+    case WM_DESTROY: WatchStop(); TrayRemove(); g_mlog.log(LogLevel::Info,"manager closed"); PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(h,m,w,l);
 }

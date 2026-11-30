@@ -11,7 +11,6 @@
 #include "poneglyph/report.hpp"
 #include "poneglyph/log.hpp"
 #include "poneglyph/launchopts.hpp"
-#include "poneglyph/diagnose.hpp"
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -161,8 +160,8 @@ static void testOps(){
     // wrong game folder refused
     auto pp2=ProfilePaths::forGameDir(G); CHECK(!installEngine(pp2,GameId::LR,T/"eng/d3d9.dll",{},lg).ok);
     // foreign proxy: refused without consent, backed up and restorable with consent
-    fs::remove(G/"d3d9.dll"); { std::vector<uint8_t> nf=makePe(0x14c,0x2102,{"Direct3DCreate9"}); const char* s="OtherProxy"; nf.insert(nf.end(),s,s+8); wr(G/"d3d9.dll",nf); }
-    std::string before; Sha256::ofFile(G/"d3d9.dll",before); CHECK(classifyD3D9(G/"d3d9.dll")==ProxyKind::Other);
+    fs::remove(G/"d3d9.dll"); { std::vector<uint8_t> nf=makePe(0x14c,0x2102,{"Direct3DCreate9"}); const char* s="NovaFix"; nf.insert(nf.end(),s,s+8); wr(G/"d3d9.dll",nf); }
+    std::string before; Sha256::ofFile(G/"d3d9.dll",before); CHECK(classifyD3D9(G/"d3d9.dll")==ProxyKind::NovaFix);
     auto r1=installEngine(pp,GameId::FFXIII2,T/"eng/d3d9.dll",{},lg); CHECK(!r1.ok); std::string chk; Sha256::ofFile(G/"d3d9.dll",chk); CHECK(chk==before);
     InstallOptions io; io.replaceForeignProxy=true; auto r2=installEngine(pp,GameId::FFXIII2,T/"eng/d3d9.dll",io,lg); CHECK(r2.ok); CHECK(classifyD3D9(G/"d3d9.dll")==ProxyKind::Poneglyph);
     auto u=uninstallEngine(pp,lg); CHECK(u.ok); std::string after; Sha256::ofFile(G/"d3d9.dll",after); CHECK(after==before);
@@ -212,31 +211,17 @@ static void testMigration(){
     // the scanner works on the dot-named add-ons folder
     IniFile cfg; ScanOptions so; so.game=GameId::FFXIII; wr(pp.addons/"ok.asi",makePe(0x14c,0x2102,{"Q"})); auto all=scanAddons(pp.addons,cfg,so); bool ready=false; for(auto& e:all) if(e.key=="ok.asi"&&e.status==AddonStatus::Ready) ready=true; CHECK(ready);
 }
-static void testDiagnose(){
-    auto d0=translateExitCode(0,0,0); CHECK(!d0.abnormal&&d0.title.find("normally")!=std::string::npos);
-    const uint64_t MB=1024ull*1024ull; auto hi=translateExitCode(0xC0000005u,3700*MB,3800*MB); CHECK(hi.abnormal&&hi.certainty=="likely"&&hi.explanation.find("LIKELY")!=std::string::npos);
-    auto lo=translateExitCode(0xC0000005u,900*MB,1000*MB); CHECK(lo.abnormal&&lo.explanation.find("unlikely")!=std::string::npos&&lo.certainty!="likely");
-    auto none=translateExitCode(0xC0000005u,0,0); CHECK(none.certainty=="unknown"&&none.explanation.find("cannot say why")!=std::string::npos);
-    CHECK(translateExitCode(0xC0000135u,0,0).explanation.find("DirectX 9")!=std::string::npos); CHECK(translateExitCode(0xC000007Bu,0,0).title.find("wrong type")!=std::string::npos);
-    CHECK(translateExitCode(0xC0000409u,0,0).abnormal&&translateExitCode(0xC00000FDu,0,0).abnormal&&translateExitCode(0xC0000374u,0,0).abnormal&&translateExitCode(0xC0000142u,0,0).abnormal);
-    auto unk=translateExitCode(0xC0ABCDEFu,0,0); CHECK(unk.certainty=="unknown"&&unk.explanation.find("will not guess")!=std::string::npos); auto one=translateExitCode(1,0,0); CHECK(one.certainty=="unknown"&&one.title.find("exit code 1")!=std::string::npos);
-    CHECK(commitLevel(0)==CommitLevel::Good&&commitLevel(2999.9)==CommitLevel::Good&&commitLevel(3000.0)==CommitLevel::Caution&&commitLevel(3600.0)==CommitLevel::Caution&&commitLevel(3600.1)==CommitLevel::Danger);
-    HangTracker h; bool fired=false; for(int i=0;i<9;i++) fired|=h.tick(true); CHECK(!fired&&h.events==0); CHECK(h.tick(true)&&h.events==1); CHECK(!h.tick(true)&&h.events==1); CHECK(!h.tick(false)&&!h.flagged); for(int i=0;i<9;i++) h.tick(true); CHECK(h.tick(true)&&h.events==2);
-    CHECK(isProtectedInstallPath("C:\\Program Files (x86)\\Steam\\steamapps\\common\\FF")&&isProtectedInstallPath("D:/Program Files/Game")&&!isProtectedInstallPath("C:\\Games\\Final Fantasy XIII")&&!isProtectedInstallPath("C:\\Program Files Backup\\x"));
-    std::string err; fs::create_directories(T/"wr"); CHECK(canWriteDirectory(T/"wr",err)&&err.empty()); CHECK(!canWriteDirectory(T/"does_not_exist",err)&&!err.empty()); int left=0; for(auto& e:fs::directory_iterator(T/"wr")) { (void)e; left++; } CHECK(left==0);
-    ReportInput ri; ri.gameName="X"; ri.managerVersion="1"; ri.exitDiagnosis="The game crashed: access violation"; ri.hangEvents=2; auto rep=buildReport(ri); CHECK(rep.find("LAST GAME EXIT")!=std::string::npos&&rep.find("HANGS")!=std::string::npos&&rep.find("2 time(s)")!=std::string::npos);
-}
 static void testRealFixtures(){
     const char* e=std::getenv("PG_FIXTURES"); if(!e){ std::printf("  (PG_FIXTURES not set: skipping real-binary checks)\n"); return; }
     fs::path F=e; struct X{ const char* f; bool laa; } xs[]={{"ffxiiiimg.exe",false},{"ffxiii2img.exe",true},{"LRFF13.exe",true}};
     for(auto& x:xs){ auto p=inspectPe(F/x.f,{false,false,false}); CHECK(p.valid&&p.isX86()&&!p.isDll&&p.laa==x.laa); }
     auto nd=inspectPe(F/"d3d9.dll"); CHECK(nd.valid&&nd.isX86()&&nd.isDll&&nd.exports.size()>=15); bool c=false; for(auto& x:nd.exports) if(x.name=="Direct3DCreate9"&&x.ordinal==37) c=true; CHECK(c);
     std::string h; Sha256::ofFile(F/"d3d9.dll",h); CHECK(h=="1e2c96f2101f81bf7d6097e9725c508b127cd143aeb07decbcdda56291b6a458");
-    { auto kk=classifyD3D9(F/"d3d9.dll"); CHECK(kk==ProxyKind::Other||kk==ProxyKind::Dxvk); }
+    CHECK(classifyD3D9(F/"d3d9.dll")==ProxyKind::NovaFix);
 }
 int main(){
     T=fs::temp_directory_path()/"pg_tests"; std::error_code ec; fs::remove_all(T,ec); fs::create_directories(T);
-    struct{const char* n; void(*f)();} tests[]={{"sha256",testSha},{"ini+util",testIniUtil},{"pe",testPe},{"laa",testLaa},{"zip",testZip},{"addons",testAddons},{"ops",testOps},{"games+stats+log+report",testGamesStats},{"launch-options",testLaunch},{"migration",testMigration},{"diagnose",testDiagnose},{"real-fixtures",testRealFixtures}};
+    struct{const char* n; void(*f)();} tests[]={{"sha256",testSha},{"ini+util",testIniUtil},{"pe",testPe},{"laa",testLaa},{"zip",testZip},{"addons",testAddons},{"ops",testOps},{"games+stats+log+report",testGamesStats},{"launch-options",testLaunch},{"migration",testMigration},{"real-fixtures",testRealFixtures}};
     for(auto& t:tests){ int f0=g_fail; std::printf("[ RUN  ] %s\n",t.n); t.f(); std::printf("[ %s ] %s\n",g_fail==f0?" OK ":"FAIL",t.n); }
     std::printf("\n%d checks passed, %d failed\n",g_pass,g_fail); return g_fail?1:0;
 }

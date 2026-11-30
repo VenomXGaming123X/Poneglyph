@@ -22,7 +22,7 @@ INSTALL
 UNINSTALL
 Home > "Uninstall Poneglyph (undo)". Your previous d3d9.dll is restored from the verified backup. Add-ons, settings and saves are kept.
 
-IF ANOTHER d3d9.dll IS ALREADY INSTALLED
+IF YOU USE NOVAFIX OR ANOTHER d3d9.dll
 Only one Direct3D 9 proxy can exist per game. Poneglyph will not overwrite it silently: it asks, backs it up, and can put it back.
 
 4 GB FLAG

@@ -25,30 +25,45 @@ inline void Tick(){
     g_last=n;
 }
 // ---- optional live FPS overlay: draws a small number with plain Clear() rectangles (no textures, shaders or D3DX), only when FpsOverlay=1
-std::atomic<bool> g_overlay{false}; unsigned g_ovFrames=0; LARGE_INTEGER g_ovStart{}; int g_fps=0, g_ovScale=2;
+std::atomic<bool> g_overlay{false}; unsigned g_ovFrames=0; LARGE_INTEGER g_ovStart{}; int g_fps=0;
 typedef HRESULT (STDMETHODCALLTYPE* PFN_Clear)(void*,DWORD,const RECT*,DWORD,DWORD,float,DWORD);
-typedef HRESULT (STDMETHODCALLTYPE* PFN_GetCreationParameters)(void*,void*);
-struct PgCreationParams { UINT adapter; UINT deviceType; HWND focus; DWORD flags; };
 const unsigned char kSeg[10]={63,6,91,79,102,109,125,7,127,111};   // seven-segment masks for 0-9 (a=1 b=2 c=4 d=8 e=16 f=32 g=64)
 const int kSegRect[7][4]={{1,0,7,2},{6,1,8,7},{6,7,8,13},{1,12,7,14},{0,7,2,13},{0,1,2,7},{1,6,7,8}};   // a b c d e f g in a 8x14 cell
-void OverlayRescale(void* dev){
-    void** vt=*(void***)dev; PFN_GetCreationParameters gcp=(PFN_GetCreationParameters)vt[9]; if(!gcp) return;
-    PgCreationParams cp{}; if(FAILED(gcp(dev,&cp))||!cp.focus) return; RECT rc{}; if(!GetClientRect(cp.focus,&rc)) return;
-    int s=(int)((rc.bottom-rc.top)/360); if(s<1) s=1; if(s>6) s=6; g_ovScale=s;
-}
+typedef HRESULT (STDMETHODCALLTYPE* PFN_GetBackBuffer)(void*,UINT,UINT,DWORD,void**);
+typedef HRESULT (STDMETHODCALLTYPE* PFN_ColorFill)(void*,void*,const RECT*,DWORD);
+typedef HRESULT (STDMETHODCALLTYPE* PFN_SurfGetDesc)(void*,void*);
+typedef HRESULT (STDMETHODCALLTYPE* PFN_GetRT)(void*,DWORD,void**);
+typedef HRESULT (STDMETHODCALLTYPE* PFN_SetRT)(void*,DWORD,void*);
+typedef HRESULT (STDMETHODCALLTYPE* PFN_ViewportFn)(void*,void*);
+typedef HRESULT (STDMETHODCALLTYPE* PFN_GetRS)(void*,DWORD,DWORD*);
+typedef HRESULT (STDMETHODCALLTYPE* PFN_SetRS)(void*,DWORD,DWORD);
+typedef ULONG (STDMETHODCALLTYPE* PFN_Release)(void*);
+bool g_ovUseClear=false;
+void OverlayClearFallback(void* dev,void* surf,UINT w,UINT h,const RECT& bg,const RECT* segs,int n,DWORD col){
+    void** vt=*(void***)dev; PFN_Clear clr=(PFN_Clear)vt[43]; PFN_GetRT grt=(PFN_GetRT)vt[38]; PFN_SetRT srt=(PFN_SetRT)vt[37]; PFN_ViewportFn gvp=(PFN_ViewportFn)vt[48], svp=(PFN_ViewportFn)vt[47]; PFN_GetRS grs=(PFN_GetRS)vt[58]; PFN_SetRS srs=(PFN_SetRS)vt[57];
+    void* oldRT=nullptr; DWORD oldVp[6]={0}, oldScissor=0; bool gotRT=grt(dev,0,&oldRT)==S_OK, gotVp=gvp(dev,oldVp)==S_OK, gotSc=grs(dev,174,&oldScissor)==S_OK;   // 174 = D3DRS_SCISSORTESTENABLE
+    srt(dev,0,surf); DWORD vp[6]={0,0,w,h,0,0x3F800000}; svp(dev,vp); srs(dev,174,0);
+    clr(dev,1,&bg,1,0xFF101418,1.0f,0); if(n>0) clr(dev,(DWORD)n,segs,1,col,1.0f,0);
+    if(gotSc) srs(dev,174,oldScissor); if(gotVp) svp(dev,oldVp); if(gotRT&&oldRT){ srt(dev,0,oldRT); ((PFN_Release)(*(void***)oldRT)[2])(oldRT); } }
 void OverlayDraw(void* dev){
-    void** vt=*(void***)dev; PFN_Clear clr=(PFN_Clear)vt[43]; if(!clr) return;
+    void** vt=*(void***)dev; PFN_GetBackBuffer gb=(PFN_GetBackBuffer)vt[18]; PFN_ColorFill cf=(PFN_ColorFill)vt[35]; if(!gb||!cf) return;
+    void* surf=nullptr; if(FAILED(gb(dev,0,0,0,&surf))||!surf) return;      // swap chain 0, back buffer 0
+    void** sv=*(void***)surf; DWORD desc[8]={0}; PFN_SurfGetDesc gd=(PFN_SurfGetDesc)sv[12]; UINT bw=0,bh=0; int s=2;
+    if(gd&&SUCCEEDED(gd(surf,desc))&&desc[7]>0){ bw=desc[6]; bh=desc[7]; s=(int)(bh/360); if(s<1) s=1; if(s>6) s=6; }
     int v=g_fps<0?0:(g_fps>999?999:g_fps); int digits[3]; int nd=0; if(v>=100) digits[nd++]=v/100; if(v>=10) digits[nd++]=(v/10)%10; digits[nd++]=v%10;
-    const int s=g_ovScale, margin=6*s, pad=3*s, cellW=8*s, gap=3*s, boxW=3*cellW+2*gap+2*pad, boxH=14*s+2*pad;
-    RECT bg={margin,margin,margin+boxW,margin+boxH}; clr(dev,1,&bg,1,0xFF101418,1.0f,0);
-    RECT segs[21]; int n=0; int x0=margin+pad+(3-nd)*(cellW+gap), y0=margin+pad;
+    const int margin=6*s, pad=3*s, cellW=8*s, gap=3*s, boxW=3*cellW+2*gap+2*pad, boxH=14*s+2*pad;
+    RECT bg={margin,margin,margin+boxW,margin+boxH}; RECT segs[21]; int n=0; int x0=margin+pad+(3-nd)*(cellW+gap), y0=margin+pad;
     for(int d=0;d<nd;d++){ int x=x0+d*(cellW+gap); for(int k=0;k<7;k++) if(kSeg[digits[d]]&(1<<k)){ segs[n].left=x+kSegRect[k][0]*s; segs[n].top=y0+kSegRect[k][1]*s; segs[n].right=x+kSegRect[k][2]*s; segs[n].bottom=y0+kSegRect[k][3]*s; n++; } }
-    DWORD col=g_fps>=55?0xFF38E070:(g_fps>=30?0xFFFFD83A:0xFFFF4545); if(n>0) clr(dev,(DWORD)n,segs,1,col,1.0f,0);
+    DWORD col=g_fps>=55?0xFF38E070:(g_fps>=30?0xFFFFD83A:0xFFFF4545);
+    if(!g_ovUseClear){ bool ok=SUCCEEDED(cf(dev,surf,&bg,0xFF101418)); if(ok){ for(int i=0;i<n;i++) cf(dev,surf,&segs[i],col); } else g_ovUseClear=true; }   // ColorFill is refused on multisampled back buffers
+    if(g_ovUseClear&&bw>0&&bh>0) OverlayClearFallback(dev,surf,bw,bh,bg,segs,n,col);
+    static bool logged=false; if(!logged){ logged=true; g_log.log(pg::LogLevel::Info,"Live FPS overlay drawn for the first time (%s, back buffer %ux%u).",g_ovUseClear?"Clear fallback":"ColorFill",(unsigned)bw,(unsigned)bh); }
+    ((PFN_Release)sv[2])(surf);
 }
 inline void OverlayFrame(void* dev){
-    LARGE_INTEGER n; QueryPerformanceCounter(&n); if(!g_ovStart.QuadPart){ g_ovStart=n; g_ovFrames=0; OverlayRescale(dev); }
+    LARGE_INTEGER n; QueryPerformanceCounter(&n); if(!g_ovStart.QuadPart){ g_ovStart=n; g_ovFrames=0; }
     ++g_ovFrames; double el=(double)(n.QuadPart-g_ovStart.QuadPart)/(double)g_freq.QuadPart;
-    if(el>=0.5){ g_fps=(int)((double)g_ovFrames/el+0.5); g_ovFrames=0; g_ovStart=n; OverlayRescale(dev); }
+    if(el>=0.5){ g_fps=(int)((double)g_ovFrames/el+0.5); g_ovFrames=0; g_ovStart=n; }
     OverlayDraw(dev);
 }
 // ---- optional display options and frame limiter. Everything is off unless the owner turns it on in Game Options.
@@ -110,7 +125,7 @@ bool PatchSlot(void** vtbl,int idx,void* hook,void** origOut){
 }
 void HookDevice(void* dev,bool ex){
     if(!dev) return; void** vt=*(void***)dev;
-    if(PatchSlot(vt,17,(void*)HookPresent,(void**)&g_origPresent)) g_log.log(pg::LogLevel::Debug,"Present hooked");
+    if(PatchSlot(vt,17,(void*)HookPresent,(void**)&g_origPresent)){ g_log.log(pg::LogLevel::Debug,"Present hooked"); if(g_overlay.load()||g_dispOn) g_log.log(pg::LogLevel::Info,"Frame hooks installed (FPS overlay %s, display options %s).",g_overlay.load()?"on":"off",g_dispOn?"on":"off"); }
     if(ex) PatchSlot(vt,121,(void*)HookPresentEx,(void**)&g_origPresentEx);
     if(g_dispOn) PatchSlot(vt,16,(void*)HookReset,(void**)&g_origReset);   // IDirect3DDevice9::Reset (index 16)
     if(g_dispOn&&(g_disp.aniso>0||g_disp.mipBiasOn)){ PatchSlot(vt,65,(void*)HookSetTexture,(void**)&g_origSetTexture); PatchSlot(vt,69,(void*)HookSetSamplerState,(void**)&g_origSetSampler); }

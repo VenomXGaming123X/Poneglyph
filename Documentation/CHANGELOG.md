@@ -22,4 +22,9 @@ Note: Update 7 features (Play button, info box, solid dropdowns, graphics-engine
 ## Update 12
 - Anisotropic filtering now works with both graphics engines and only touches textures that have mip levels (3D scenery), so flat UI and pixel-art textures stay untouched. It no longer needs a DXVK settings file.
 - New "Texture sharpness" choice (mip bias: sharper, sharpest, softer) with the same rule. If the game does not stay up for 20 seconds with these options on, they are switched back to the game default by themselves.
+## Update 13
+- Every option in Poneglyph is now a drop-down list (Game Options, Settings and the Home voice choice); there are no more on/off switches or click-to-cycle buttons.
+- Game Options is regrouped under four headings: Picture and Display, Quality, Game, Engine and Tools.
+- The Live FPS overlay now draws straight onto the game's back buffer (with a fallback for multisampled buffers) and writes a line to the engine log the first time it draws.
+- Performance monitoring no longer redraws Poneglyph's window while the game has focus, and "Launch + Monitor" now also rests in the tray when that option is on.
 

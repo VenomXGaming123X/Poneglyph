@@ -62,7 +62,7 @@ enum { B_CHOOSE_EXE=200,B_SEARCH_DIR,B_INSTALL_ENGINE,B_REMOVE_ENGINE,B_LAUNCH,B
        T_ENABLED,T_LOADADDONS,T_FRAMESTATS,C_SUMMARY,C_LOGLEVEL,C_THEME,B_SAVE_SETTINGS,
        B_README,B_OPEN_LOGS,B_SUPPORT,
        H_VOICE,O_FULLSCREEN,O_VOICEJP,O_DECIDE,C_RES,C_MSAA,C_SHADOW,B_OPT_SAVE,ID_MEMCARD,
-       C_FONT,C_FSIZE,T_BOLD,T_WELCOME,ID_HERO,ID_HOMEVIEW,C_RENDERER,ID_QUICKPLAY,T_TRAY,T_EXPLAIN,O_FPS,O_ANISO,O_VSYNC,O_FPSCAP,O_MAPSIZE,B_SOG_SCAN,O_DISPMODE,O_MONITOR,O_REFRESH,O_TRIPLE,O_MIPBIAS };
+       C_FONT,C_FSIZE,T_BOLD,T_WELCOME,ID_HERO,ID_HOMEVIEW,C_RENDERER,ID_QUICKPLAY,T_TRAY,T_EXPLAIN,O_FPS,O_ANISO,O_VSYNC,O_FPSCAP,O_MAPSIZE,B_SOG_SCAN,O_DISPMODE,O_MONITOR,O_REFRESH,O_TRIPLE,O_MIPBIAS,H_SEC1,H_SEC2,H_SEC3,H_SEC4 };
 #define WM_APP_DONE (WM_APP+1)
 struct Page { std::vector<HWND> buttons; HWND main=nullptr, second=nullptr, card=nullptr; };
 static HINSTANCE g_inst; static HWND g_hwnd, g_status, g_progress; static Page g_pages[PG_COUNT];
@@ -408,14 +408,15 @@ static void MonitorTick(){
     DWORD ec=0; BOOL gotEc=GetExitCodeProcess(g_mon.h,&ec);
     if(!gotEc||ec!=STILL_ACTIVE){ CloseHandle(g_mon.h); g_mon.h=nullptr;
         if(!gotEc){ g_exitText="The game stopped, but Windows would not tell Poneglyph why (exit code unavailable)."; SetMain(PG_PERF,"THE GAME HAS EXITED\n\n"+g_exitText+"\n\nSamples kept: "+std::to_string(g_samples.size())+"."); return; }
+        if(g_watch.hidden){ TrayShow(); ShowPage(PG_PERF); }
         auto dg=translateExitCode((uint32_t)ec,g_lastWS,g_lastPriv); g_exitText=dg.title+"\n "+dg.explanation; g_mlog.log(LogLevel::Info,"game exited with code 0x%08lX: %s",(unsigned long)ec,dg.title.c_str());
         SetMain(PG_PERF,"THE GAME HAS EXITED\n\n"+dg.title+"\n"+dg.explanation+"\n\nSamples kept: "+std::to_string(g_samples.size())+". You can export the CSV or view the report."); return; }
     FILETIME c,e,k,u; if(!GetProcessTimes(g_mon.h,&c,&e,&k,&u)) return; ULONGLONG cpu=Ft(k)+Ft(u), now=GetTickCount64(); SYSTEM_INFO si; GetSystemInfo(&si);
     PROCESS_MEMORY_COUNTERS_EX pmc{}; pmc.cb=sizeof pmc; GetProcessMemoryInfo(g_mon.h,(PROCESS_MEMORY_COUNTERS*)&pmc,sizeof pmc); g_lastWS=pmc.WorkingSetSize; g_lastPriv=pmc.PrivateUsage;
     { HWND gw=FindGameWindow(g_mon.pid); bool hung=(gw!=nullptr)&&IsHungAppWindow(gw); if(g_hang.tick(hung)){ g_mlog.log(LogLevel::Warn,"the game window stopped responding for 10 seconds or more"); SetStatus("The game window has stopped responding for 10 seconds or more."); } }
     if(g_mon.lastTick){ double wall100ns=(double)(now-g_mon.lastTick)*10000.0; double pct=wall100ns>0?(double)(cpu-g_mon.lastCpu)/wall100ns/(double)si.dwNumberOfProcessors*100.0:0; if(pct<0) pct=0;
-        ProcSample s; s.time=nowStamp(); s.cpuPct=pct; s.workingSetBytes=pmc.WorkingSetSize; s.privateBytes=pmc.PrivateUsage; if(g_samples.size()<36000) g_samples.push_back(s); if(g_page==PG_MEM&&g_pages[PG_MEM].card) InvalidateRect(g_pages[PG_MEM].card,nullptr,TRUE);
-        char b[256]; snprintf(b,sizeof b,"Monitoring the game (pid %lu)\nCPU (share of all cores): %.1f %%\nWorking set: %s   Private bytes: %s\nSamples: %zu   (one per second; negligible overhead)\n",g_mon.pid,pct,formatBytes(pmc.WorkingSetSize).c_str(),formatBytes(pmc.PrivateUsage).c_str(),g_samples.size()); SetMain(PG_PERF,b); }
+        ProcSample s; s.time=nowStamp(); s.cpuPct=pct; s.workingSetBytes=pmc.WorkingSetSize; s.privateBytes=pmc.PrivateUsage; if(g_samples.size()<36000) g_samples.push_back(s); if(g_page==PG_MEM&&g_pages[PG_MEM].card&&IsWindowVisible(g_hwnd)&&GetForegroundWindow()==g_hwnd) InvalidateRect(g_pages[PG_MEM].card,nullptr,TRUE);
+        char b[256]; snprintf(b,sizeof b,"Monitoring the game (pid %lu)\nCPU (share of all cores): %.1f %%\nWorking set: %s   Private bytes: %s\nSamples: %zu   (one per second; negligible overhead)\n",g_mon.pid,pct,formatBytes(pmc.WorkingSetSize).c_str(),formatBytes(pmc.PrivateUsage).c_str(),g_samples.size()); if(g_page==PG_PERF&&IsWindowVisible(g_hwnd)&&!IsIconic(g_hwnd)&&GetForegroundWindow()==g_hwnd) SetMain(PG_PERF,b); }
     g_mon.lastCpu=cpu; g_mon.lastTick=now;
 }
 static void MonitorStart(){ if(!haveExe()){ Msg("Choose the game first","Select this game's executable first."); return; } if(g_mon.on) return; g_samples.clear(); g_exitText.clear(); g_hang=HangTracker(); g_mon.on=true; SetTimer(g_hwnd,1,1000,nullptr); MonitorTick(); SetStatus("Monitoring started. It only samples once per second while this is on."); }
@@ -498,7 +499,10 @@ static void RefreshSettingButtons(){
     auto set=[&](int id,const std::wstring& t){ for(HWND h:g_pages[PG_SETTINGS].buttons) if(GetDlgCtrlID(h)==id){ SetWindowTextW(h,t.c_str()); InvalidateRect(h,nullptr,TRUE); } };
     set(C_SUMMARY,L"Summary every "+std::to_wstring(g_summarySecs)+L" s"); set(C_LOGLEVEL,std::wstring(L"Log detail: ")+W(kLogNames[g_logLevel])); set(C_THEME,std::wstring(L"Theme: ")+T().name);
     set(C_FONT,std::wstring(L"Font: ")+kFontNames[g_fontIdx]); set(C_FSIZE,std::wstring(L"Text size: ")+kSizeNames[g_sizeIdx]);
-    g_toggle[T_BOLD]=g_bold; g_toggle[T_WELCOME]=g_welcome; g_toggle[T_TRAY]=g_trayOpt; g_toggle[T_EXPLAIN]=g_explainOpt; for(HWND h:g_pages[PG_SETTINGS].buttons) InvalidateRect(h,nullptr,TRUE);
+    g_toggle[T_BOLD]=g_bold; g_toggle[T_WELCOME]=g_welcome; g_toggle[T_TRAY]=g_trayOpt; g_toggle[T_EXPLAIN]=g_explainOpt;
+    auto onOff=[&](int id){ return std::wstring(g_toggle[id]?L"On":L"Off"); };
+    set(T_ENABLED,L"Poneglyph engine: "+onOff(T_ENABLED)); set(T_LOADADDONS,L"Load add-ons: "+onOff(T_LOADADDONS)); set(T_FRAMESTATS,L"Frame statistics: "+onOff(T_FRAMESTATS)); set(T_BOLD,L"Bold text: "+onOff(T_BOLD)); set(T_WELCOME,L"Welcome note: "+onOff(T_WELCOME)); set(T_TRAY,L"Hide in tray while playing: "+onOff(T_TRAY)); set(T_EXPLAIN,L"Explain how the game ended: "+onOff(T_EXPLAIN));
+    for(HWND h:g_pages[PG_SETTINGS].buttons) InvalidateRect(h,nullptr,TRUE);
 }
 static void LoadSettingsFromProfile(){
     g_toggle[T_ENABLED]=true; g_toggle[T_LOADADDONS]=true; g_toggle[T_FRAMESTATS]=false; g_summarySecs=10; g_logLevel=2; if(haveExe()){ IniFile c; c.load(curPaths().config); g_toggle[T_ENABLED]=c.getBool("General","Enabled",true); g_toggle[T_LOADADDONS]=c.getBool("Addons","LoadAddons",true); g_toggle[T_FRAMESTATS]=c.getBool("Diagnostics","FrameStats",false);
@@ -529,11 +533,13 @@ static void RefreshOptionButtons(){
     int ri=ResIndex(); std::wstring rl=ri>=0?std::wstring(kRes[ri].label):std::to_wstring(g_opt.width)+L" x "+std::to_wstring(g_opt.height);
     set(C_RENDERER,g_renderMode==1?L"Graphics engine: DXVK (Vulkan)":L"Graphics engine: Windows (default)");
     set(O_DISPMODE,std::wstring(L"Window mode: ")+(g_dispModeIdx==0?L"Game default":g_dispModeIdx==1?L"Borderless window":L"Borderless fullscreen")); set(O_MONITOR,std::wstring(L"Monitor: ")+(g_monitorIdx?(L"Monitor "+std::to_wstring(g_monitorIdx)):std::wstring(L"Game default"))); set(O_REFRESH,std::wstring(L"Refresh rate: ")+(g_refreshIdx?(std::to_wstring(kRefresh[g_refreshIdx])+L" Hz"):std::wstring(L"Game default")));
+    set(O_FULLSCREEN,std::wstring(L"Full screen: ")+(g_opt.fullscreen?L"On":L"Off")); set(O_VOICEJP,std::wstring(L"Voice: ")+(g_opt.voiceJP?L"Japanese":L"Game default")); set(O_DECIDE,std::wstring(L"Confirm / Cancel: ")+(g_opt.decideReverse?L"Swapped":L"Normal"));
+    set(O_FPS,std::wstring(L"Live FPS overlay: ")+(g_fpsOverlay?L"On":L"Off")); set(O_TRIPLE,std::wstring(L"Triple buffering: ")+(g_triple?L"On":L"Off")); set(O_MAPSIZE,L"Map size: Game default");
     set(O_MIPBIAS,std::wstring(L"Texture sharpness: ")+(g_mipIdx==0?L"Game default":g_mipIdx==1?L"Sharper":g_mipIdx==2?L"Sharpest":L"Softer"));
     set(O_ANISO,std::wstring(L"Anisotropic filtering: ")+(g_anisoIdx?std::to_wstring(kAniso[g_anisoIdx])+L"x":std::wstring(L"Game default"))); set(O_VSYNC,std::wstring(L"VSync: ")+(g_vsyncIdx==0?L"Game default":g_vsyncIdx==1?L"Off":L"On")); set(O_FPSCAP,std::wstring(L"Frame limit: ")+(g_capIdx?std::to_wstring(kCap[g_capIdx])+L" FPS":std::wstring(L"Off")));
     set(C_RES,L"Resolution: "+rl); set(C_MSAA,g_opt.msaa?L"Anti-aliasing: "+std::to_wstring(g_opt.msaa)+L"x":std::wstring(L"Anti-aliasing: Off")); set(C_SHADOW,g_opt.shadow?L"Shadow quality: "+std::to_wstring(g_opt.shadow):std::wstring(L"Shadow quality: Game default"));
     bool sup=launchOptionsSupported(g_prof[g_cur].id); set(H_VOICE,!sup?L"Voice: set inside the game":(g_opt.voiceJP?L"Voice: Japanese":L"Voice: English"));
-    for(int pg:{PG_OPTIONS,PG_HOME}) for(HWND hb:g_pages[pg].buttons){ int bid=GetDlgCtrlID(hb); if((pg==PG_OPTIONS&&bid!=C_RENDERER&&bid!=B_OPT_SAVE)||bid==H_VOICE) EnableWindow(hb,sup?TRUE:FALSE); }
+    for(int pg:{PG_OPTIONS,PG_HOME}) for(HWND hb:g_pages[pg].buttons){ int bid=GetDlgCtrlID(hb); if(bid==C_RES||bid==C_MSAA||bid==C_SHADOW||bid==O_FULLSCREEN||bid==O_VOICEJP||bid==O_DECIDE||bid==H_VOICE) EnableWindow(hb,sup?TRUE:FALSE); }
     g_toggle[O_FULLSCREEN]=g_opt.fullscreen; g_toggle[O_VOICEJP]=g_opt.voiceJP; g_toggle[O_DECIDE]=g_opt.decideReverse; g_toggle[O_FPS]=g_fpsOverlay; g_toggle[O_TRIPLE]=g_triple;
     for(HWND h:g_pages[PG_OPTIONS].buttons) InvalidateRect(h,nullptr,TRUE);
 }
@@ -723,6 +729,20 @@ static void OpenDropdown(int id){
     case C_FONT: for(int k=0;k<5;k++) d.items.push_back(std::wstring(kFontNames[k])+(FontExists(kFontNames[k])?L"":L"   (not installed)")); d.sel=g_fontIdx; break;
     case C_RENDERER: d.items={L"Windows Direct3D 9 (default)",L"DXVK (Vulkan)"}; d.sel=g_renderMode; break;
     case C_FSIZE: for(int k=0;k<4;k++) d.items.push_back(kSizeNames[k]); d.sel=g_sizeIdx; break;
+    case O_FULLSCREEN: d.items={L"Off",L"On"}; d.sel=g_opt.fullscreen?1:0; break;
+    case O_VOICEJP: case H_VOICE: d.items={L"Game default (English)",L"Japanese"}; d.sel=g_opt.voiceJP?1:0; break;
+    case O_DECIDE: d.items={L"Normal",L"Swapped"}; d.sel=g_opt.decideReverse?1:0; break;
+    case O_FPS: d.items={L"Off",L"On"}; d.sel=g_fpsOverlay?1:0; break;
+    case O_TRIPLE: d.items={L"Off",L"On"}; d.sel=g_triple?1:0; break;
+    case O_ANISO: d.items={L"Game default",L"2x",L"4x",L"8x",L"16x"}; d.sel=g_anisoIdx; break;
+    case O_MIPBIAS: d.items={L"Game default",L"Sharper",L"Sharpest",L"Softer"}; d.sel=g_mipIdx; break;
+    case O_VSYNC: d.items={L"Game default",L"Off",L"On"}; d.sel=g_vsyncIdx; break;
+    case O_FPSCAP: d.items={L"Off",L"30 FPS",L"45 FPS",L"60 FPS",L"90 FPS",L"120 FPS",L"144 FPS"}; d.sel=g_capIdx; break;
+    case O_DISPMODE: d.items={L"Game default",L"Borderless window",L"Borderless fullscreen"}; d.sel=g_dispModeIdx; break;
+    case O_MONITOR: { d.items.push_back(L"Game default"); int nm=std::max(1,std::min(4,GetSystemMetrics(SM_CMONITORS))); for(int k=1;k<=nm;k++) d.items.push_back(L"Monitor "+std::to_wstring(k)); d.sel=std::min(g_monitorIdx,(int)d.items.size()-1); } break;
+    case O_REFRESH: d.items.push_back(L"Game default"); for(int k=1;k<8;k++) d.items.push_back(std::to_wstring(kRefresh[k])+L" Hz"); d.sel=g_refreshIdx; break;
+    case O_MAPSIZE: d.items={L"Game default",L"Adjustable (coming soon)"}; d.sel=0; break;
+    case T_ENABLED: case T_LOADADDONS: case T_FRAMESTATS: case T_BOLD: case T_WELCOME: case T_TRAY: case T_EXPLAIN: d.items={L"Off",L"On"}; d.sel=g_toggle[id]?1:0; break;
     default: return; }
     HWND btn=GetDlgItem(g_hwnd,id); if(!btn) return; g_dd=d; RECT br; GetWindowRect(btn,&br); int w=std::max((int)(br.right-br.left),S(220)), hgt=(int)d.items.size()*S(32)+S(10), x=br.left, y=br.bottom+S(4);
     MONITORINFO mi{sizeof mi}; GetMonitorInfoW(MonitorFromWindow(btn,MONITOR_DEFAULTTONEAREST),&mi); if(y+hgt>mi.rcWork.bottom) y=br.top-hgt-S(4); if(x+w>mi.rcWork.right) x=mi.rcWork.right-w;
@@ -741,6 +761,22 @@ static void OnDropdownPick(int id,int i){
     case C_FONT: if(i>=0&&i<5){ g_fontIdx=i; SaveManagerSettings(); ApplyFonts(); RefreshSettingButtons(); ShowPage(g_page); RedrawWindow(g_hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN); } break;
     case C_RENDERER: if(i>=0&&i<2) ApplyRenderer(i); break;
     case C_FSIZE: if(i>=0&&i<4){ g_sizeIdx=i; SaveManagerSettings(); ApplyFonts(); RefreshSettingButtons(); ShowPage(g_page); RedrawWindow(g_hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN); } break;
+    case O_FULLSCREEN: g_opt.fullscreen=(i==1); RefreshOptionButtons(); break;
+    case O_VOICEJP: g_opt.voiceJP=(i==1); RefreshOptionButtons(); break;
+    case O_DECIDE: g_opt.decideReverse=(i==1); RefreshOptionButtons(); break;
+    case H_VOICE: if(!launchOptionsSupported(g_prof[g_cur].id)) break; g_opt.voiceJP=(i==1); if(SaveOptions(true)) SetStatus(g_opt.voiceJP?"Voice set to Japanese. It applies the next time you press 'Play the Game'. (Needs Japanese audio in your copy.)":"Voice set to English. It applies the next time you press 'Play the Game'."); RefreshOptionButtons(); break;
+    case O_FPS: case O_TRIPLE: case O_DISPMODE: case O_MONITOR: case O_REFRESH: case O_ANISO: case O_MIPBIAS: case O_VSYNC: case O_FPSCAP:
+        if(!haveExe()){ Msg("Choose the game first","Select this game first (Home, Find My Game)."); break; }
+        if(id==O_FPS){ g_fpsOverlay=(i==1); IniFile fc; fc.load(curPaths().config); fc.setBool("Diagnostics","FpsOverlay",g_fpsOverlay); if(!fc.save(curPaths().config)) Msg("Could not save","The settings file could not be written."); }
+        else if(id==O_TRIPLE||id==O_DISPMODE||id==O_MONITOR||id==O_REFRESH){ if(id==O_TRIPLE) g_triple=(i==1); else if(id==O_DISPMODE) g_dispModeIdx=i; else if(id==O_MONITOR) g_monitorIdx=i; else g_refreshIdx=i; SaveDisplayTweaks(); }
+        else { if(id==O_ANISO) g_anisoIdx=i; else if(id==O_MIPBIAS) g_mipIdx=i; else if(id==O_VSYNC) g_vsyncIdx=i; else g_capIdx=i; SaveGraphicsTweaks(); }
+        RefreshOptionButtons(); SetStatus("Saved. It applies the next time you press Play."); break;
+    case O_MAPSIZE: if(i==1) Msg("Map size (coming soon)","An adjustable map size for Final Fantasy XIII and Final Fantasy XIII-2 is planned. It is not active yet."); break;
+    case T_ENABLED: case T_LOADADDONS: case T_FRAMESTATS: g_toggle[id]=(i==1); RefreshSettingButtons(); break;
+    case T_BOLD: g_bold=(i==1); g_toggle[T_BOLD]=g_bold; SaveManagerSettings(); ApplyFonts(); ShowPage(g_page); RedrawWindow(g_hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN); RefreshSettingButtons(); break;
+    case T_TRAY: g_trayOpt=(i==1); g_toggle[T_TRAY]=g_trayOpt; SaveManagerSettings(); RefreshSettingButtons(); break;
+    case T_EXPLAIN: g_explainOpt=(i==1); g_toggle[T_EXPLAIN]=g_explainOpt; SaveManagerSettings(); RefreshSettingButtons(); break;
+    case T_WELCOME: g_welcome=(i==1); g_toggle[T_WELCOME]=g_welcome; SaveManagerSettings(); RefreshSettingButtons(); break;
     }
 }
 // ---- welcome note: 5 seconds, OK button, closes by itself. One Piece-style sunset (original drawing, no official artwork).
@@ -810,6 +846,11 @@ static LRESULT CALLBACK BtnProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_P
     else if(m==WM_NCDESTROY) RemoveWindowSubclass(h,BtnProc,2);
     return DefSubclassProc(h,m,w,l);
 }
+static bool IsDropdownId(int id){
+    switch(id){ case C_RENDERER: case C_RES: case C_MSAA: case C_SHADOW: case C_SUMMARY: case C_LOGLEVEL: case C_THEME: case C_FONT: case C_FSIZE:
+    case O_FULLSCREEN: case O_VOICEJP: case O_DECIDE: case O_FPS: case O_ANISO: case O_VSYNC: case O_FPSCAP: case O_MAPSIZE: case O_DISPMODE: case O_MONITOR: case O_REFRESH: case O_TRIPLE: case O_MIPBIAS:
+    case T_ENABLED: case T_LOADADDONS: case T_FRAMESTATS: case T_BOLD: case T_WELCOME: case T_TRAY: case T_EXPLAIN: case H_VOICE: return true; }
+    return false; }
 static void DrawOwner(DRAWITEMSTRUCT* d){
     int id=(int)d->CtlID; HDC dc=d->hDC; RECT r=d->rcItem; if(id==ID_MEMCARD){ DrawMemCard(d); return; } if(id==ID_HERO){ DrawHero(d); return; }
     if(id==ID_QUICKPLAY){ bool pr=(d->itemState&ODS_SELECTED)!=0, ho=(g_hover==id); Fill(dc,r,T().sidebar); COLORREF a=Mix(T().accent,RGB(255,255,255),ho?0.20:0.08), b=Mix(T().accent,RGB(0,0,0),pr?0.30:0.12);
@@ -818,8 +859,9 @@ static void DrawOwner(DRAWITEMSTRUCT* d){
         RECT tr=r; tr.left+=S(58); SelectObject(dc,g_fTitle); SetTextColor(dc,T().accentText); DrawTextW(dc,L"Play",-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE); return; }
 
     bool pressed=(d->itemState&ODS_SELECTED)!=0, dis=(d->itemState&ODS_DISABLED)!=0, hot=(id==g_hover); wchar_t txt[160]; GetWindowTextW(d->hwndItem,txt,160);
-    bool nav=id>=ID_NAV&&id<ID_NAV+PG_COUNT, tab=id>=ID_PROFILE&&id<ID_PROFILE+3, tog=g_toggle.count(id)>0;
-    bool isDD=(id==C_RENDERER||id==C_RES||id==C_MSAA||id==C_SHADOW||id==C_SUMMARY||id==C_LOGLEVEL||id==C_THEME||id==C_FONT||id==C_FSIZE); SetBkMode(dc,TRANSPARENT);
+    bool isDD=IsDropdownId(id); bool nav=id>=ID_NAV&&id<ID_NAV+PG_COUNT, tab=id>=ID_PROFILE&&id<ID_PROFILE+3, tog=g_toggle.count(id)>0&&!isDD; SetBkMode(dc,TRANSPARENT);
+    if(id>=H_SEC1&&id<=H_SEC4){ Fill(dc,r,T().bg); SelectObject(dc,g_fBold); SetTextColor(dc,T().accent); RECT htr=r; htr.left+=S(2); DrawTextW(dc,txt,-1,&htr,DT_LEFT|DT_VCENTER|DT_SINGLELINE); SIZE sz{}; GetTextExtentPoint32W(dc,txt,(int)wcslen(txt),&sz);
+        HPEN lp=CreatePen(PS_SOLID,1,T().border); HGDIOBJ op2=SelectObject(dc,lp); int ly=(r.top+r.bottom)/2; MoveToEx(dc,r.left+S(2)+sz.cx+S(12),ly,nullptr); LineTo(dc,r.right-S(2),ly); SelectObject(dc,op2); DeleteObject(lp); return; }
     if(tog){ Fill(dc,r,T().bg); RECT bx={r.left+S(4),r.top+(r.bottom-r.top-S(22))/2,r.left+S(42),0}; bx.bottom=bx.top+S(22); bool on=g_toggle[id];
         HBRUSH bg=CreateSolidBrush(on?T().accent:T().sidebar); HPEN pen=CreatePen(PS_SOLID,1,on?T().accent:(hot?T().accent:T().border)); HGDIOBJ op=SelectObject(dc,pen),ob=SelectObject(dc,bg); RoundRect(dc,bx.left,bx.top,bx.right,bx.bottom,S(22),S(22)); SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(pen); DeleteObject(bg);
         int kn=S(16), kx=on?bx.right-kn-S(3):bx.left+S(3); HBRUSH kb=CreateSolidBrush(on?T().accentText:T().dim); HPEN kp=CreatePen(PS_NULL,0,0); op=SelectObject(dc,kp); ob=SelectObject(dc,kb); Ellipse(dc,kx,bx.top+S(3),kx+kn,bx.top+S(3)+kn); SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(kb); DeleteObject(kp);
@@ -831,7 +873,7 @@ static void DrawOwner(DRAWITEMSTRUCT* d){
         RoundRect(dc,r.left+1,r.top+1,r.right-1,r.bottom-1,S(12),S(12)); SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(bp); DeleteObject(fb);
         RECT tr=r; InflateRect(&tr,-S(8),-S(2)); SelectObject(dc,sel?g_fHead:g_fBody); SetTextColor(dc,sel?T().text:(hot?T().accent:T().dim));
         RECT calc=tr; DrawTextW(dc,txt,-1,&calc,DT_CALCRECT|DT_WORDBREAK|DT_CENTER); int hh=calc.bottom-calc.top; tr.top+=((tr.bottom-tr.top)-hh)/2; DrawTextW(dc,txt,-1,&tr,DT_CENTER|DT_WORDBREAK); return; }
-    if(isDD){ Fill(dc,r,T().bg); bool open=(g_ddWnd&&g_dd.id==id); RoundPanel(dc,r,T().sidebar,T().sidebar,(hot||open)?T().accent:T().border,S(12)); RECT tr=r; tr.left+=S(14); tr.right-=S(34); SelectObject(dc,g_fBody); SetTextColor(dc,dis?T().dim:((hot||open)?T().accent:T().text)); DrawTextW(dc,txt,-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+    if(isDD){ Fill(dc,r,T().bg); bool open=(g_ddWnd&&g_dd.id==id); RoundPanel(dc,r,T().sidebar,T().sidebar,(hot||open)?T().accent:T().border,S(12)); RECT tr=r; tr.left+=S(14); tr.right-=S(34); SelectObject(dc,g_fBody); SetTextColor(dc,dis?T().dim:((hot||open)?T().accent:T().text)); DrawTextW(dc,txt,-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_END_ELLIPSIS);
         HPEN cp=CreatePen(PS_SOLID,S(2),(hot||open)?T().accent:T().dim); HGDIOBJ op=SelectObject(dc,cp); int cx=r.right-S(18), cy=(r.top+r.bottom)/2; MoveToEx(dc,cx-S(5),cy-S(2),nullptr); LineTo(dc,cx,cy+S(3)); LineTo(dc,cx+S(5),cy-S(2)); SelectObject(dc,op); DeleteObject(cp); return; }
     bool fillNext=(id==g_nextStep)||id==B_SAVE_SETTINGS||id==B_OPT_SAVE; bool key=(id==B_CHOOSE_EXE||id==B_LAUNCH||id==B_INSTALL_ENGINE);
     Fill(dc,r,T().bg); Chrome(dc,r,pressed,false,dis,fillNext,(key||hot)&&!fillNext);
@@ -905,9 +947,9 @@ static void Layout(){
     int tabsX=sw+pad, gapT=S(10), tabW=(rc.right-tabsX-pad-2*gapT)/3, tabH=S(40); for(int i=0;i<3;i++) SetWindowPos(GetDlgItem(g_hwnd,ID_PROFILE+i),nullptr,tabsX+i*(tabW+gapT),tb+(tabBar-tabH)/2,tabW,tabH,SWP_NOZORDER);
     SetWindowPos(g_status,nullptr,sw+pad,rc.bottom-sh,rc.right-sw-pad-S(190),sh,SWP_NOZORDER); SetWindowPos(g_progress,nullptr,rc.right-S(180),rc.bottom-sh+S(8),S(164),S(14),SWP_NOZORDER);
     RECT c={sw+pad,tb+tabBar+pad,rc.right-pad,rc.bottom-sh-S(6)}; int gap=S(10), bh=S(40);
-    for(int i=0;i<PG_COUNT;i++){ auto& pg=g_pages[i]; bool cols3=(i==PG_HOME||i==PG_OPTIONS||i==PG_SETTINGS); int bw=cols3?(c.right-c.left-2*gap)/3:S(236); int x=c.left,yy=c.top,col=0; int bh2=(i==PG_OPTIONS)?S(34):bh, gap2=(i==PG_OPTIONS)?S(6):gap;
+    for(int i=0;i<PG_COUNT;i++){ auto& pg=g_pages[i]; bool cols3=(i==PG_HOME||i==PG_OPTIONS||i==PG_SETTINGS); int bw=cols3?(c.right-c.left-2*gap)/3:S(236); int x=c.left,yy=c.top,col=0; int bh2=(i==PG_OPTIONS)?S(32):bh, gap2=(i==PG_OPTIONS)?S(6):gap;
         if(i==PG_HOME&&pg.card){ int hh=S(104); SetWindowPos(pg.card,nullptr,c.left,c.top,c.right-c.left,hh,SWP_NOZORDER); yy=c.top+hh+S(12); }
-        for(HWND b:pg.buttons){ if(cols3?(col==3):(x+bw>c.right&&x>c.left)){ x=c.left; yy+=bh2+gap2; col=0; } SetWindowPos(b,nullptr,x,yy,bw,bh2,SWP_NOZORDER); x+=bw+gap; col++; }
+        for(HWND b:pg.buttons){ int bid2=GetDlgCtrlID(b); if(bid2>=H_SEC1&&bid2<=H_SEC4){ if(col>0) yy+=bh2+gap2; x=c.left; col=0; SetWindowPos(b,nullptr,c.left,yy,c.right-c.left,S(22),SWP_NOZORDER); yy+=S(22)+S(4); continue; } if(cols3?(col==3):(x+bw>c.right&&x>c.left)){ x=c.left; yy+=bh2+gap2; col=0; } SetWindowPos(b,nullptr,x,yy,bw,bh2,SWP_NOZORDER); x+=bw+gap; col++; }
         int top=yy+(pg.buttons.empty()?0:bh2+S(14)); int bottom=c.bottom;
         if(i!=PG_HOME&&pg.card){ int ch=S(150); SetWindowPos(pg.card,nullptr,c.left,top,c.right-c.left,ch,SWP_NOZORDER); top+=ch+S(12); }
         if(pg.main&&pg.second){ int split=top+(bottom-top)*58/100; SetWindowPos(pg.main,nullptr,c.left,top,c.right-c.left,split-top,SWP_NOZORDER); SetWindowPos(pg.second,nullptr,c.left,split+S(10),c.right-c.left,bottom-split-S(10),SWP_NOZORDER); }
@@ -927,7 +969,10 @@ static void BuildUi(){
     g_pages[PG_ADDONS].main=MakeList(g_hwnd,ID_LIST_ADDONS,{{L"Add-on",S(230)},{L"Status",S(150)},{L"Order",S(60)},{L"Architecture",S(110)},{L"Size",S(80)},{L"Compatibility",S(260)},{L"Details",S(420)}}); g_pages[PG_ADDONS].second=MakeRich(ID_EDIT+1);
     MakeBtn(PG_PERF,B_MON_START,L"Start Monitoring"); MakeBtn(PG_PERF,B_MON_STOP,L"Stop Monitoring"); MakeBtn(PG_PERF,B_LAUNCH_MON,L"Launch + Monitor"); MakeBtn(PG_PERF,B_EXPORT_CSV,L"Export CSV"); MakeBtn(PG_PERF,B_REPORT,L"View Report"); MakeBtn(PG_PERF,B_SAVE_REPORT,L"Save Report"); MakeBtn(PG_PERF,B_COMPARE,L"Compare Frame Data..."); g_pages[PG_PERF].main=MakeRich(ID_EDIT+2);
     MakeBtn(PG_MEM,B_LAA_CHECK,L"Check Status"); MakeBtn(PG_MEM,B_LAA_ENABLE,L"Enable 4 GB Flag"); MakeBtn(PG_MEM,B_LAA_RESTORE,L"Restore Original"); g_pages[PG_MEM].card=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_OWNERDRAW,0,0,10,10,g_hwnd,(HMENU)(INT_PTR)ID_MEMCARD,g_inst,nullptr); g_pages[PG_MEM].main=MakeRich(ID_EDIT+3);
-    MakeBtn(PG_OPTIONS,C_RES,L"Resolution: Game default"); MakeBtn(PG_OPTIONS,C_MSAA,L"Anti-aliasing: Off"); MakeBtn(PG_OPTIONS,C_SHADOW,L"Shadow quality: Game default"); MakeBtn(PG_OPTIONS,O_FULLSCREEN,L"Full screen"); MakeBtn(PG_OPTIONS,O_VOICEJP,L"Japanese voice"); MakeBtn(PG_OPTIONS,O_DECIDE,L"Swap Confirm / Cancel"); MakeBtn(PG_OPTIONS,O_FPS,L"Live FPS overlay"); MakeBtn(PG_OPTIONS,C_RENDERER,L"Graphics engine: Windows (default)"); MakeBtn(PG_OPTIONS,O_ANISO,L"Anisotropic filtering: Game default"); MakeBtn(PG_OPTIONS,O_VSYNC,L"VSync: Game default"); MakeBtn(PG_OPTIONS,O_FPSCAP,L"Frame limit: Off"); MakeBtn(PG_OPTIONS,O_MAPSIZE,L"Map size (coming soon)"); MakeBtn(PG_OPTIONS,O_DISPMODE,L"Window mode: Game default"); MakeBtn(PG_OPTIONS,O_MONITOR,L"Monitor: Game default"); MakeBtn(PG_OPTIONS,O_REFRESH,L"Refresh rate: Game default"); MakeBtn(PG_OPTIONS,O_TRIPLE,L"Triple buffering"); MakeBtn(PG_OPTIONS,O_MIPBIAS,L"Texture sharpness: Game default"); MakeBtn(PG_OPTIONS,B_OPT_SAVE,L"Save Game Options"); g_pages[PG_OPTIONS].main=MakeRich(ID_EDIT+7);
+    EnableWindow(MakeBtn(PG_OPTIONS,H_SEC1,L"PICTURE AND DISPLAY"),FALSE); MakeBtn(PG_OPTIONS,C_RES,L"Resolution: Game default"); MakeBtn(PG_OPTIONS,O_DISPMODE,L"Window mode: Game default"); MakeBtn(PG_OPTIONS,O_MONITOR,L"Monitor: Game default"); MakeBtn(PG_OPTIONS,O_REFRESH,L"Refresh rate: Game default"); MakeBtn(PG_OPTIONS,O_VSYNC,L"VSync: Game default"); MakeBtn(PG_OPTIONS,O_FPSCAP,L"Frame limit: Off"); MakeBtn(PG_OPTIONS,O_TRIPLE,L"Triple buffering: Off");
+    EnableWindow(MakeBtn(PG_OPTIONS,H_SEC2,L"QUALITY"),FALSE); MakeBtn(PG_OPTIONS,C_MSAA,L"Anti-aliasing: Off"); MakeBtn(PG_OPTIONS,C_SHADOW,L"Shadow quality: Game default"); MakeBtn(PG_OPTIONS,O_ANISO,L"Anisotropic filtering: Game default"); MakeBtn(PG_OPTIONS,O_MIPBIAS,L"Texture sharpness: Game default");
+    EnableWindow(MakeBtn(PG_OPTIONS,H_SEC3,L"GAME"),FALSE); MakeBtn(PG_OPTIONS,O_FULLSCREEN,L"Full screen: Off"); MakeBtn(PG_OPTIONS,O_VOICEJP,L"Voice: Game default"); MakeBtn(PG_OPTIONS,O_DECIDE,L"Confirm / Cancel: Normal");
+    EnableWindow(MakeBtn(PG_OPTIONS,H_SEC4,L"ENGINE AND TOOLS"),FALSE); MakeBtn(PG_OPTIONS,C_RENDERER,L"Graphics engine: Windows (default)"); MakeBtn(PG_OPTIONS,O_FPS,L"Live FPS overlay: Off"); MakeBtn(PG_OPTIONS,O_MAPSIZE,L"Map size: Game default"); MakeBtn(PG_OPTIONS,B_OPT_SAVE,L"Save Game Options");                  g_pages[PG_OPTIONS].main=MakeRich(ID_EDIT+7);
     MakeBtn(PG_BACKUPS,B_BK_RESTORE,L"Restore Selected"); MakeBtn(PG_BACKUPS,B_BK_OPEN,L"Open Backups Folder"); g_pages[PG_BACKUPS].main=MakeList(g_hwnd,ID_LIST_BACKUPS,{{L"Backup file",S(520)},{L"Size",S(110)},{L"Type",S(220)}}); g_pages[PG_BACKUPS].second=MakeRich(ID_EDIT+4);
     MakeBtn(PG_SETTINGS,T_ENABLED,L"Poneglyph engine ON"); MakeBtn(PG_SETTINGS,T_LOADADDONS,L"Load add-ons"); MakeBtn(PG_SETTINGS,T_FRAMESTATS,L"Frame statistics (light)"); MakeBtn(PG_SETTINGS,T_BOLD,L"Bold text"); MakeBtn(PG_SETTINGS,T_WELCOME,L"Show welcome note"); MakeBtn(PG_SETTINGS,T_TRAY,L"Hide in tray while playing"); MakeBtn(PG_SETTINGS,T_EXPLAIN,L"Explain how the game ended");
     MakeBtn(PG_SETTINGS,C_THEME,L"Theme"); MakeBtn(PG_SETTINGS,C_FONT,L"Font"); MakeBtn(PG_SETTINGS,C_FSIZE,L"Text size"); MakeBtn(PG_SETTINGS,C_SUMMARY,L"Summary every 10 s"); MakeBtn(PG_SETTINGS,C_LOGLEVEL,L"Log detail: Normal"); MakeBtn(PG_SETTINGS,B_SAVE_SETTINGS,L"Save Settings"); g_pages[PG_SETTINGS].main=MakeRich(ID_EDIT+5);
@@ -939,6 +984,7 @@ static void BuildUi(){
 static void OpenFolder(const fs::path& p){ std::error_code ec; fs::create_directories(p,ec); ShellExecuteW(g_hwnd,L"open",p.wstring().c_str(),nullptr,nullptr,SW_SHOW); }
 static void SwitchProfile(int i){ g_cur=i; g_scan.clear(); g_samples.clear(); g_homeScroll=0; MonitorStop(); SaveManagerSettings(); ShowPage(g_page); for(int k=0;k<3;k++) InvalidateRect(GetDlgItem(g_hwnd,ID_PROFILE+k),nullptr,TRUE); }
 static void OnCommand(int id){
+    if(IsDropdownId(id)){ OpenDropdown(id); return; }
     if(id>=ID_NAV&&id<ID_NAV+PG_COUNT){ ShowPage(id-ID_NAV); return; } if(id>=ID_PROFILE&&id<ID_PROFILE+3){ SwitchProfile(id-ID_PROFILE); return; }
     switch(id){
     case ID_QUICKPLAY: { DWORD pid=LaunchGame(); if(pid) WatchStart(pid); } break;
@@ -955,7 +1001,7 @@ static void OnCommand(int id){
     case C_RENDERER: case C_RES: case C_MSAA: case C_SHADOW: case C_SUMMARY: case C_LOGLEVEL: case C_THEME: case C_FONT: case C_FSIZE: OpenDropdown(id); break;
     case B_OPT_SAVE: if(!launchOptionsSupported(g_prof[g_cur].id)){ Msg("Not available for this game","Lightning Returns does not read these start-up options."); break; } SaveOptions(false); break;
     case B_SCAN: DoScan(); break; case B_ENABLE: SetEnabledSel(true); break; case B_DISABLE: SetEnabledSel(false); break; case B_INSTALL_ZIP: InstallZip(); break; case B_REMOVE_PKG: RemovePkg(); break; case B_OPEN_ADDONS: if(haveExe()) OpenFolder(curPaths().addons); break;
-    case B_MON_START: MonitorStart(); break; case B_MON_STOP: MonitorStop(); SetStatus("Monitoring stopped."); break; case B_LAUNCH_MON: MonitorStart(); LaunchGame(); break;
+    case B_MON_START: MonitorStart(); break; case B_MON_STOP: MonitorStop(); SetStatus("Monitoring stopped."); break; case B_LAUNCH_MON: MonitorStart(); if(LaunchGame()&&g_trayOpt) TrayHide(); break;
     case B_EXPORT_CSV: ExportCsv(); break; case B_REPORT: ShowReport(); break; case B_SAVE_REPORT: SaveReport(); break; case B_COMPARE: CompareFrames(); break;
     case B_LAA_CHECK: LaaCheck(); break; case B_LAA_ENABLE: LaaEnable(true); break; case B_LAA_RESTORE: LaaRestore(); break;
     case B_BK_RESTORE: RestoreSelectedBackup(); break; case B_BK_OPEN: if(haveExe()) OpenFolder(curPaths().backups); break;

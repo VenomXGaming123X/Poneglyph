@@ -7,9 +7,12 @@
 namespace pgengine {
 HMODULE g_self=nullptr; pg::Logger g_log;
 const char kEngineId[]="PONEGLYPH_ENGINE_ID_7A3F";
-static std::once_flag g_init; static bool g_enabled=true, g_frameStats=false; static int g_summarySecs=10;
-static pg::ProfilePaths g_pp; static std::string g_gameKey="unknown"; static std::wstring g_gameDirW;
+static std::once_flag g_init; static bool g_enabled=true, g_frameStats=false, g_fpsOverlay=false; static int g_summarySecs=10;
+static bool g_displayActive=false; static std::filesystem::path g_displayMarker; static pg::ProfilePaths g_pp; static std::string g_gameKey="unknown"; static std::wstring g_gameDirW;
 bool FrameStatsEnabled(){ return g_enabled&&g_frameStats; }
+static DWORD WINAPI DisplayHealthThread(LPVOID){ Sleep(20000); std::error_code ec; std::filesystem::remove(g_displayMarker,ec); g_log.log(pg::LogLevel::Info,"Display options health check passed: the game is still running after 20 seconds."); return 0; }
+static DisplayCfg ReadDisplayCfg(pg::IniFile& cfg){ DisplayCfg d; std::string v=pg::toLower(cfg.get("Graphics","VSync","default")); d.vsync=v=="off"?1:v=="on"?2:0; d.frameLimit=cfg.getInt("Graphics","FrameLimit",0); if(d.frameLimit<0||d.frameLimit>1000) d.frameLimit=0;
+    std::string m=pg::toLower(cfg.get("Display","Mode","default")); d.borderless=m=="window"?1:m=="fullscreen"?2:0; d.monitor=cfg.getInt("Display","Monitor",0); if(d.monitor<0||d.monitor>16) d.monitor=0; d.refresh=cfg.getInt("Display","RefreshRate",0); if(d.refresh<0||d.refresh>1000) d.refresh=0; d.triple=cfg.getBool("Display","TripleBuffer",false); return d; }
 
 // ---- SEH-protected primitives: no C++ objects with destructors in these functions (MSVC C2712).
 static HMODULE SafeLoad(const wchar_t* path,DWORD* err,DWORD* exc){
@@ -88,15 +91,23 @@ void InitializeOnce(){
         g_log.log(pg::LogLevel::Info,"==== Poneglyph Engine %s (%s) starting in %s, game profile '%s' ====",PG_ENGINE_VERSION,kEngineId,exeName.c_str(),g_gameKey.c_str());
         if(gid!=pg::GameId::Unknown){ auto info=pg::gameInfo(gid); if(!pg::iequals(pg::pathToUtf8(std::filesystem::path(exe).filename()),info->exeName)) g_log.log(pg::LogLevel::Warn,"unexpected exe name"); }
         else g_log.log(pg::LogLevel::Warn,"The host executable '%s' is not one of the three supported games. Forwarding still works; add-ons are loaded as configured.",exeName.c_str());
-        g_enabled=cfg.getBool("General","Enabled",true); g_frameStats=cfg.getBool("Diagnostics","FrameStats",false); g_summarySecs=cfg.getInt("Diagnostics","SummarySeconds",10); if(g_summarySecs<2) g_summarySecs=2; if(g_summarySecs>300) g_summarySecs=300;
+        g_enabled=cfg.getBool("General","Enabled",true); g_frameStats=cfg.getBool("Diagnostics","FrameStats",false); g_fpsOverlay=cfg.getBool("Diagnostics","FpsOverlay",false); g_summarySecs=cfg.getInt("Diagnostics","SummarySeconds",10); if(g_summarySecs<2) g_summarySecs=2; if(g_summarySecs>300) g_summarySecs=300;
         if(g_enabled) RendererSetup(cfg);
         if(!EnsureRealD3D9()){ g_log.log(pg::LogLevel::Error,"Genuine Direct3D 9 DLL unavailable. Add-ons will NOT be loaded (safe mode)."); return; }
         if(!g_enabled){ g_log.log(pg::LogLevel::Warn,"Poneglyph is disabled in poneglyph.ini (General/Enabled=0): pure pass-through."); return; }
         std::string msg; auto rec=pg::applyCrashRecovery(g_pp.logs/"loading.marker",g_pp.config,msg); if(!rec.empty()) g_log.log(pg::LogLevel::Warn,"RECOVERY: %s",msg.c_str());
+        { DisplayCfg d=ReadDisplayCfg(cfg); bool risky=d.borderless||d.monitor>0||d.refresh>0||d.triple; g_displayMarker=g_pp.logs/"display.marker"; std::error_code ec2;
+          if(risky&&std::filesystem::exists(g_displayMarker,ec2)){
+              g_log.log(pg::LogLevel::Warn,"RECOVERY: the last start with window, monitor, refresh-rate or triple-buffer options did not stay running for 20 seconds. Those options were switched back to the game default. You can try them again in Game Options.");
+              cfg.set("Display","Mode","default"); cfg.setInt("Display","Monitor",0); cfg.setInt("Display","RefreshRate",0); cfg.setBool("Display","TripleBuffer",false); cfg.set("Display","LastRecovery",pg::nowStamp()); cfg.save(g_pp.config);
+              d.borderless=0; d.monitor=0; d.refresh=0; d.triple=false; std::filesystem::remove(g_displayMarker,ec2); }
+          else if(risky){ pg::writeFileAtomic(g_displayMarker,"1"); HANDLE t=CreateThread(nullptr,0,DisplayHealthThread,nullptr,0,nullptr); if(t) CloseHandle(t); }
+          SetDisplayConfig(d); g_displayActive=d.any(); if(g_displayActive) g_log.log(pg::LogLevel::Info,"Display options active: VSync=%d frame limit=%d refresh=%d monitor=%d window mode=%d triple buffer=%d",d.vsync,d.frameLimit,d.refresh,d.monitor,d.borderless,(int)d.triple); }
         LoadAddons();
         if(g_frameStats) g_log.log(pg::LogLevel::Info,"Frame statistics ON (summary every %d s).",g_summarySecs);
+        if(g_fpsOverlay) g_log.log(pg::LogLevel::Info,"Live FPS overlay ON (top-left corner).");
     });
 }
-void OnD3D9ObjectCreated(void* d3d,bool isEx){ if(FrameStatsEnabled()){ InstallD3DHooks(d3d,isEx); StartFrameSampler((g_pp.logs/"framestats.csv").c_str(),g_summarySecs); } }
-void OnShutdown(bool terminating){ if(!g_rendererMarker.empty()){ std::error_code ec; std::filesystem::remove(g_rendererMarker,ec); } if(g_frameStats) StopFrameSampler(!terminating); g_log.log(pg::LogLevel::Info,"==== Poneglyph Engine shutdown (%s) ====",terminating?"process exit":"unload"); g_log.close(); }
+void OnD3D9ObjectCreated(void* d3d,bool isEx){ bool ov=g_enabled&&g_fpsOverlay; if(FrameStatsEnabled()||ov||g_displayActive){ SetFpsOverlay(ov); InstallD3DHooks(d3d,isEx); if(FrameStatsEnabled()) StartFrameSampler((g_pp.logs/"framestats.csv").c_str(),g_summarySecs); } }
+void OnShutdown(bool terminating){ if(!g_displayMarker.empty()){ std::error_code ec3; std::filesystem::remove(g_displayMarker,ec3); } if(!g_rendererMarker.empty()){ std::error_code ec; std::filesystem::remove(g_rendererMarker,ec); } if(g_frameStats) StopFrameSampler(!terminating); g_log.log(pg::LogLevel::Info,"==== Poneglyph Engine shutdown (%s) ====",terminating?"process exit":"unload"); g_log.close(); }
 }

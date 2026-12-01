@@ -6,6 +6,7 @@
 #include "poneglyph/stats.hpp"
 #include "poneglyph/util.hpp"
 #include <atomic>
+#include <mmsystem.h>
 #include <vector>
 #include <cstdio>
 namespace pgengine {
@@ -22,8 +23,67 @@ inline void Tick(){
     if(g_last.QuadPart){ double ms=(double)(n.QuadPart-g_last.QuadPart)*1000.0/(double)g_freq.QuadPart; if(ms<10000.0){ unsigned long h=g_head.load(std::memory_order_relaxed); g_ring[h&(kRing-1)]=(float)ms; g_head.store(h+1,std::memory_order_release); } }
     g_last=n;
 }
-HRESULT STDMETHODCALLTYPE HookPresent(void* self,const RECT* a,const RECT* b,HWND w,const void* c){ Tick(); return g_origPresent(self,a,b,w,c); }
-HRESULT STDMETHODCALLTYPE HookPresentEx(void* self,const RECT* a,const RECT* b,HWND w,const void* c,DWORD f){ Tick(); return g_origPresentEx(self,a,b,w,c,f); }
+// ---- optional live FPS overlay: draws a small number with plain Clear() rectangles (no textures, shaders or D3DX), only when FpsOverlay=1
+std::atomic<bool> g_overlay{false}; unsigned g_ovFrames=0; LARGE_INTEGER g_ovStart{}; int g_fps=0, g_ovScale=2;
+typedef HRESULT (STDMETHODCALLTYPE* PFN_Clear)(void*,DWORD,const RECT*,DWORD,DWORD,float,DWORD);
+typedef HRESULT (STDMETHODCALLTYPE* PFN_GetCreationParameters)(void*,void*);
+struct PgCreationParams { UINT adapter; UINT deviceType; HWND focus; DWORD flags; };
+const unsigned char kSeg[10]={63,6,91,79,102,109,125,7,127,111};   // seven-segment masks for 0-9 (a=1 b=2 c=4 d=8 e=16 f=32 g=64)
+const int kSegRect[7][4]={{1,0,7,2},{6,1,8,7},{6,7,8,13},{1,12,7,14},{0,7,2,13},{0,1,2,7},{1,6,7,8}};   // a b c d e f g in a 8x14 cell
+void OverlayRescale(void* dev){
+    void** vt=*(void***)dev; PFN_GetCreationParameters gcp=(PFN_GetCreationParameters)vt[9]; if(!gcp) return;
+    PgCreationParams cp{}; if(FAILED(gcp(dev,&cp))||!cp.focus) return; RECT rc{}; if(!GetClientRect(cp.focus,&rc)) return;
+    int s=(int)((rc.bottom-rc.top)/360); if(s<1) s=1; if(s>6) s=6; g_ovScale=s;
+}
+void OverlayDraw(void* dev){
+    void** vt=*(void***)dev; PFN_Clear clr=(PFN_Clear)vt[43]; if(!clr) return;
+    int v=g_fps<0?0:(g_fps>999?999:g_fps); int digits[3]; int nd=0; if(v>=100) digits[nd++]=v/100; if(v>=10) digits[nd++]=(v/10)%10; digits[nd++]=v%10;
+    const int s=g_ovScale, margin=6*s, pad=3*s, cellW=8*s, gap=3*s, boxW=3*cellW+2*gap+2*pad, boxH=14*s+2*pad;
+    RECT bg={margin,margin,margin+boxW,margin+boxH}; clr(dev,1,&bg,1,0xFF101418,1.0f,0);
+    RECT segs[21]; int n=0; int x0=margin+pad+(3-nd)*(cellW+gap), y0=margin+pad;
+    for(int d=0;d<nd;d++){ int x=x0+d*(cellW+gap); for(int k=0;k<7;k++) if(kSeg[digits[d]]&(1<<k)){ segs[n].left=x+kSegRect[k][0]*s; segs[n].top=y0+kSegRect[k][1]*s; segs[n].right=x+kSegRect[k][2]*s; segs[n].bottom=y0+kSegRect[k][3]*s; n++; } }
+    DWORD col=g_fps>=55?0xFF38E070:(g_fps>=30?0xFFFFD83A:0xFFFF4545); if(n>0) clr(dev,(DWORD)n,segs,1,col,1.0f,0);
+}
+inline void OverlayFrame(void* dev){
+    LARGE_INTEGER n; QueryPerformanceCounter(&n); if(!g_ovStart.QuadPart){ g_ovStart=n; g_ovFrames=0; OverlayRescale(dev); }
+    ++g_ovFrames; double el=(double)(n.QuadPart-g_ovStart.QuadPart)/(double)g_freq.QuadPart;
+    if(el>=0.5){ g_fps=(int)((double)g_ovFrames/el+0.5); g_ovFrames=0; g_ovStart=n; OverlayRescale(dev); }
+    OverlayDraw(dev);
+}
+// ---- optional display options and frame limiter. Everything is off unless the owner turns it on in Game Options.
+// They work by adjusting the device settings the game hands to Direct3D (x86 D3DPRESENT_PARAMETERS = 14 DWORDs), so no game memory is touched.
+DisplayCfg g_disp; bool g_dispOn=false; void* g_lastD3d=nullptr; UINT g_lastAdapter=0; double g_limitMs=0.0; LARGE_INTEGER g_nextFrame{};
+typedef HMONITOR (STDMETHODCALLTYPE* PFN_GetAdapterMonitor)(void*,UINT);
+typedef HRESULT (STDMETHODCALLTYPE* PFN_Reset)(void*,void*);
+PFN_Reset g_origReset=nullptr;
+void ApplyParams(UINT* adapter,DWORD* p){
+    if(!g_dispOn||!p) return;
+    if(adapter&&g_disp.monitor>0) *adapter=(UINT)(g_disp.monitor-1);
+    if(g_disp.vsync==1) p[13]=0x80000000u; else if(g_disp.vsync==2) p[13]=1u;      // immediate / every refresh
+    if(g_disp.triple&&p[3]<2) p[3]=2;                                              // back buffer count 2 = triple buffering
+    if(g_disp.borderless){ p[8]=1; p[12]=0; }                                      // windowed, refresh rate must be 0
+    else if(g_disp.refresh>0&&p[8]==0) p[12]=(DWORD)g_disp.refresh;                // exclusive full screen only
+}
+bool MonitorRectFor(void* d3d,UINT adapter,RECT* r){
+    if(!d3d) return false; void** vt=*(void***)d3d; PFN_GetAdapterMonitor f=(PFN_GetAdapterMonitor)vt[15]; if(!f) return false;
+    HMONITOR m=f(d3d,adapter); if(!m) return false; MONITORINFO mi{}; mi.cbSize=sizeof mi; if(!GetMonitorInfoW(m,&mi)) return false; *r=mi.rcMonitor; return true; }
+void StyleBorderless(HWND w,DWORD* p){
+    if(!g_dispOn||!g_disp.borderless||!p) return; HWND hw=(HWND)(UINT_PTR)p[7]; if(!hw) hw=w; if(!hw||!IsWindow(hw)) return;
+    LONG st=GetWindowLongW(hw,GWL_STYLE); st&=~(WS_CAPTION|WS_THICKFRAME|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_SYSMENU); st|=WS_POPUP; SetWindowLongW(hw,GWL_STYLE,st);
+    LONG ex=GetWindowLongW(hw,GWL_EXSTYLE); ex&=~(WS_EX_DLGMODALFRAME|WS_EX_CLIENTEDGE|WS_EX_STATICEDGE|WS_EX_WINDOWEDGE); SetWindowLongW(hw,GWL_EXSTYLE,ex);
+    RECT mr{}; if(!MonitorRectFor(g_lastD3d,g_lastAdapter,&mr)){ HMONITOR m=MonitorFromWindow(hw,MONITOR_DEFAULTTOPRIMARY); MONITORINFO mi{}; mi.cbSize=sizeof mi; if(!GetMonitorInfoW(m,&mi)) return; mr=mi.rcMonitor; }
+    int x=mr.left,y=mr.top,cw=mr.right-mr.left,ch=mr.bottom-mr.top;
+    if(g_disp.borderless==1){ int bw=(int)p[0],bh=(int)p[1]; if(bw<=0||bh<=0){ RECT cr{}; GetClientRect(hw,&cr); bw=cr.right; bh=cr.bottom; } if(bw>0&&bh>0&&bw<=cw&&bh<=ch){ x=mr.left+(cw-bw)/2; y=mr.top+(ch-bh)/2; cw=bw; ch=bh; } }
+    SetWindowPos(hw,HWND_TOP,x,y,cw,ch,SWP_FRAMECHANGED|SWP_SHOWWINDOW|SWP_NOACTIVATE); }
+inline void LimitFrame(){
+    if(g_limitMs<=0.0) return; LARGE_INTEGER n; QueryPerformanceCounter(&n); LONGLONG step=(LONGLONG)(g_limitMs*(double)g_freq.QuadPart/1000.0); if(step<1) return;
+    if(g_nextFrame.QuadPart==0||n.QuadPart>g_nextFrame.QuadPart+step*8) g_nextFrame.QuadPart=n.QuadPart;   // first frame, or far behind: restart the schedule
+    g_nextFrame.QuadPart+=step;
+    for(;;){ QueryPerformanceCounter(&n); LONGLONG rem=g_nextFrame.QuadPart-n.QuadPart; if(rem<=0) break; double ms=(double)rem*1000.0/(double)g_freq.QuadPart; if(ms>2.5) Sleep((DWORD)(ms-1.5)); else YieldProcessor(); }
+}
+HRESULT STDMETHODCALLTYPE HookReset(void* self,void* p){ DWORD* pp=(DWORD*)p; ApplyParams(nullptr,pp); HRESULT hr=g_origReset(self,p); if(SUCCEEDED(hr)) StyleBorderless(nullptr,pp); return hr; }
+HRESULT STDMETHODCALLTYPE HookPresent(void* self,const RECT* a,const RECT* b,HWND w,const void* c){ Tick(); if(g_overlay.load(std::memory_order_relaxed)) OverlayFrame(self); HRESULT hr=g_origPresent(self,a,b,w,c); LimitFrame(); return hr; }
+HRESULT STDMETHODCALLTYPE HookPresentEx(void* self,const RECT* a,const RECT* b,HWND w,const void* c,DWORD f){ Tick(); if(g_overlay.load(std::memory_order_relaxed)) OverlayFrame(self); HRESULT hr=g_origPresentEx(self,a,b,w,c,f); LimitFrame(); return hr; }
 bool PatchSlot(void** vtbl,int idx,void* hook,void** origOut){
     for(int i=0;i<g_nPatched;i++) if(g_patchedVtables[i]==(void*)(vtbl+idx)) return true;   // already patched (shared vtable)
     DWORD old; if(!VirtualProtect(&vtbl[idx],sizeof(void*),PAGE_READWRITE,&old)) return false;
@@ -34,11 +94,14 @@ void HookDevice(void* dev,bool ex){
     if(!dev) return; void** vt=*(void***)dev;
     if(PatchSlot(vt,17,(void*)HookPresent,(void**)&g_origPresent)) g_log.log(pg::LogLevel::Debug,"Present hooked");
     if(ex) PatchSlot(vt,121,(void*)HookPresentEx,(void**)&g_origPresentEx);
+    if(g_dispOn) PatchSlot(vt,16,(void*)HookReset,(void**)&g_origReset);   // IDirect3DDevice9::Reset (index 16)
 }
 HRESULT STDMETHODCALLTYPE HookCreateDevice(void* self,UINT a,UINT t,HWND w,DWORD f,void* p,void** out){
-    HRESULT hr=g_origCreateDevice(self,a,t,w,f,p,out); if(SUCCEEDED(hr)&&out&&*out) HookDevice(*out,false); return hr; }
+    DWORD* pp=(DWORD*)p; UINT ad=a; if(g_dispOn){ ApplyParams(&ad,pp); g_lastD3d=self; g_lastAdapter=ad; }
+    HRESULT hr=g_origCreateDevice(self,ad,t,w,f,p,out); if(SUCCEEDED(hr)&&out&&*out){ HookDevice(*out,false); if(g_dispOn) StyleBorderless(w,pp); } return hr; }
 HRESULT STDMETHODCALLTYPE HookCreateDeviceEx(void* self,UINT a,UINT t,HWND w,DWORD f,void* p,void* m,void** out){
-    typedef HRESULT (STDMETHODCALLTYPE* F)(void*,UINT,UINT,HWND,DWORD,void*,void*,void**); HRESULT hr=((F)g_origCreateDeviceEx)(self,a,t,w,f,p,m,out); if(SUCCEEDED(hr)&&out&&*out) HookDevice(*out,true); return hr; }
+    typedef HRESULT (STDMETHODCALLTYPE* F)(void*,UINT,UINT,HWND,DWORD,void*,void*,void**); DWORD* pp=(DWORD*)p; UINT ad=a; if(g_dispOn){ ApplyParams(&ad,pp); g_lastD3d=self; g_lastAdapter=ad; }
+    HRESULT hr=((F)g_origCreateDeviceEx)(self,ad,t,w,f,p,m,out); if(SUCCEEDED(hr)&&out&&*out){ HookDevice(*out,true); if(g_dispOn) StyleBorderless(w,pp); } return hr; }
 // sampler thread
 HANDLE g_thread=nullptr, g_stop=nullptr; wchar_t g_csv[MAX_PATH]; int g_secs=10; unsigned long g_tail=0; bool g_started=false;
 void Flush(){
@@ -50,6 +113,8 @@ void Flush(){
 }
 DWORD WINAPI SamplerMain(LPVOID){ SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL); while(WaitForSingleObject(g_stop,(DWORD)g_secs*1000)==WAIT_TIMEOUT) Flush(); Flush(); return 0; }
 }
+void SetFpsOverlay(bool on){ g_overlay.store(on); }
+void SetDisplayConfig(const DisplayCfg& d){ g_disp=d; g_dispOn=d.any(); g_limitMs=d.frameLimit>0?1000.0/(double)d.frameLimit:0.0; QueryPerformanceFrequency(&g_freq); if(d.frameLimit>0) timeBeginPeriod(1); }
 void InstallD3DHooks(void* d3d,bool ex){
     if(!d3d) return; QueryPerformanceFrequency(&g_freq); void** vt=*(void***)d3d;
     if(ex) PatchSlot(vt,20,(void*)HookCreateDeviceEx,(void**)&g_origCreateDeviceEx);

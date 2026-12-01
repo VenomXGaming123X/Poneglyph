@@ -9,7 +9,7 @@ add_custom_command(
 add_library(PoneglyphEngine SHARED dllmain.cpp proxy.cpp runtime.cpp hooks.cpp PoneglyphEngine.rc "${PG_GENERATED_DEF}")
 set_target_properties(PoneglyphEngine PROPERTIES OUTPUT_NAME "d3d9" PREFIX "")
 target_include_directories(PoneglyphEngine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/Source/PoneglyphSDK)
-target_link_libraries(PoneglyphEngine PRIVATE PoneglyphCore kernel32 user32)
+target_link_libraries(PoneglyphEngine PRIVATE PoneglyphCore kernel32 user32 winmm)
 target_compile_definitions(PoneglyphEngine PRIVATE _CRT_SECURE_NO_WARNINGS)
 if(MSVC)
   target_compile_options(PoneglyphEngine PRIVATE /W4 /utf-8 /EHsc /GS /guard:cf /O2)

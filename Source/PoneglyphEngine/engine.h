@@ -15,6 +15,8 @@
 #include "poneglyph/games.hpp"
 #define PG_ENGINE_VERSION "1.0.0"
 namespace pgengine {
+struct DisplayCfg { int vsync=0 /*0 game default,1 off,2 on*/, frameLimit=0, refresh=0, monitor=0 /*0 default, n = display n*/, borderless=0 /*0 off,1 window,2 fullscreen*/; bool triple=false;
+    bool any() const { return vsync||frameLimit>0||refresh>0||monitor>0||borderless||triple; } };
 extern HMODULE g_self;                 // this DLL
 extern pg::Logger g_log;
 // proxy.cpp
@@ -33,6 +35,8 @@ void OnD3D9ObjectCreated(void* d3d9, bool isEx);   // may install lightweight vt
 void OnShutdown(bool processTerminating);
 // hooks.cpp
 void InstallD3DHooks(void* d3d9, bool isEx);
+void SetDisplayConfig(const DisplayCfg& d);   // optional display options + frame limiter (all off by default)
+void SetFpsOverlay(bool on);              // optional live FPS number in the top-left corner (off by default)
 void StartFrameSampler(const wchar_t* csvPath,int summarySeconds);
 void StopFrameSampler(bool wait);
 extern const char kEngineId[];

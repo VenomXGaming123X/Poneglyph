@@ -14,4 +14,9 @@ Note: Update 7 features (Play button, info box, solid dropdowns, graphics-engine
 - Home: while a game started with Play is running, the next-step box says "Now playing", names the game, shows when it started and which graphics engine it is using. It goes back to normal when the game ends.
 - Game Options: new "What is active" block at the top (last game start, graphics engine actually used - DXVK or Windows Direct3D 9, the 20-second DXVK check, automatic fallback, add-on loading). It reads the engine's own log once when you open the page, and once about 6 seconds after Play. Nothing runs or polls while you play.
 - Includes everything from Update 9 (font registration fix, optional tray, quiet exit watcher, "how the game ended" summary).
+## Update 11
+- Game Options: optional display settings, all off by default - window mode (borderless window or borderless fullscreen), monitor choice, refresh rate, triple buffering, VSync and a frame limit. They work by adjusting the settings the game gives to Direct3D, so no game memory is touched and they work with both graphics engines. If the game does not stay up for 20 seconds with the window, monitor, refresh-rate or triple-buffer options on, Poneglyph switches them back to the game default at the next start and says so in the log.
+- Game Options: optional Live FPS overlay, anisotropic filtering (DXVK engine), and a "Map size" entry marked coming soon.
+- New Sogeking page: a read-only helper that looks over the game folder, engine log, settings and Windows crash records and only suggests; it changes nothing.
+- The Performance report now shows the engine's real last start time.
 

@@ -27,7 +27,7 @@ void writeDefaultConfig(const ProfilePaths& pp,GameId game){
     IniFile c; auto gi=gameInfo(game);
     c.set("General","Game",gi?gi->key:"unknown"); c.setBool("General","Enabled",true); c.set("General","LogLevel","info");
     c.setBool("Addons","LoadAddons",true);
-    c.setBool("Diagnostics","FrameStats",false); c.setInt("Diagnostics","SummarySeconds",10);
+    c.setBool("Diagnostics","FrameStats",false); c.setBool("Diagnostics","FpsOverlay",false); c.setInt("Diagnostics","SummarySeconds",10);
     c.save(pp.config);
 }
 static IniFile loadManifest(const ProfilePaths& pp){ IniFile m; m.load(pp.backups/"manifest.ini"); return m; }

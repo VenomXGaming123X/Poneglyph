@@ -332,7 +332,7 @@ static void SogekingScan(){
     std::string r="SOGEKING REPORT (read-only: nothing was changed)\n\n"; std::vector<std::string> tips;
     if(!haveExe()){ SetMain(PG_SOGEKING,r+"No game is chosen yet. Go to Home, press Find My Game, then run the scan again.\n"); return; }
     auto pp=curPaths(); IniFile c; c.load(pp.config); auto onoff=[](bool b){ return std::string(b?"ON":"OFF"); };
-    r+="GAME\n  "+curGame()->displayName+"\n  "+pathToUtf8(g_prof[g_cur].exe)+"\n\n";
+    r+=std::string("GAME\n  ")+curGame()->displayName+"\n  "+pathToUtf8(g_prof[g_cur].exe)+"\n\n";
     auto k=classifyD3D9(pp.gameDir/"d3d9.dll"); r+="GRAPHICS FILE IN THE GAME FOLDER\n  d3d9.dll: "+std::string(proxyKindText(k))+"\n\n";
     if(k==ProxyKind::None) tips.push_back("Poneglyph is not installed in this game. Press Install on Home if you want it.");
     if(k==ProxyKind::Other) tips.push_back("Another d3d9.dll is in the game folder. Poneglyph asks before replacing it, so nothing is lost.");

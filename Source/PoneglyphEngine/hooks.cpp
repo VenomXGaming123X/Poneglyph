@@ -6,6 +6,7 @@
 #include "poneglyph/stats.hpp"
 #include "poneglyph/util.hpp"
 #include <atomic>
+#include <cstring>
 #include <mmsystem.h>
 #include <vector>
 #include <cstdio>
@@ -81,6 +82,23 @@ inline void LimitFrame(){
     g_nextFrame.QuadPart+=step;
     for(;;){ QueryPerformanceCounter(&n); LONGLONG rem=g_nextFrame.QuadPart-n.QuadPart; if(rem<=0) break; double ms=(double)rem*1000.0/(double)g_freq.QuadPart; if(ms>2.5) Sleep((DWORD)(ms-1.5)); else YieldProcessor(); }
 }
+// ---- optional texture filtering: anisotropic filtering and mip bias, applied ONLY to textures that have mip levels (3D scenery), so flat UI and pixel-art textures stay untouched
+typedef HRESULT (STDMETHODCALLTYPE* PFN_SetTexture)(void*,DWORD,void*);
+typedef HRESULT (STDMETHODCALLTYPE* PFN_SetSamplerState)(void*,DWORD,DWORD,DWORD);
+typedef DWORD (STDMETHODCALLTYPE* PFN_GetLevelCount)(void*);
+PFN_SetTexture g_origSetTexture=nullptr; PFN_SetSamplerState g_origSetSampler=nullptr; bool g_stageMip[16];
+inline DWORD FloatBits(float f){ DWORD d=0; memcpy(&d,&f,sizeof d); return d; }
+HRESULT STDMETHODCALLTYPE HookSetSamplerState(void* self,DWORD s,DWORD type,DWORD value){
+    if(s<16&&g_stageMip[s]){
+        if((type==5||type==6)&&value==2&&g_disp.aniso>0) value=3;                    // MAG/MIN filter: linear -> anisotropic (point filters are left alone)
+        else if(type==10&&g_disp.aniso>0) value=(DWORD)g_disp.aniso;                 // max anisotropy
+        else if(type==8&&g_disp.mipBiasOn) value=FloatBits(g_disp.mipBias); }        // mip LOD bias
+    return g_origSetSampler(self,s,type,value); }
+HRESULT STDMETHODCALLTYPE HookSetTexture(void* self,DWORD s,void* tex){
+    HRESULT hr=g_origSetTexture(self,s,tex);
+    if(s<16){ bool mip=false; if(tex){ void** tv=*(void***)tex; PFN_GetLevelCount f=(PFN_GetLevelCount)tv[13]; if(f) mip=f(tex)>1; } g_stageMip[s]=mip;
+        if(mip&&SUCCEEDED(hr)){ if(g_disp.aniso>0){ g_origSetSampler(self,s,5,3); g_origSetSampler(self,s,6,3); g_origSetSampler(self,s,10,(DWORD)g_disp.aniso); } if(g_disp.mipBiasOn) g_origSetSampler(self,s,8,FloatBits(g_disp.mipBias)); } }
+    return hr; }
 HRESULT STDMETHODCALLTYPE HookReset(void* self,void* p){ DWORD* pp=(DWORD*)p; ApplyParams(nullptr,pp); HRESULT hr=g_origReset(self,p); if(SUCCEEDED(hr)) StyleBorderless(nullptr,pp); return hr; }
 HRESULT STDMETHODCALLTYPE HookPresent(void* self,const RECT* a,const RECT* b,HWND w,const void* c){ Tick(); if(g_overlay.load(std::memory_order_relaxed)) OverlayFrame(self); HRESULT hr=g_origPresent(self,a,b,w,c); LimitFrame(); return hr; }
 HRESULT STDMETHODCALLTYPE HookPresentEx(void* self,const RECT* a,const RECT* b,HWND w,const void* c,DWORD f){ Tick(); if(g_overlay.load(std::memory_order_relaxed)) OverlayFrame(self); HRESULT hr=g_origPresentEx(self,a,b,w,c,f); LimitFrame(); return hr; }
@@ -95,6 +113,7 @@ void HookDevice(void* dev,bool ex){
     if(PatchSlot(vt,17,(void*)HookPresent,(void**)&g_origPresent)) g_log.log(pg::LogLevel::Debug,"Present hooked");
     if(ex) PatchSlot(vt,121,(void*)HookPresentEx,(void**)&g_origPresentEx);
     if(g_dispOn) PatchSlot(vt,16,(void*)HookReset,(void**)&g_origReset);   // IDirect3DDevice9::Reset (index 16)
+    if(g_dispOn&&(g_disp.aniso>0||g_disp.mipBiasOn)){ PatchSlot(vt,65,(void*)HookSetTexture,(void**)&g_origSetTexture); PatchSlot(vt,69,(void*)HookSetSamplerState,(void**)&g_origSetSampler); }
 }
 HRESULT STDMETHODCALLTYPE HookCreateDevice(void* self,UINT a,UINT t,HWND w,DWORD f,void* p,void** out){
     DWORD* pp=(DWORD*)p; UINT ad=a; if(g_dispOn){ ApplyParams(&ad,pp); g_lastD3d=self; g_lastAdapter=ad; }

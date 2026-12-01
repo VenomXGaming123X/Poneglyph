@@ -19,4 +19,7 @@ Note: Update 7 features (Play button, info box, solid dropdowns, graphics-engine
 - Game Options: optional Live FPS overlay, anisotropic filtering (DXVK engine), and a "Map size" entry marked coming soon.
 - New Sogeking page: a read-only helper that looks over the game folder, engine log, settings and Windows crash records and only suggests; it changes nothing.
 - The Performance report now shows the engine's real last start time.
+## Update 12
+- Anisotropic filtering now works with both graphics engines and only touches textures that have mip levels (3D scenery), so flat UI and pixel-art textures stay untouched. It no longer needs a DXVK settings file.
+- New "Texture sharpness" choice (mip bias: sharper, sharpest, softer) with the same rule. If the game does not stay up for 20 seconds with these options on, they are switched back to the game default by themselves.
 

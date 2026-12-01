@@ -12,7 +12,8 @@ static bool g_displayActive=false; static std::filesystem::path g_displayMarker;
 bool FrameStatsEnabled(){ return g_enabled&&g_frameStats; }
 static DWORD WINAPI DisplayHealthThread(LPVOID){ Sleep(20000); std::error_code ec; std::filesystem::remove(g_displayMarker,ec); g_log.log(pg::LogLevel::Info,"Display options health check passed: the game is still running after 20 seconds."); return 0; }
 static DisplayCfg ReadDisplayCfg(pg::IniFile& cfg){ DisplayCfg d; std::string v=pg::toLower(cfg.get("Graphics","VSync","default")); d.vsync=v=="off"?1:v=="on"?2:0; d.frameLimit=cfg.getInt("Graphics","FrameLimit",0); if(d.frameLimit<0||d.frameLimit>1000) d.frameLimit=0;
-    std::string m=pg::toLower(cfg.get("Display","Mode","default")); d.borderless=m=="window"?1:m=="fullscreen"?2:0; d.monitor=cfg.getInt("Display","Monitor",0); if(d.monitor<0||d.monitor>16) d.monitor=0; d.refresh=cfg.getInt("Display","RefreshRate",0); if(d.refresh<0||d.refresh>1000) d.refresh=0; d.triple=cfg.getBool("Display","TripleBuffer",false); return d; }
+    std::string m=pg::toLower(cfg.get("Display","Mode","default")); d.borderless=m=="window"?1:m=="fullscreen"?2:0; d.monitor=cfg.getInt("Display","Monitor",0); if(d.monitor<0||d.monitor>16) d.monitor=0; d.refresh=cfg.getInt("Display","RefreshRate",0); if(d.refresh<0||d.refresh>1000) d.refresh=0; d.triple=cfg.getBool("Display","TripleBuffer",false);
+    int a=cfg.getInt("Graphics","Anisotropy",0); d.aniso=(a==2||a==4||a==8||a==16)?a:0; std::string mb=pg::toLower(cfg.get("Graphics","MipBias","default")); if(!mb.empty()&&mb!="default"){ d.mipBias=(float)atof(mb.c_str()); d.mipBiasOn=(d.mipBias>=-3.0f&&d.mipBias<=3.0f); } return d; }
 
 // ---- SEH-protected primitives: no C++ objects with destructors in these functions (MSVC C2712).
 static HMODULE SafeLoad(const wchar_t* path,DWORD* err,DWORD* exc){
@@ -96,11 +97,11 @@ void InitializeOnce(){
         if(!EnsureRealD3D9()){ g_log.log(pg::LogLevel::Error,"Genuine Direct3D 9 DLL unavailable. Add-ons will NOT be loaded (safe mode)."); return; }
         if(!g_enabled){ g_log.log(pg::LogLevel::Warn,"Poneglyph is disabled in poneglyph.ini (General/Enabled=0): pure pass-through."); return; }
         std::string msg; auto rec=pg::applyCrashRecovery(g_pp.logs/"loading.marker",g_pp.config,msg); if(!rec.empty()) g_log.log(pg::LogLevel::Warn,"RECOVERY: %s",msg.c_str());
-        { DisplayCfg d=ReadDisplayCfg(cfg); bool risky=d.borderless||d.monitor>0||d.refresh>0||d.triple; g_displayMarker=g_pp.logs/"display.marker"; std::error_code ec2;
+        { DisplayCfg d=ReadDisplayCfg(cfg); bool risky=d.borderless||d.monitor>0||d.refresh>0||d.triple||d.aniso>0||d.mipBiasOn; g_displayMarker=g_pp.logs/"display.marker"; std::error_code ec2;
           if(risky&&std::filesystem::exists(g_displayMarker,ec2)){
-              g_log.log(pg::LogLevel::Warn,"RECOVERY: the last start with window, monitor, refresh-rate or triple-buffer options did not stay running for 20 seconds. Those options were switched back to the game default. You can try them again in Game Options.");
-              cfg.set("Display","Mode","default"); cfg.setInt("Display","Monitor",0); cfg.setInt("Display","RefreshRate",0); cfg.setBool("Display","TripleBuffer",false); cfg.set("Display","LastRecovery",pg::nowStamp()); cfg.save(g_pp.config);
-              d.borderless=0; d.monitor=0; d.refresh=0; d.triple=false; std::filesystem::remove(g_displayMarker,ec2); }
+              g_log.log(pg::LogLevel::Warn,"RECOVERY: the last start with window, monitor, refresh-rate or triple-buffer options did not stay running for 20 seconds (or used anisotropic filtering / texture sharpness). Those options were switched back to the game default. You can try them again in Game Options.");
+              cfg.set("Display","Mode","default"); cfg.setInt("Display","Monitor",0); cfg.setInt("Display","RefreshRate",0); cfg.setBool("Display","TripleBuffer",false); cfg.setInt("Graphics","Anisotropy",0); cfg.set("Graphics","MipBias","default"); cfg.set("Display","LastRecovery",pg::nowStamp()); cfg.save(g_pp.config);
+              d.borderless=0; d.monitor=0; d.refresh=0; d.triple=false; d.aniso=0; d.mipBiasOn=false; std::filesystem::remove(g_displayMarker,ec2); }
           else if(risky){ pg::writeFileAtomic(g_displayMarker,"1"); HANDLE t=CreateThread(nullptr,0,DisplayHealthThread,nullptr,0,nullptr); if(t) CloseHandle(t); }
           SetDisplayConfig(d); g_displayActive=d.any(); if(g_displayActive) g_log.log(pg::LogLevel::Info,"Display options active: VSync=%d frame limit=%d refresh=%d monitor=%d window mode=%d triple buffer=%d",d.vsync,d.frameLimit,d.refresh,d.monitor,d.borderless,(int)d.triple); }
         LoadAddons();

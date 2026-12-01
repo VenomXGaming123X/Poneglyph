@@ -15,8 +15,8 @@
 #include "poneglyph/games.hpp"
 #define PG_ENGINE_VERSION "1.0.0"
 namespace pgengine {
-struct DisplayCfg { int vsync=0 /*0 game default,1 off,2 on*/, frameLimit=0, refresh=0, monitor=0 /*0 default, n = display n*/, borderless=0 /*0 off,1 window,2 fullscreen*/; bool triple=false;
-    bool any() const { return vsync||frameLimit>0||refresh>0||monitor>0||borderless||triple; } };
+struct DisplayCfg { int vsync=0 /*0 game default,1 off,2 on*/, frameLimit=0, refresh=0, monitor=0 /*0 default, n = display n*/, borderless=0 /*0 off,1 window,2 fullscreen*/, aniso=0 /*0 game default, else 2/4/8/16*/; float mipBias=0.0f; bool mipBiasOn=false, triple=false;
+    bool any() const { return vsync||frameLimit>0||refresh>0||monitor>0||borderless||triple||aniso>0||mipBiasOn; } };
 extern HMODULE g_self;                 // this DLL
 extern pg::Logger g_log;
 // proxy.cpp

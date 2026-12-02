@@ -37,6 +37,7 @@ static std::wstring widen(const std::string& s){
 }
 static double msSince(const LARGE_INTEGER& a){ LARGE_INTEGER b,f; QueryPerformanceCounter(&b); QueryPerformanceFrequency(&f); return (double)(b.QuadPart-a.QuadPart)*1000.0/(double)f.QuadPart; }
 
+static bool g_usingDxvk=false; static int g_frameLimitActive=0;
 static std::filesystem::path g_rendererMarker;
 static DWORD WINAPI RendererHealthThread(LPVOID){ Sleep(20000); std::error_code ec; std::filesystem::remove(g_rendererMarker,ec); g_log.log(pg::LogLevel::Info,"DXVK health check passed: the game is still running after 20 seconds."); return 0; }
 // DXVK is chained (by full path) only when the owner chose it in Game Options AND its file is valid. A marker file left behind means the last
@@ -50,7 +51,7 @@ static void RendererSetup(pg::IniFile& cfg){
     if(!(pe.valid&&pe.isX86()&&pe.isDll&&has)){ g_log.log(pg::LogLevel::Warn,"DXVK is selected but its d3d9.dll is missing or not a valid 32-bit DLL (%s). Using the Windows Direct3D 9.",pg::pathToUtf8(dll).c_str()); return; }
     std::filesystem::path conf=g_pp.renderers/"dxvk"/"dxvk.conf"; if(std::filesystem::exists(conf,ec)) SetEnvironmentVariableW(L"DXVK_CONFIG_FILE",conf.c_str());
     SetEnvironmentVariableW(L"DXVK_LOG_PATH",g_pp.logs.c_str()); SetEnvironmentVariableW(L"DXVK_STATE_CACHE_PATH",(g_pp.renderers/"dxvk").c_str()); SetEnvironmentVariableW(L"DXVK_LOG_LEVEL",L"warn");
-    pg::writeFileAtomic(marker,"dxvk"); g_rendererMarker=marker; SetRealD3D9Override(dll.c_str());
+    pg::writeFileAtomic(marker,"dxvk"); g_rendererMarker=marker; SetRealD3D9Override(dll.c_str()); g_usingDxvk=true;
     HANDLE t=CreateThread(nullptr,0,RendererHealthThread,nullptr,0,nullptr); if(t) CloseHandle(t);
 }
 static void LoadAddons(){
@@ -97,7 +98,10 @@ void InitializeOnce(){
         if(!EnsureRealD3D9()){ g_log.log(pg::LogLevel::Error,"Genuine Direct3D 9 DLL unavailable. Add-ons will NOT be loaded (safe mode)."); return; }
         if(!g_enabled){ g_log.log(pg::LogLevel::Warn,"Poneglyph is disabled in poneglyph.ini (General/Enabled=0): pure pass-through."); return; }
         std::string msg; auto rec=pg::applyCrashRecovery(g_pp.logs/"loading.marker",g_pp.config,msg); if(!rec.empty()) g_log.log(pg::LogLevel::Warn,"RECOVERY: %s",msg.c_str());
-        { DisplayCfg d=ReadDisplayCfg(cfg); bool risky=d.borderless||d.monitor>0||d.refresh>0||d.triple||d.aniso>0||d.mipBiasOn; g_displayMarker=g_pp.logs/"display.marker"; std::error_code ec2;
+        { DisplayCfg d=ReadDisplayCfg(cfg);
+          if(g_usingDxvk){ d.vsync=0; d.frameLimit=0; d.aniso=0; d.mipBiasOn=false; d.triple=false; g_fpsOverlay=false;
+              g_log.log(pg::LogLevel::Info,"DXVK applies VSync, frame limit, filtering, texture sharpness, triple buffering and the FPS display itself (from dxvk.conf); the engine only adds window mode, monitor and refresh rate."); }
+          g_frameLimitActive=d.frameLimit; bool risky=d.borderless||d.monitor>0||d.refresh>0||d.triple||d.aniso>0||d.mipBiasOn; g_displayMarker=g_pp.logs/"display.marker"; std::error_code ec2;
           if(risky&&std::filesystem::exists(g_displayMarker,ec2)){
               g_log.log(pg::LogLevel::Warn,"RECOVERY: the last start with window, monitor, refresh-rate or triple-buffer options did not stay running for 20 seconds (or used anisotropic filtering / texture sharpness). Those options were switched back to the game default. You can try them again in Game Options.");
               cfg.set("Display","Mode","default"); cfg.setInt("Display","Monitor",0); cfg.setInt("Display","RefreshRate",0); cfg.setBool("Display","TripleBuffer",false); cfg.setInt("Graphics","Anisotropy",0); cfg.set("Graphics","MipBias","default"); cfg.set("Display","LastRecovery",pg::nowStamp()); cfg.save(g_pp.config);
@@ -109,6 +113,6 @@ void InitializeOnce(){
         if(g_fpsOverlay) g_log.log(pg::LogLevel::Info,"Live FPS overlay ON (top-left corner).");
     });
 }
-void OnD3D9ObjectCreated(void* d3d,bool isEx){ bool ov=g_enabled&&g_fpsOverlay; if(FrameStatsEnabled()||ov||g_displayActive){ SetFpsOverlay(ov); InstallD3DHooks(d3d,isEx); if(FrameStatsEnabled()) StartFrameSampler((g_pp.logs/"framestats.csv").c_str(),g_summarySecs); } }
+void OnD3D9ObjectCreated(void* d3d,bool isEx){ bool ov=g_enabled&&g_fpsOverlay; if(FrameStatsEnabled()||ov||g_displayActive){ SetFpsOverlay(ov); SetNeedPresentHook(FrameStatsEnabled()||ov||g_frameLimitActive>0); InstallD3DHooks(d3d,isEx); if(FrameStatsEnabled()) StartFrameSampler((g_pp.logs/"framestats.csv").c_str(),g_summarySecs); } }
 void OnShutdown(bool terminating){ if(!g_displayMarker.empty()){ std::error_code ec3; std::filesystem::remove(g_displayMarker,ec3); } if(!g_rendererMarker.empty()){ std::error_code ec; std::filesystem::remove(g_rendererMarker,ec); } if(g_frameStats) StopFrameSampler(!terminating); g_log.log(pg::LogLevel::Info,"==== Poneglyph Engine shutdown (%s) ====",terminating?"process exit":"unload"); g_log.close(); }
 }

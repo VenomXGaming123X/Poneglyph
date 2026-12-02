@@ -297,35 +297,49 @@ static EngNotes ReadEngineNotes(const fs::path& p,const std::string& minStamp){
     std::string s((size_t)(sz-from),'\0'); f.read(&s[0],(std::streamsize)s.size()); size_t k=s.rfind("starting in"); if(k==std::string::npos) return r;
     size_t ls=s.rfind('[',k); if(ls==std::string::npos||ls+20>s.size()) return r; if(s.substr(ls+1,19)<minStamp) return r;   // that start belongs to an older session
     std::string t=s.substr(k); r.found=true; r.goodbye=t.find("shutdown")!=std::string::npos; r.recovery=t.find("RECOVERY")!=std::string::npos; return r; }
-struct EngInfo { bool found=false, ended=false, dxvk=false, sys=false, rec=false, health=false, addonsOff=false; std::string stamp; };
+struct EngInfo { bool found=false, ended=false, dxvk=false, sys=false, rec=false, health=false, addonsOff=false; std::string stamp, display; };
 static EngInfo ReadEngineInfo(const fs::path& p,const std::string& minStamp){
     EngInfo r; std::ifstream f(p,std::ios::binary); if(!f) return r; f.seekg(0,std::ios::end); long long sz=(long long)f.tellg(); long long from=std::max(0LL,sz-65536); f.seekg(from);
     std::string s((size_t)(sz-from),'\0'); f.read(&s[0],(std::streamsize)s.size()); size_t k=s.rfind("starting in"); if(k==std::string::npos) return r;
     size_t ls=s.rfind('[',k); if(ls==std::string::npos||ls+20>s.size()) return r; r.stamp=s.substr(ls+1,19); if(!minStamp.empty()&&r.stamp<minStamp) return r;
     std::string t=s.substr(k); r.found=true; r.ended=t.find("shutdown")!=std::string::npos; r.dxvk=t.find("Forwarding to DXVK")!=std::string::npos||t.find("Chained to DXVK")!=std::string::npos;
-    r.sys=t.find("Forwarding to the genuine Windows d3d9.dll")!=std::string::npos; r.rec=t.find("RECOVERY")!=std::string::npos; r.health=t.find("DXVK health check passed")!=std::string::npos; r.addonsOff=t.find("Add-on loading is turned off")!=std::string::npos; return r; }
+    r.sys=t.find("Forwarding to the genuine Windows d3d9.dll")!=std::string::npos; r.rec=t.find("RECOVERY")!=std::string::npos; r.health=t.find("DXVK health check passed")!=std::string::npos; r.addonsOff=t.find("Add-on loading is turned off")!=std::string::npos;
+    size_t da=t.rfind("Display applied"); if(da!=std::string::npos){ size_t e=t.find('\n',da); r.display=t.substr(da,e==std::string::npos?std::string::npos:e-da); while(!r.display.empty()&&(r.display.back()=='\r'||r.display.back()==' ')) r.display.pop_back(); } return r; }
 static void UpdateRunInfo(){ EngInfo e=ReadEngineInfo(curPaths().logs/"poneglyph.log",g_runStamp); g_runInfo=e.found?(e.dxvk?"DXVK (Vulkan)":e.sys?"Windows Direct3D 9":"not reported"):"waiting for the engine to report"; }
 static std::string ActiveBlock(){
-    EngInfo e=ReadEngineInfo(curPaths().logs/"poneglyph.log",""); std::string r="WHAT IS ACTIVE\n"; r+=std::string("  Live FPS overlay: ")+(g_fpsOverlay?"ON - a frame-rate number shows in the top-left of the game.":"OFF")+"\n";
+    EngInfo e=ReadEngineInfo(curPaths().logs/"poneglyph.log",""); std::string r="WHAT IS ACTIVE\n"; r+=std::string("  Live FPS overlay: ")+(g_fpsOverlay?"ON - a frame-rate number shows in the top-left of the game (DXVK's own display when DXVK is the graphics engine).":"OFF")+"\n";
     r+=std::string("  Display: window mode ")+(g_dispModeIdx==0?"game default":g_dispModeIdx==1?"borderless window":"borderless fullscreen")+", monitor "+(g_monitorIdx?std::to_string(g_monitorIdx):std::string("game default"))+", refresh rate "+(g_refreshIdx?(std::to_string(kRefresh[g_refreshIdx])+" Hz"):std::string("game default"))+", triple buffering "+(g_triple?"on":"off")+".\n";
-    r+=std::string("  Graphics tweaks: texture sharpness ")+(g_mipIdx==0?"game default":g_mipIdx==1?"sharper":g_mipIdx==2?"sharpest":"softer")+", anisotropic filtering "+(g_anisoIdx?std::to_string(kAniso[g_anisoIdx])+"x":std::string("game default"))+", VSync "+(g_vsyncIdx==0?"game default":g_vsyncIdx==1?"off":"on")+", frame limit "+(g_capIdx?std::to_string(kCap[g_capIdx])+" FPS":std::string("off"))+" (all of these work with either graphics engine; filtering only touches textures with mip levels, never flat UI).\n";
+    r+=std::string("  Graphics tweaks: texture sharpness ")+(g_mipIdx==0?"game default":g_mipIdx==1?"sharper":g_mipIdx==2?"sharpest":"softer")+", anisotropic filtering "+(g_anisoIdx?std::to_string(kAniso[g_anisoIdx])+"x":std::string("game default"))+", VSync "+(g_vsyncIdx==0?"game default":g_vsyncIdx==1?"off":"on")+", frame limit "+(g_capIdx?std::to_string(kCap[g_capIdx])+" FPS":std::string("off"))+" (with DXVK these are applied by DXVK itself; with the Windows engine Poneglyph applies them).\n";
     if(g_running) r+="  Right now: "+g_runName+" is running (started "+g_runSince+"). Poneglyph is resting.\n";
     if(!e.found){ r+="  The Poneglyph engine has not started this game yet, so there is nothing to report. Press Play the Game once.\n\n"; return r; }
     r+="  Last game start: "+e.stamp+((e.ended&&!g_running)?" (that session has ended)":"")+"\n";
     r+=std::string("  Graphics engine used: ")+(e.dxvk?"DXVK (Vulkan)":e.sys?"Windows Direct3D 9":"not reported")+"\n";
     if(e.dxvk) r+=e.health?"  DXVK check: the game stayed up for 20 seconds, so DXVK stays on.\n":"  DXVK check: not finished yet (the game has not run 20 seconds with DXVK).\n";
     if(e.rec) r+="  DXVK was switched off automatically at this start because the previous DXVK start failed.\n";
+    if(!e.display.empty()) r+="  What the engine really handed to the game: "+e.display+"\n";
     if(e.addonsOff) r+="  Add-ons: loading is turned off.\n";
     return r+"\n"; }
+static void WriteDxvkConf();
 static void SaveDisplayTweaks(){
     auto pp=curPaths(); IniFile c; c.load(pp.config); static const char* kMode[3]={"default","window","fullscreen"}; c.set("Display","Mode",kMode[g_dispModeIdx]); c.setInt("Display","Monitor",g_monitorIdx); c.setInt("Display","RefreshRate",kRefresh[g_refreshIdx]); c.setBool("Display","TripleBuffer",g_triple);
-    if(!c.save(pp.config)) Msg("Could not save","The settings file could not be written."); }
+    if(!c.save(pp.config)) Msg("Could not save","The settings file could not be written."); WriteDxvkConf(); }
+static void WriteDxvkConf(){
+    auto pp=curPaths(); std::error_code ec; fs::path conf=pp.renderers/"dxvk"/"dxvk.conf"; std::string old; { std::ifstream f(conf,std::ios::binary); if(f) old.assign((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>()); }
+    if(!old.empty()&&old.rfind("# Written by Poneglyph",0)!=0){ Msg("DXVK settings file","A dxvk.conf that Poneglyph did not write already exists, so it was left alone. Your choices are saved, but they will not reach DXVK until that file is removed."); return; }
+    bool any=g_fpsOverlay||g_triple||g_anisoIdx>0||g_mipIdx>0||g_vsyncIdx>0||g_capIdx>0;
+    if(!any){ fs::remove(conf,ec); return; }
+    std::string t="# Written by Poneglyph. Only used when the graphics engine is DXVK. Change these in Game Options.\n";
+    if(g_fpsOverlay) t+="dxvk.hud = fps\n";
+    if(g_anisoIdx>0) t+="d3d9.samplerAnisotropy = "+std::to_string(kAniso[g_anisoIdx])+"\n";
+    if(g_mipIdx>0){ static const char* kLod[4]={"0","-0.5","-1.0","0.5"}; t+=std::string("d3d9.samplerLodBias = ")+kLod[g_mipIdx]+"\n"; }
+    if(g_vsyncIdx==1) t+="d3d9.presentInterval = 0\n"; else if(g_vsyncIdx==2) t+="d3d9.presentInterval = 1\n";
+    if(g_capIdx>0) t+="d3d9.maxFrameRate = "+std::to_string(kCap[g_capIdx])+"\n";
+    if(g_triple) t+="d3d9.numBackBuffers = 3\n";
+    writeFileAtomic(conf,t); }
 static void SaveGraphicsTweaks(){
     auto pp=curPaths(); IniFile c; c.load(pp.config); c.setInt("Graphics","Anisotropy",kAniso[g_anisoIdx]); c.set("Graphics","MipBias",kMipKey[g_mipIdx]); c.set("Graphics","VSync",kVsyncKey[g_vsyncIdx]); c.setInt("Graphics","FrameLimit",kCap[g_capIdx]);
     if(!c.save(pp.config)){ Msg("Could not save","The settings file could not be written."); return; }
-    std::error_code ec; fs::path conf=pp.renderers/"dxvk"/"dxvk.conf"; std::string old; { std::ifstream f(conf,std::ios::binary); if(f) old.assign((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>()); }
-    if(!old.empty()&&old.rfind("# Written by Poneglyph",0)==0) fs::remove(conf,ec);   // the engine now applies these itself, for both graphics engines
-}
+    WriteDxvkConf(); }
 static std::string SogekingHome(){
     return "SOGEKING - YOUR HELPER\n\nSogeking looks things over and tells you what it sees. It only reads: it never changes a file, a setting or the game. Poneglyph and you decide what to do. It sleeps until you press 'Run Sogeking scan' and uses no CPU while you play.\n\nPress 'Run Sogeking scan' to begin.\n"; }
 static void SogekingScan(){
@@ -767,7 +781,7 @@ static void OnDropdownPick(int id,int i){
     case H_VOICE: if(!launchOptionsSupported(g_prof[g_cur].id)) break; g_opt.voiceJP=(i==1); if(SaveOptions(true)) SetStatus(g_opt.voiceJP?"Voice set to Japanese. It applies the next time you press 'Play the Game'. (Needs Japanese audio in your copy.)":"Voice set to English. It applies the next time you press 'Play the Game'."); RefreshOptionButtons(); break;
     case O_FPS: case O_TRIPLE: case O_DISPMODE: case O_MONITOR: case O_REFRESH: case O_ANISO: case O_MIPBIAS: case O_VSYNC: case O_FPSCAP:
         if(!haveExe()){ Msg("Choose the game first","Select this game first (Home, Find My Game)."); break; }
-        if(id==O_FPS){ g_fpsOverlay=(i==1); IniFile fc; fc.load(curPaths().config); fc.setBool("Diagnostics","FpsOverlay",g_fpsOverlay); if(!fc.save(curPaths().config)) Msg("Could not save","The settings file could not be written."); }
+        if(id==O_FPS){ g_fpsOverlay=(i==1); IniFile fc; fc.load(curPaths().config); fc.setBool("Diagnostics","FpsOverlay",g_fpsOverlay); if(!fc.save(curPaths().config)) Msg("Could not save","The settings file could not be written."); WriteDxvkConf(); }
         else if(id==O_TRIPLE||id==O_DISPMODE||id==O_MONITOR||id==O_REFRESH){ if(id==O_TRIPLE) g_triple=(i==1); else if(id==O_DISPMODE) g_dispModeIdx=i; else if(id==O_MONITOR) g_monitorIdx=i; else g_refreshIdx=i; SaveDisplayTweaks(); }
         else { if(id==O_ANISO) g_anisoIdx=i; else if(id==O_MIPBIAS) g_mipIdx=i; else if(id==O_VSYNC) g_vsyncIdx=i; else g_capIdx=i; SaveGraphicsTweaks(); }
         RefreshOptionButtons(); SetStatus("Saved. It applies the next time you press Play."); break;

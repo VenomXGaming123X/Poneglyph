@@ -80,6 +80,11 @@ void ApplyParams(UINT* adapter,DWORD* p){
     if(g_disp.borderless){ p[8]=1; p[12]=0; }                                      // windowed, refresh rate must be 0
     else if(g_disp.refresh>0&&p[8]==0) p[12]=(DWORD)g_disp.refresh;                // exclusive full screen only
 }
+bool g_needPresent=true;
+void LogApplied(const char* tag,const DWORD* b,const DWORD* a,UINT adB,UINT adA){
+    if(!b||!a) return;
+    g_log.log(pg::LogLevel::Info,"Display applied (%s): window %lu->%lu, back buffer %lux%lu, buffers %lu->%lu, refresh %lu->%lu, present interval 0x%lX->0x%lX, adapter %u->%u",tag,
+        (unsigned long)b[8],(unsigned long)a[8],(unsigned long)a[0],(unsigned long)a[1],(unsigned long)b[3],(unsigned long)a[3],(unsigned long)b[12],(unsigned long)a[12],(unsigned long)b[13],(unsigned long)a[13],adB,adA); }
 bool MonitorRectFor(void* d3d,UINT adapter,RECT* r){
     if(!d3d) return false; void** vt=*(void***)d3d; PFN_GetAdapterMonitor f=(PFN_GetAdapterMonitor)vt[15]; if(!f) return false;
     HMONITOR m=f(d3d,adapter); if(!m) return false; MONITORINFO mi{}; mi.cbSize=sizeof mi; if(!GetMonitorInfoW(m,&mi)) return false; *r=mi.rcMonitor; return true; }
@@ -125,13 +130,13 @@ bool PatchSlot(void** vtbl,int idx,void* hook,void** origOut){
 }
 void HookDevice(void* dev,bool ex){
     if(!dev) return; void** vt=*(void***)dev;
-    if(PatchSlot(vt,17,(void*)HookPresent,(void**)&g_origPresent)){ g_log.log(pg::LogLevel::Debug,"Present hooked"); if(g_overlay.load()||g_dispOn) g_log.log(pg::LogLevel::Info,"Frame hooks installed (FPS overlay %s, display options %s).",g_overlay.load()?"on":"off",g_dispOn?"on":"off"); }
-    if(ex) PatchSlot(vt,121,(void*)HookPresentEx,(void**)&g_origPresentEx);
+    if(g_needPresent&&PatchSlot(vt,17,(void*)HookPresent,(void**)&g_origPresent)){ g_log.log(pg::LogLevel::Debug,"Present hooked"); if(g_overlay.load()||g_dispOn) g_log.log(pg::LogLevel::Info,"Frame hooks installed (FPS overlay %s, display options %s).",g_overlay.load()?"on":"off",g_dispOn?"on":"off"); }
+    if(ex&&g_needPresent) PatchSlot(vt,121,(void*)HookPresentEx,(void**)&g_origPresentEx);
     if(g_dispOn) PatchSlot(vt,16,(void*)HookReset,(void**)&g_origReset);   // IDirect3DDevice9::Reset (index 16)
     if(g_dispOn&&(g_disp.aniso>0||g_disp.mipBiasOn)){ PatchSlot(vt,65,(void*)HookSetTexture,(void**)&g_origSetTexture); PatchSlot(vt,69,(void*)HookSetSamplerState,(void**)&g_origSetSampler); }
 }
 HRESULT STDMETHODCALLTYPE HookCreateDevice(void* self,UINT a,UINT t,HWND w,DWORD f,void* p,void** out){
-    DWORD* pp=(DWORD*)p; UINT ad=a; if(g_dispOn){ ApplyParams(&ad,pp); g_lastD3d=self; g_lastAdapter=ad; }
+    DWORD* pp=(DWORD*)p; UINT ad=a; if(g_dispOn){ DWORD before[14]={0}; if(pp) memcpy(before,pp,sizeof before); ApplyParams(&ad,pp); g_lastD3d=self; g_lastAdapter=ad; if(pp) LogApplied("CreateDevice",before,pp,a,ad); }
     HRESULT hr=g_origCreateDevice(self,ad,t,w,f,p,out); if(SUCCEEDED(hr)&&out&&*out){ HookDevice(*out,false); if(g_dispOn) StyleBorderless(w,pp); } return hr; }
 HRESULT STDMETHODCALLTYPE HookCreateDeviceEx(void* self,UINT a,UINT t,HWND w,DWORD f,void* p,void* m,void** out){
     typedef HRESULT (STDMETHODCALLTYPE* F)(void*,UINT,UINT,HWND,DWORD,void*,void*,void**); DWORD* pp=(DWORD*)p; UINT ad=a; if(g_dispOn){ ApplyParams(&ad,pp); g_lastD3d=self; g_lastAdapter=ad; }
@@ -148,6 +153,7 @@ void Flush(){
 DWORD WINAPI SamplerMain(LPVOID){ SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL); while(WaitForSingleObject(g_stop,(DWORD)g_secs*1000)==WAIT_TIMEOUT) Flush(); Flush(); return 0; }
 }
 void SetFpsOverlay(bool on){ g_overlay.store(on); }
+void SetNeedPresentHook(bool need){ g_needPresent=need; }
 void SetDisplayConfig(const DisplayCfg& d){ g_disp=d; g_dispOn=d.any(); g_limitMs=d.frameLimit>0?1000.0/(double)d.frameLimit:0.0; QueryPerformanceFrequency(&g_freq); if(d.frameLimit>0) timeBeginPeriod(1); }
 void InstallD3DHooks(void* d3d,bool ex){
     if(!d3d) return; QueryPerformanceFrequency(&g_freq); void** vt=*(void***)d3d;

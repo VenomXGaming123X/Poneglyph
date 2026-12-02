@@ -27,4 +27,8 @@ Note: Update 7 features (Play button, info box, solid dropdowns, graphics-engine
 - Game Options is regrouped under four headings: Picture and Display, Quality, Game, Engine and Tools.
 - The Live FPS overlay now draws straight onto the game's back buffer (with a fallback for multisampled buffers) and writes a line to the engine log the first time it draws.
 - Performance monitoring no longer redraws Poneglyph's window while the game has focus, and "Launch + Monitor" now also rests in the tray when that option is on.
+## Update 14
+- With the DXVK graphics engine, VSync, frame limit, anisotropic filtering, texture sharpness, triple buffering and the FPS display are now handed to DXVK itself (through its own settings file), instead of Poneglyph hooking every frame. On that path Poneglyph's engine only adds window mode, monitor and refresh rate, and installs no per-frame hook unless Frame statistics or the Windows-engine frame limiter needs one.
+- Game Options "What is active" now also shows what the engine really handed to the game (window mode, back buffer size, buffer count, refresh rate, present interval), taken from the engine log.
+- The engine log now records the display settings before and after Poneglyph changed them.
 

@@ -36,6 +36,7 @@ void OnShutdown(bool processTerminating);
 // hooks.cpp
 void InstallD3DHooks(void* d3d9, bool isEx);
 void SetDisplayConfig(const DisplayCfg& d);   // optional display options + frame limiter (all off by default)
+void SetNeedPresentHook(bool need);          // the per-frame hook is installed only when something needs it (frame stats, overlay, frame limiter)
 void SetFpsOverlay(bool on);              // optional live FPS number in the top-left corner (off by default)
 void StartFrameSampler(const wchar_t* csvPath,int summarySeconds);
 void StopFrameSampler(bool wait);

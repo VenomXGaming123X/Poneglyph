@@ -2,6 +2,18 @@
 
 Native, single-purpose mod loader for the PC (Steam) versions of **FINAL FANTASY XIII**, **XIII-2** and **LIGHTNING RETURNS: FINAL FANTASY XIII**.
 
+### Content Channels
+* <a href="https://youtube.com" target="_blank"><img src="assets/youtube.png" alt="YouTube" width="28" align="absmiddle" /> **https://youtube.com**</a>
+* <a href="https://tiktok.com" target="_blank"><img src="assets/tiktok.png" alt="TikTok" width="28" align="absmiddle" /> **https://tiktok.com**</a>
+
+### Support & Donations
+<p align="left">
+  <a href="https://ko-fi.com" target="_blank">
+    <img src="assets/kofi.png" alt="Support on Ko-fi" width="48" align="absmiddle" />
+    &nbsp; <b>https://ko-fi.com</b>
+  </a>
+</p>
+
 * **Engine** (`d3d9.dll`, x86) - Direct3D 9 proxy; loads `.asi`/`.dll` add-ons deterministically; crash-loop recovery; optional light frame statistics.
 * **Manager** (`Poneglyph.exe`, x64) - install/remove with backups, safe ZIP install, add-on policy preview, 4 GB (Large Address Aware) flag with verified backup/restore, process monitor, reports, two themes.
 * **Core** (portable C++17) - PE parser, SHA-256, hardened ZIP reader, INI, add-on policy. Unit-tested on Linux and Windows.

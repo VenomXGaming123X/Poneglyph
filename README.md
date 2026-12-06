@@ -3,13 +3,13 @@
 Native, single-purpose mod loader for the PC (Steam) versions of **FINAL FANTASY XIII**, **XIII-2** and **LIGHTNING RETURNS: FINAL FANTASY XIII**.
 
 ### Content Channels
-* <a href="https://youtube.com" target="_blank"><img src="assets/youtube.png" alt="YouTube" width="28" align="absmiddle" /> **https://youtube.com**</a>
-* <a href="https://tiktok.com" target="_blank"><img src="assets/tiktok.png" alt="TikTok" width="28" align="absmiddle" /> **https://tiktok.com**</a>
+* <a href="https://youtube.com" target="_blank"><img src="assets/youtube.png" alt="YouTube" width="36" align="absmiddle" /> **https://youtube.com**</a>
+* <a href="https://tiktok.com" target="_blank"><img src="assets/tiktok.png" alt="TikTok" width="36" align="absmiddle" /> **https://tiktok.com**</a>
 
 ### Support & Donations
 <p align="left">
   <a href="https://ko-fi.com" target="_blank">
-    <img src="assets/kofi.png" alt="Support on Ko-fi" width="48" align="absmiddle" />
+    <img src="assets/kofi.png" alt="Support on Ko-fi" width="60" align="absmiddle" />
     &nbsp; <b>https://ko-fi.com</b>
   </a>
 </p>

@@ -16,7 +16,8 @@ std::string nowStampCompact();                // "20261121_140309"
 std::string pathToUtf8(const fs::path& p);
 fs::path pathFromUtf8(const std::string& s);
 bool readFileText(const fs::path& p, std::string& out);
-bool writeFileAtomic(const fs::path& p, const std::string& data); // temp + rename
+bool writeFileAtomic(const fs::path& p, const std::string& data); // temp + rename (retried 3x)
+bool writeFileAtomicRetry(const fs::path& p, const std::string& data, int attempts);
 std::string formatBytes(uint64_t n);
 // Reject unsafe relative paths (.., absolute, drive letters, ADS, reserved chars).
 bool isSafeRelativePath(const std::string& rel);

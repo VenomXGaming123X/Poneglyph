@@ -1,0 +1,94 @@
+// PoneglyphBrain tests: tokenizer, privacy, governance, tools, learner, checkpoints (plus the Core upgrades they rely on).
+#include "pg_governance.h"
+#include "pg_learner.h"
+#include "pg_symbolic.h"
+#include "pg_tokenizer.h"
+#include "poneglyph/sanitize.hpp"
+#include "poneglyph/util.hpp"
+#include <cstdio>
+#include <ctime>
+#include <iterator>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+namespace fs=std::filesystem;
+static int g_ok=0,g_bad=0;
+#define CHECK(c) do{ if(c) g_ok++; else { g_bad++; std::printf("FAIL line %d: %s\n",__LINE__,#c); } }while(0)
+static std::string slurp(const fs::path& p){ std::ifstream f(p,std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>()); }
+static bool has(const std::string& s,const std::string& n){ return s.find(n)!=std::string::npos; }
+int main(){
+    fs::path T=fs::temp_directory_path()/("pgbrain_test_"+std::to_string((long long)std::time(nullptr)));
+    std::error_code ec; fs::remove_all(T,ec); fs::create_directories(T,ec);
+    // ---------------- tokenizer
+    std::string corpus; for(int i=0;i<60;i++) corpus+="Poneglyph installs the d3d9.dll engine and keeps a verified backup. Sogeking scans the ini file.\n";
+    pgbrain::Tokenizer a,b; a.train(corpus,400); b.train(corpus,400);
+    CHECK(a.vocabSize()>262); CHECK(a.vocabSize()<=400); CHECK(a.mergeCount()>0);
+    std::string text="Poneglyph keeps a verified backup. <|sogeking|> scans the ini file \xC3\xA9\xE2\x82\xAC 123";
+    auto ids=a.encode(text); CHECK(a.decode(ids)==text);
+    CHECK(ids.size()<text.size()); CHECK(a.encode("<|poneglyph|>").size()==1); CHECK(a.specialId("<|sogeking|>")==259);
+    a.save(T/"a.bin"); b.save(T/"b.bin"); CHECK(slurp(T/"a.bin")==slurp(T/"b.bin"));
+    pgbrain::Tokenizer c; std::string err; CHECK(c.load(T/"a.bin",&err)); CHECK(c.vocabSize()==a.vocabSize()); CHECK(c.encode(text)==ids); CHECK(c.decode(ids)==text);
+    { std::string raw=slurp(T/"a.bin"); raw[20]^=0x01; std::ofstream o(T/"tamper.bin",std::ios::binary); o.write(raw.data(),(std::streamsize)raw.size()); }
+    pgbrain::Tokenizer d; CHECK(!d.load(T/"tamper.bin",&err)); CHECK(has(err,"SHA-256"));
+    { std::ofstream o(T/"junk.bin",std::ios::binary); o<<"not a vocabulary"; } CHECK(!d.load(T/"junk.bin",&err)); CHECK(!d.load(T/"missing.bin",&err));
+    CHECK(a.encode("").empty()); CHECK(a.decode({}).empty());
+    // ---------------- privacy sanitiser
+    CHECK(pg::sanitizeText("log at C:\\Users\\Alice\\AppData\\Roaming\\Poneglyph\\manager.log ok")=="log at <path>\\manager.log ok");
+    CHECK(pg::sanitizeText("game C:\\Games\\Final Fantasy XIII\\white_data\\ffxiiiimg.exe")=="game <path>\\ffxiiiimg.exe");
+    CHECK(pg::sanitizeText("server 192.168.1.20 and 10.0.0.1")=="server <ip> and <ip>");
+    CHECK(pg::sanitizeText("mail me at john.doe@example.com now")=="mail me at <email> now");
+    CHECK(has(pg::sanitizeText("token ghp_abcdefghijklmnopqrstuvwxyz123456"),"<redacted>")&&!has(pg::sanitizeText("token ghp_abcdefghijklmnopqrstuvwxyz123456"),"ghp_"));
+    CHECK(!has(pg::sanitizeText("use github_pat_11ABCDEFG0abcdefghijklmnop_xyz please"),"github_pat_"));
+    CHECK(pg::sanitizeText("password = hunter2 here")=="password=<redacted> here");
+    CHECK(has(pg::sanitizeText("Authorization: Bearer abcdefghijklmnop123456"),"Bearer <redacted>"));
+    CHECK(pg::sanitizeText("hello VenomGamer and venomgamer",{"VenomGamer"})=="hello <user> and <user>");
+    CHECK(pg::sanitizeText("FINAL FANTASY XIII runs at 60 FPS with DXVK")=="FINAL FANTASY XIII runs at 60 FPS with DXVK");
+    CHECK(pg::sanitizeText("/home/bob/game/save.dat")=="/home/<user>/game/save.dat");
+    CHECK(pg::looksLikeSecretPhrase("1 apple 2 river 3 stone 4 cloud 5 tiger 6 lemon 7 green 8 piano 9 water 10 flame 11 ocean 12 happy"));
+    CHECK(pg::looksLikeSecretPhrase("my secret phrase is apple river stone cloud tiger lemon green piano water flame ocean happy"));
+    CHECK(!pg::looksLikeSecretPhrase("this is a normal sentence about how the engine reads the ini file and then starts the game quickly today"));
+    CHECK(!pg::looksLikeSecretPhrase("the secret phrase must never be saved"));
+    // ---------------- governance
+    CHECK(!pgbrain::classifyKnowledge("FFXIII ini layout: Renderer Mode dxvk can fix stutter on 165 Hz screens").tier2);
+    CHECK(pgbrain::classifyKnowledge("only the owner may approve this").domain==pgbrain::Domain::Authority);
+    CHECK(pgbrain::classifyKnowledge("store the api key in dpapi").domain==pgbrain::Domain::Security);
+    CHECK(pgbrain::classifyKnowledge("change the pe parser","").domain==pgbrain::Domain::Core);
+    CHECK(pgbrain::classifyKnowledge("add a source file","Source/PoneglyphCore/src/x.cpp").tier2);
+    CHECK(pgbrain::classifyKnowledge("update the cmake build pipeline").domain==pgbrain::Domain::Structure);
+    CHECK(pgbrain::classifyKnowledge("change the manager layout").domain==pgbrain::Domain::UI);
+    // ---------------- symbolic tools
+    { std::ofstream o(T/"abc.bin",std::ios::binary); o<<"abc"; }
+    auto r=pgbrain::runSymbolic("What is the SHA-256 of \""+(T/"abc.bin").string()+"\"?"); CHECK(r.handled); CHECK(r.tool=="sha256"); CHECK(has(r.text,"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    CHECK(!pgbrain::runSymbolic("how are you today").handled);
+    r=pgbrain::runSymbolic("give me the sha256 hash please"); CHECK(r.handled); CHECK(has(r.text,"full path"));
+    r=pgbrain::runSymbolic("sha256 of "+(T/"nothere.exe").string()); CHECK(r.handled); CHECK(has(r.text,"could not find"));
+    { std::ofstream o(T/"p.ini"); o<<"[Renderer]\nMode=dxvk\n"; }
+    r=pgbrain::runSymbolic("what is the ini value Renderer.Mode in "+(T/"p.ini").string()); CHECK(r.handled); CHECK(r.tool=="ini-reader"); CHECK(has(r.text,"Mode = dxvk"));
+    r=pgbrain::runSymbolic("ini value Renderer Missing in "+(T/"p.ini").string()); CHECK(has(r.text,"not set"));
+    r=pgbrain::runSymbolic("is "+(T/"abc.bin").string()+" 4gb large address aware?"); CHECK(r.handled); CHECK(r.tool=="pe-header"); CHECK(has(r.text,"not a valid PE"));
+    // ---------------- learner
+    pgbrain::Learner L(T/"brain"); pgbrain::Sample s; s.prompt="Why does FFXIII hitch on C:\\Users\\Alice\\Desktop\\a.log at 192.168.0.5?"; s.toolResult="Screen runs at 165 Hz"; s.answer="Set Frame limit to 60 FPS.";
+    pgbrain::ObserverPolicy off; pgbrain::ObserverPolicy on; on.userEnabled=true; on.brainConfirmed=true; pgbrain::ObserverPolicy half; half.userEnabled=true;
+    CHECK(L.submit(s,off)==pgbrain::Gate::NotAllowed); CHECK(L.submit(s,half)==pgbrain::Gate::NotAllowed); CHECK(!fs::exists(T/"brain"/"training_buffer.jsonl"));
+    CHECK(L.submit(s,on,{"Alice"})==pgbrain::Gate::Accepted); CHECK(L.bufferedCount()==1);
+    { std::string buf=slurp(T/"brain"/"training_buffer.jsonl"); CHECK(!has(buf,"Alice")); CHECK(!has(buf,"192.168")); CHECK(has(buf,"<ip>")); CHECK(has(buf,"a.log")); CHECK(has(buf,"\"domain\":\"None\"")); }
+    pgbrain::Sample sec=s; sec.answer="Only the owner may approve the token change."; CHECK(L.submit(sec,on)==pgbrain::Gate::Quarantined); CHECK(L.quarantinedCount()==1); CHECK(L.bufferedCount()==1);
+    pgbrain::Sample ph=s; ph.answer="1 apple 2 river 3 stone 4 cloud 5 tiger 6 lemon 7 green 8 piano 9 water 10 flame 11 ocean 12 happy"; CHECK(L.submit(ph,on)==pgbrain::Gate::RejectedSecret); CHECK(L.bufferedCount()==1);
+    pgbrain::Sample em; em.prompt=""; em.answer="x"; CHECK(L.submit(em,on)==pgbrain::Gate::RejectedEmpty);
+    pgbrain::Sample q=s; q.answer="line one\nline \"two\"\twith tab"; CHECK(L.submit(q,on)==pgbrain::Gate::Accepted); { std::string buf=slurp(T/"brain"/"training_buffer.jsonl"); CHECK(has(buf,"line one\\nline \\\"two\\\"\\twith tab")); }
+    pgbrain::TrainState ts; CHECK(!pgbrain::canTrainNow(ts)); ts.pcIdle=true; CHECK(pgbrain::canTrainNow(ts)); ts.gameRunning=true; CHECK(!pgbrain::canTrainNow(ts));
+    ts=pgbrain::TrainState(); ts.ownerClickedTrain=true; CHECK(pgbrain::canTrainNow(ts)); ts.userChatting=true; CHECK(!pgbrain::canTrainNow(ts));
+    // ---------------- checkpoints with rollback
+    pgbrain::CheckpointStore cs(T/"ckpt");
+    CHECK(cs.bestVersion()==0); auto c1=cs.commit("weights-one",1.00); CHECK(c1.saved&&c1.version==1);
+    auto c2=cs.commit("weights-worse",1.50); CHECK(!c2.saved); CHECK(c2.version==1); CHECK(has(c2.message,"rolled back")); CHECK(!fs::exists(T/"ckpt"/"poneglyph_model_v2.pgbrain"));
+    auto c3=cs.commit("weights-better",0.80); CHECK(c3.saved&&c3.version==2); CHECK(cs.bestVersion()==2);
+    std::string blob; CHECK(cs.loadBest(blob)&&blob=="weights-better");
+    pgbrain::CheckpointStore tol(T/"ckpt2",0.05); tol.commit("a",1.0); CHECK(tol.commit("b",1.04).saved); CHECK(!tol.commit("c",1.50).saved);
+    // ---------------- Core upgrade: retrying atomic write
+    CHECK(pg::writeFileAtomicRetry(T/"w"/"ok.txt","hello",3)); CHECK(slurp(T/"w"/"ok.txt")=="hello");
+    { std::ofstream o(T/"blocker"); o<<"x"; } CHECK(!pg::writeFileAtomicRetry(T/"blocker"/"child.txt","x",2));
+    CHECK(pg::writeFileAtomic(T/"w"/"ok.txt","again")); CHECK(slurp(T/"w"/"ok.txt")=="again");
+    fs::remove_all(T,ec);
+    std::printf("%d checks passed, %d failed\n",g_ok,g_bad); return g_bad==0?0:1;
+}

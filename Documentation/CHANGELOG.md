@@ -31,4 +31,15 @@ Note: Update 7 features (Play button, info box, solid dropdowns, graphics-engine
 - With the DXVK graphics engine, VSync, frame limit, anisotropic filtering, texture sharpness, triple buffering and the FPS display are now handed to DXVK itself (through its own settings file), instead of Poneglyph hooking every frame. On that path Poneglyph's engine only adds window mode, monitor and refresh rate, and installs no per-frame hook unless Frame statistics or the Windows-engine frame limiter needs one.
 - Game Options "What is active" now also shows what the engine really handed to the game (window mode, back buffer size, buffer count, refresh rate, present interval), taken from the engine log.
 - The engine log now records the display settings before and after Poneglyph changed them.
+## Update 15 (in preparation)
+- New standalone module PoneglyphBrain (tokenizer, exact-answer tools, privacy filter, five-domain filter, learning network and governed training with automatic rollback). The game engine never loads it.
+- File saves now retry briefly when a file is locked.
+- New privacy filter shared by reports and the Brain.
+- DXVK settings: Poneglyph now keeps your own lines in dxvk.conf and only edits its own marked block; the Home and Game Options pages warn when the screen runs at 100 Hz or more with no frame limit.
+- New safety and platform modules in the core, all with tests: strict JSON reader, language files (with English fallback), proxy DLL naming rules (reserved system names, known proxy names, who may use d3d9.dll), drop-file classification (add-on, preset, shader, archive, program, proxy DLL), ini-first deployment that never overwrites your changes, a staging check that notices when a security program removes or alters a new file, an update cache that remembers ETags, update choice that never offers a pulled release, Steam library discovery for the three games, and a signature-checked patch engine (a patch is applied only when the exact expected bytes are found at exactly one place; all patches succeed or none do; the original is backed up).
+- New "Developers Lounge" page: a chat box for asking Poneglyph, Sogeking or both for exact, verified facts (SHA-256, PE header, ini values). The Brain (PoneglyphBrain.dll, next to Poneglyph.exe) is loaded only while this page is open and unloaded when you leave it. A drop-down turns learning from your chats On or Off (Off by default); a "Train Brain Now" button trains at low priority in the background, never while a game is running.
+- Two new themes: Wano Night and Egghead Lab.
+- New option "Screen refresh while playing": switches the screen to 60 Hz for the game and puts it back when the game closes.
+- "Find My Game" now looks for the game through Steam first when no game file is chosen yet.
+- The build now also packages PoneglyphBrain.dll.
 

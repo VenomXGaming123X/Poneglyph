@@ -3,6 +3,8 @@
 #include <chrono>
 #include <ctime>
 #include <fstream>
+#include <thread>
+#include <chrono>
 #include <sstream>
 #include <cstdio>
 namespace pg {
@@ -48,16 +50,27 @@ bool readFileText(const fs::path& p,std::string& out){
     std::ifstream f(p,std::ios::binary); if(!f) return false;
     std::ostringstream ss; ss<<f.rdbuf(); out=ss.str(); return true;
 }
-bool writeFileAtomic(const fs::path& p,const std::string& data){
+static bool writeFileAtomicOnce(const fs::path& p,const std::string& data){
     std::error_code ec;
     if(p.has_parent_path()) fs::create_directories(p.parent_path(),ec);
     fs::path tmp=p; tmp+=".pgtmp";
     { std::ofstream f(tmp,std::ios::binary|std::ios::trunc); if(!f) return false;
-      f.write(data.data(),(std::streamsize)data.size()); f.flush(); if(!f) return false; }
+      f.write(data.data(),(std::streamsize)data.size()); f.flush(); if(!f){ f.close(); fs::remove(tmp,ec); return false; } }
     fs::rename(tmp,p,ec);
     if(ec){ fs::remove(tmp,ec); return false; }
     return true;
 }
+// Same atomic temp-and-rename write, retried with a growing pause (50 ms x attempt) so a briefly locked file
+// (antivirus scan, game launcher) does not turn into a failed save.
+bool writeFileAtomicRetry(const fs::path& p,const std::string& data,int attempts){
+    if(attempts<1) attempts=1;
+    for(int a=0;a<attempts;a++){
+        if(writeFileAtomicOnce(p,data)) return true;
+        if(a+1<attempts) std::this_thread::sleep_for(std::chrono::milliseconds(50*(a+1)));
+    }
+    return false;
+}
+bool writeFileAtomic(const fs::path& p,const std::string& data){ return writeFileAtomicRetry(p,data,3); }
 std::string formatBytes(uint64_t n){
     const char* u[]={"B","KB","MB","GB"}; double v=(double)n; int i=0;
     while(v>=1024.0 && i<3){ v/=1024.0; i++; }

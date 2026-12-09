@@ -5,6 +5,13 @@ if(MSVC)
 endif()
 add_test(NAME core_tests COMMAND pg_core_tests)
 
+add_executable(pg_platform_tests test_platform.cpp)
+target_link_libraries(pg_platform_tests PRIVATE PoneglyphCore)
+if(MSVC)
+  target_compile_options(pg_platform_tests PRIVATE /W3 /utf-8)
+endif()
+add_test(NAME platform_tests COMMAND pg_platform_tests)
+
 if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4 AND TARGET PoneglyphEngine)
   add_library(test_addon SHARED test_addon.cpp)
   set_target_properties(test_addon PROPERTIES PREFIX "" SUFFIX ".asi" OUTPUT_NAME "test_addon")

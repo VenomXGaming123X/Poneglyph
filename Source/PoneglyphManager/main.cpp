@@ -34,6 +34,9 @@
 #include "poneglyph/util.hpp"
 #include "poneglyph/ini.hpp"
 #include "poneglyph/log.hpp"
+#include "poneglyph/steam.hpp"
+#include <atomic>
+#include <thread>
 #include "poneglyph/games.hpp"
 #include "poneglyph/addons.hpp"
 #include "poneglyph/ops.hpp"
@@ -51,8 +54,8 @@ static std::string U(const std::wstring& w){ if(w.empty()) return ""; int n=Wide
 static std::wstring Crlf(const std::string& s){ std::wstring w=W(s),o; for(size_t i=0;i<w.size();i++){ if(w[i]==L'\n'&&(i==0||w[i-1]!=L'\r')) o+=L"\r\n"; else o+=w[i]; } return o; }
 
 // ------------------------------------------------------------------ state
-enum { PG_HOME,PG_ADDONS,PG_PERF,PG_MEM,PG_OPTIONS,PG_BACKUPS,PG_SETTINGS,PG_HELP,PG_SOGEKING,PG_COUNT };
-static const wchar_t* kPageNames[PG_COUNT]={L"Home",L"Add-ons",L"Performance",L"Memory (4 GB)",L"Game Options",L"Backups",L"Settings",L"Help",L"Sogeking"};
+enum { PG_HOME,PG_ADDONS,PG_PERF,PG_MEM,PG_OPTIONS,PG_BACKUPS,PG_SETTINGS,PG_HELP,PG_SOGEKING,PG_LOUNGE,PG_COUNT };
+static const wchar_t* kPageNames[PG_COUNT]={L"Home",L"Add-ons",L"Performance",L"Memory (4 GB)",L"Game Options",L"Backups",L"Settings",L"Help",L"Sogeking",L"Developers Lounge"};
 enum { ID_NAV=100, ID_PROFILE=110, ID_APPBTN=200 };
 enum { B_CHOOSE_EXE=200,B_SEARCH_DIR,B_INSTALL_ENGINE,B_REMOVE_ENGINE,B_LAUNCH,B_OPEN_GAME,
        B_SCAN,B_ENABLE,B_DISABLE,B_INSTALL_ZIP,B_REMOVE_PKG,B_OPEN_ADDONS,
@@ -62,7 +65,7 @@ enum { B_CHOOSE_EXE=200,B_SEARCH_DIR,B_INSTALL_ENGINE,B_REMOVE_ENGINE,B_LAUNCH,B
        T_ENABLED,T_LOADADDONS,T_FRAMESTATS,C_SUMMARY,C_LOGLEVEL,C_THEME,B_SAVE_SETTINGS,
        B_README,B_OPEN_LOGS,B_SUPPORT,
        H_VOICE,O_FULLSCREEN,O_VOICEJP,O_DECIDE,C_RES,C_MSAA,C_SHADOW,B_OPT_SAVE,ID_MEMCARD,
-       C_FONT,C_FSIZE,T_BOLD,T_WELCOME,ID_HERO,ID_HOMEVIEW,C_RENDERER,ID_QUICKPLAY,T_TRAY,T_EXPLAIN,O_FPS,O_ANISO,O_VSYNC,O_FPSCAP,O_MAPSIZE,B_SOG_SCAN,O_DISPMODE,O_MONITOR,O_REFRESH,O_TRIPLE,O_MIPBIAS,H_SEC1,H_SEC2,H_SEC3,H_SEC4 };
+       C_FONT,C_FSIZE,T_BOLD,T_WELCOME,ID_HERO,ID_HOMEVIEW,C_RENDERER,ID_QUICKPLAY,T_TRAY,T_EXPLAIN,O_FPS,O_ANISO,O_VSYNC,O_FPSCAP,O_MAPSIZE,B_SOG_SCAN,O_DISPMODE,O_MONITOR,O_REFRESH,O_TRIPLE,O_MIPBIAS,O_PLAYHZ,H_SEC1,H_SEC2,H_SEC3,H_SEC4,O_LOUNGE_WHO,O_LOUNGE_LEARN,B_LOUNGE_TRAIN,B_LOUNGE_SEND };
 #define WM_APP_DONE (WM_APP+1)
 struct Page { std::vector<HWND> buttons; HWND main=nullptr, second=nullptr, card=nullptr; };
 static HINSTANCE g_inst; static HWND g_hwnd, g_status, g_progress; static Page g_pages[PG_COUNT];
@@ -70,7 +73,7 @@ static int g_page=PG_HOME, g_theme=0, g_cur=0, g_dpi=96; static HFONT g_fBody,g_
 static int g_laaState=-1; static LaunchOptions g_opt; static std::vector<ControllerInfo> g_ctl;
 static const wchar_t* kFontNames[5]={L"Inter",L"Exo 2",L"Rajdhani",L"Chakra Petch",L"Nunito"};
 static const wchar_t* kSizeNames[4]={L"Small",L"Medium",L"Large",L"Extra large"}; static const int kSizeTenths[4]={90,100,110,130};
-static int g_fontIdx=0,g_sizeIdx=1,g_hover=0,g_capHover=0,g_homeScroll=0; static bool g_bold=false,g_welcome=true,g_helpOpen=false; static RECT g_helpRect{}; static int g_renderMode=0; static std::string g_exitText; static bool g_trayOpt=false,g_explainOpt=true; static bool g_running=false, g_fpsOverlay=false; static int g_mipIdx=0,g_anisoIdx=0,g_vsyncIdx=0,g_capIdx=0,g_dispModeIdx=0,g_monitorIdx=0,g_refreshIdx=0; static bool g_triple=false; static const int kRefresh[8]={0,60,75,100,120,144,165,240}; static const int kAniso[5]={0,2,4,8,16}, kCap[7]={0,30,45,60,90,120,144}; static const char* kVsyncKey[3]={"default","off","on"}; static const char* kMipKey[4]={"default","-0.5","-1","0.5"}; static std::string g_runInfo,g_runName,g_runSince,g_runStamp; static HangTracker g_hang; static uint64_t g_lastWS=0,g_lastPriv=0;
+static int g_fontIdx=0,g_sizeIdx=1,g_hover=0,g_capHover=0,g_homeScroll=0; static bool g_bold=false,g_welcome=true,g_helpOpen=false; static RECT g_helpRect{}; static int g_renderMode=0; static std::string g_exitText; static bool g_trayOpt=false,g_explainOpt=true; static bool g_running=false, g_fpsOverlay=false; static int g_playHz=0; static bool g_hzChanged=false; static HWND g_loungeEdit=nullptr,g_loungeSend=nullptr; static int g_loungeWho=0; static bool g_loungeLearn=false; static std::string g_loungeText; static std::atomic<bool> g_brainBusy(false); static HMODULE g_brainDll=nullptr; static int g_mipIdx=0,g_anisoIdx=0,g_vsyncIdx=0,g_capIdx=0,g_dispModeIdx=0,g_monitorIdx=0,g_refreshIdx=0; static bool g_triple=false; static const int kRefresh[8]={0,60,75,100,120,144,165,240}; static const int kAniso[5]={0,2,4,8,16}, kCap[7]={0,30,45,60,90,120,144}; static const char* kVsyncKey[3]={"default","off","on"}; static const char* kMipKey[4]={"default","-0.5","-1","0.5"}; static std::string g_runInfo,g_runName,g_runSince,g_runStamp; static HangTracker g_hang; static uint64_t g_lastWS=0,g_lastPriv=0;
 static HBRUSH g_brBg,g_brSide,g_brEdit; static std::map<int,bool> g_toggle; static int g_summarySecs=10, g_logLevel=2;
 static Logger g_mlog, g_oplog; static std::mutex g_mx; static bool g_busy=false;
 struct Profile { GameId id; fs::path exe; };
@@ -119,11 +122,11 @@ static void RunAsync(const std::string& msg,std::function<void()> work,std::func
 }
 // ------------------------------------------------------------------ settings persistence
 static void LoadManagerSettings(){
-    IniFile i; i.load(appDataDir()/"manager.ini"); g_theme=std::clamp(i.getInt("UI","Theme",0),0,kThemeCount-1); g_cur=std::clamp(i.getInt("UI","Profile",0),0,2); g_fontIdx=std::clamp(i.getInt("UI","Font",0),0,4); g_sizeIdx=std::clamp(i.getInt("UI","Size",1),0,3); g_bold=i.getBool("UI","Bold",false); g_welcome=i.getBool("UI","Welcome",true); g_trayOpt=i.getBool("UI","TrayWhilePlaying",false); g_explainOpt=i.getBool("UI","ExplainExit",true);
+    IniFile i; i.load(appDataDir()/"manager.ini"); g_theme=std::clamp(i.getInt("UI","Theme",0),0,kThemeCount-1); g_cur=std::clamp(i.getInt("UI","Profile",0),0,2); g_fontIdx=std::clamp(i.getInt("UI","Font",0),0,4); g_sizeIdx=std::clamp(i.getInt("UI","Size",1),0,3); g_bold=i.getBool("UI","Bold",false); g_welcome=i.getBool("UI","Welcome",true); g_trayOpt=i.getBool("UI","TrayWhilePlaying",false); g_loungeWho=std::clamp(i.getInt("Lounge","Who",0),0,2); g_loungeLearn=i.getBool("Lounge","Learn",false); g_explainOpt=i.getBool("UI","ExplainExit",true);
     for(auto& p:g_prof){ auto gi=gameInfo(p.id); auto e=i.get(std::string("Game.")+gi->key,"Exe"); if(!e.empty()) p.exe=pathFromUtf8(e); }
 }
 static void SaveManagerSettings(){
-    IniFile i; i.setInt("UI","Theme",g_theme); i.setInt("UI","Profile",g_cur); i.setInt("UI","Font",g_fontIdx); i.setInt("UI","Size",g_sizeIdx); i.setBool("UI","Bold",g_bold); i.setBool("UI","Welcome",g_welcome); i.setBool("UI","TrayWhilePlaying",g_trayOpt); i.setBool("UI","ExplainExit",g_explainOpt);
+    IniFile i; i.setInt("UI","Theme",g_theme); i.setInt("UI","Profile",g_cur); i.setInt("UI","Font",g_fontIdx); i.setInt("UI","Size",g_sizeIdx); i.setBool("UI","Bold",g_bold); i.setBool("UI","Welcome",g_welcome); i.setBool("UI","TrayWhilePlaying",g_trayOpt); i.setInt("Lounge","Who",g_loungeWho); i.setBool("Lounge","Learn",g_loungeLearn); i.setBool("UI","ExplainExit",g_explainOpt);
     for(auto& p:g_prof){ auto gi=gameInfo(p.id); if(!p.exe.empty()) i.set(std::string("Game.")+gi->key,"Exe",pathToUtf8(p.exe)); }
     i.save(appDataDir()/"manager.ini");
 }
@@ -225,7 +228,17 @@ static void RemovePkg(){
     auto res=uninstallAddonPackage(curPaths(),pkg,g_oplog); Msg("Package removal",res.message); DoScan();
 }
 // ------------------------------------------------------------------ game / engine
+static fs::path SteamAutoFind(){
+    wchar_t buf[MAX_PATH*2]={0}; DWORD sz=(DWORD)sizeof buf;
+    if(RegGetValueW(HKEY_CURRENT_USER,L"Software\\Valve\\Steam",L"SteamPath",RRF_RT_REG_SZ,nullptr,buf,&sz)!=ERROR_SUCCESS) return fs::path();
+    fs::path root=fs::path(buf).lexically_normal(); std::vector<fs::path> libs; libs.push_back(root);
+    { std::ifstream f(root/"steamapps"/"libraryfolders.vdf",std::ios::binary); if(f){ std::string t((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>()); for(const auto& lp:parseSteamLibraries(t)) libs.push_back(lp); } }
+    std::string app=steamAppIdFor(curGame()->key); if(app.empty()) return fs::path();
+    fs::path dir=findSteamGame(libs,app); if(dir.empty()) return fs::path();
+    return findGameExe(dir,g_prof[g_cur].id);
+}
 static void ChooseExe(){
+    if(!haveExe()){ fs::path found=SteamAutoFind(); if(!found.empty()){ auto chk0=verifyGameExe(found,g_prof[g_cur].id); if(chk0.ok){ g_prof[g_cur].exe=found; SaveManagerSettings(); g_mlog.log(LogLevel::Info,"profile %s exe found through Steam: %s",curGame()->key,U(found).c_str()); SetStatus("Found your game through Steam."); RefreshHome(); return; } } }
     auto gi=curGame(); wchar_t f[MAX_PATH]={0}; OPENFILENAMEW o{}; o.lStructSize=sizeof o; o.hwndOwner=g_hwnd; o.lpstrFile=f; o.nMaxFile=MAX_PATH; std::wstring flt;
     flt=std::wstring(W(gi->exeName)+L'\0'+W(gi->exeName)+L'\0'+L"All executables"+L'\0'+L"*.exe"+L'\0'); o.lpstrFilter=flt.c_str(); o.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST; o.lpstrTitle=L"Choose the game executable";
     if(!GetOpenFileNameW(&o)) return; auto chk=verifyGameExe(f,g_prof[g_cur].id);
@@ -265,12 +278,22 @@ static void RemoveEngine(){
     if(!Ask("Remove Poneglyph engine","Remove Poneglyph's d3d9.dll from this game's folder?\n\nIf a previous d3d9.dll was backed up, it is restored. Your add-ons, settings and saves are not deleted.")) return;
     auto res=uninstallEngine(curPaths(),g_oplog); Msg(res.ok?"Done":"Not removed",res.message+(res.changed.empty()?"":"\n\n"+join(res.changed,"\n")),res.ok?MB_ICONINFORMATION:MB_ICONWARNING); RefreshHome();
 }
+// Switch the screen to a lower refresh rate for the game (temporary: Windows puts it back when this program ends) and restore it when the game closes.
+static bool ApplyPlayRefresh(int hz){
+    if(hz<=0||g_hzChanged) return false; DEVMODEW dm{}; dm.dmSize=sizeof dm; if(!EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&dm)) return false;
+    if((int)dm.dmDisplayFrequency==hz) return false; int was=(int)dm.dmDisplayFrequency; dm.dmDisplayFrequency=(DWORD)hz; dm.dmFields=DM_DISPLAYFREQUENCY;
+    if(ChangeDisplaySettingsExW(nullptr,&dm,nullptr,CDS_TEST,nullptr)!=DISP_CHANGE_SUCCESSFUL){ g_mlog.log(LogLevel::Warn,"screen refresh: %d Hz is not available on this screen, left at %d Hz",hz,was); return false; }
+    if(ChangeDisplaySettingsExW(nullptr,&dm,nullptr,CDS_FULLSCREEN,nullptr)!=DISP_CHANGE_SUCCESSFUL){ g_mlog.log(LogLevel::Warn,"screen refresh: Windows refused the change to %d Hz",hz); return false; }
+    g_hzChanged=true; g_mlog.log(LogLevel::Info,"screen refresh: %d Hz -> %d Hz while the game runs",was,hz); return true;
+}
+static void RestorePlayRefresh(){ if(!g_hzChanged) return; ChangeDisplaySettingsExW(nullptr,nullptr,nullptr,0,nullptr); g_hzChanged=false; g_mlog.log(LogLevel::Info,"screen refresh restored"); }
 static DWORD LaunchGame(){
     if(!haveExe()){ Msg("Choose the game first","Select this game's executable first."); return 0; } auto chk=verifyGameExe(g_prof[g_cur].exe,g_prof[g_cur].id); if(!chk.ok){ Msg("Cannot launch",chk.message,MB_ICONWARNING); return 0; }
     std::wstring exe=g_prof[g_cur].exe.wstring(), dir=g_prof[g_cur].exe.parent_path().wstring(), cmd=L"\""+exe+L"\"";
     { IniFile c; c.load(curPaths().config); auto o=loadLaunchOptions(c); auto bad=validateLaunchOptions(o); if(!bad.empty()) Msg("Game Options need fixing",join(bad,"\n")+"\n\nThe game will start with its normal settings. Open 'Game Options' to fix this.",MB_ICONWARNING); else { auto args=buildLaunchArgs(g_prof[g_cur].id,o); if(!args.empty()){ cmd+=L" "+W(joinArgs(args)); g_mlog.log(LogLevel::Info,"launch options: %s",joinArgs(args).c_str()); } } }
+    int playHz=0; { IniFile pc; pc.load(curPaths().config); playHz=pc.getInt("Display","PlayRefresh",0); } bool hzDone=ApplyPlayRefresh(playHz);
     STARTUPINFOW si{}; si.cb=sizeof si; PROCESS_INFORMATION pi{};
-    if(!CreateProcessW(exe.c_str(),&cmd[0],nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&si,&pi)){ Msg("Could not start the game","Windows error "+std::to_string(GetLastError())+".\n\nSome Steam editions must be started through Steam. Start the game from Steam; Poneglyph still loads because it sits next to the game's executable.",MB_ICONWARNING); return 0; }
+    if(!CreateProcessW(exe.c_str(),&cmd[0],nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&si,&pi)){ if(hzDone) RestorePlayRefresh(); Msg("Could not start the game","Windows error "+std::to_string(GetLastError())+".\n\nSome Steam editions must be started through Steam. Start the game from Steam; Poneglyph still loads because it sits next to the game's executable.",MB_ICONWARNING); return 0; }
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess); g_mlog.log(LogLevel::Info,"launched %s pid %lu",U(exe).c_str(),pi.dwProcessId); SetStatus("Game started."); return pi.dwProcessId;
 }
 // ------------------------------------------------------------------ quiet game watcher (no polling) + tray + "what happened" summary
@@ -317,25 +340,75 @@ static std::string ActiveBlock(){
     if(e.dxvk) r+=e.health?"  DXVK check: the game stayed up for 20 seconds, so DXVK stays on.\n":"  DXVK check: not finished yet (the game has not run 20 seconds with DXVK).\n";
     if(e.rec) r+="  DXVK was switched off automatically at this start because the previous DXVK start failed.\n";
     if(!e.display.empty()) r+="  What the engine really handed to the game: "+e.display+"\n";
+    { int hz=ScreenHz(); if(hz>=100&&g_capIdx==0) r+="  Heads up: your screen runs at "+std::to_string(hz)+" Hz and no frame limit is set. These games were made for 60 FPS and can hitch when they run faster. Set Frame limit to 60 FPS.\n"; }
     if(e.addonsOff) r+="  Add-ons: loading is turned off.\n";
     return r+"\n"; }
 static void WriteDxvkConf();
 static void SaveDisplayTweaks(){
-    auto pp=curPaths(); IniFile c; c.load(pp.config); static const char* kMode[3]={"default","window","fullscreen"}; c.set("Display","Mode",kMode[g_dispModeIdx]); c.setInt("Display","Monitor",g_monitorIdx); c.setInt("Display","RefreshRate",kRefresh[g_refreshIdx]); c.setBool("Display","TripleBuffer",g_triple);
+    auto pp=curPaths(); IniFile c; c.load(pp.config); static const char* kMode[3]={"default","window","fullscreen"}; c.set("Display","Mode",kMode[g_dispModeIdx]); c.setInt("Display","Monitor",g_monitorIdx); c.setInt("Display","RefreshRate",kRefresh[g_refreshIdx]); c.setBool("Display","TripleBuffer",g_triple); c.setInt("Display","PlayRefresh",g_playHz);
     if(!c.save(pp.config)) Msg("Could not save","The settings file could not be written."); WriteDxvkConf(); }
+static int ScreenHz(){ DEVMODEW dm{}; dm.dmSize=sizeof dm; if(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&dm)) return (int)dm.dmDisplayFrequency; return 0; }
 static void WriteDxvkConf(){
-    auto pp=curPaths(); std::error_code ec; fs::path conf=pp.renderers/"dxvk"/"dxvk.conf"; std::string old; { std::ifstream f(conf,std::ios::binary); if(f) old.assign((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>()); }
-    if(!old.empty()&&old.rfind("# Written by Poneglyph",0)!=0){ Msg("DXVK settings file","A dxvk.conf that Poneglyph did not write already exists, so it was left alone. Your choices are saved, but they will not reach DXVK until that file is removed."); return; }
+    auto pp=curPaths(); std::error_code ec; fs::path conf=pp.renderers/"dxvk"/"dxvk.conf"; std::string keep; { std::ifstream f(conf,std::ios::binary); if(f) keep.assign((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>()); }
+    const std::string kBeg="# >>> Poneglyph managed settings (set in Game Options; do not edit between these two lines)", kEnd="# <<< Poneglyph managed settings";
+    size_t b=keep.find(kBeg); if(b!=std::string::npos){ size_t e=keep.find(kEnd,b); if(e!=std::string::npos){ e=keep.find('\n',e); keep.erase(b,(e==std::string::npos?keep.size():e+1)-b); } }
+    if(keep.rfind("# Written by Poneglyph",0)==0) keep.clear();      // older Poneglyph-only file format
     bool any=g_fpsOverlay||g_triple||g_anisoIdx>0||g_mipIdx>0||g_vsyncIdx>0||g_capIdx>0;
-    if(!any){ fs::remove(conf,ec); return; }
-    std::string t="# Written by Poneglyph. Only used when the graphics engine is DXVK. Change these in Game Options.\n";
-    if(g_fpsOverlay) t+="dxvk.hud = fps\n";
-    if(g_anisoIdx>0) t+="d3d9.samplerAnisotropy = "+std::to_string(kAniso[g_anisoIdx])+"\n";
-    if(g_mipIdx>0){ static const char* kLod[4]={"0","-0.5","-1.0","0.5"}; t+=std::string("d3d9.samplerLodBias = ")+kLod[g_mipIdx]+"\n"; }
-    if(g_vsyncIdx==1) t+="d3d9.presentInterval = 0\n"; else if(g_vsyncIdx==2) t+="d3d9.presentInterval = 1\n";
-    if(g_capIdx>0) t+="d3d9.maxFrameRate = "+std::to_string(kCap[g_capIdx])+"\n";
-    if(g_triple) t+="d3d9.numBackBuffers = 3\n";
-    writeFileAtomic(conf,t); }
+    std::string blk;
+    if(any){ blk=kBeg+"\n";
+        if(g_fpsOverlay) blk+="dxvk.hud = fps\n";
+        if(g_anisoIdx>0) blk+="d3d9.samplerAnisotropy = "+std::to_string(kAniso[g_anisoIdx])+"\n";
+        if(g_mipIdx>0){ static const char* kLod[4]={"0","-0.5","-1.0","0.5"}; blk+=std::string("d3d9.samplerLodBias = ")+kLod[g_mipIdx]+"\n"; }
+        if(g_vsyncIdx==1) blk+="d3d9.presentInterval = 0\n"; else if(g_vsyncIdx==2) blk+="d3d9.presentInterval = 1\n";
+        if(g_capIdx>0) blk+="d3d9.maxFrameRate = "+std::to_string(kCap[g_capIdx])+"\n";
+        if(g_triple) blk+="d3d9.numBackBuffers = 3\n";
+        blk+=kEnd+"\n"; }
+    if(!keep.empty()&&keep.back()!='\n') keep+="\n";
+    std::string out=keep+blk; if(out.empty()){ fs::remove(conf,ec); return; }
+    if(!writeFileAtomic(conf,out)) Msg("DXVK settings file","The DXVK settings file could not be written."); }
+// ---------------------------------------------------------------- Developers Lounge: talks to PoneglyphBrain.dll, which is loaded only while the page is open
+typedef int (*PFN_BrainAsk)(const char*,char*,int);
+typedef int (*PFN_BrainSubmit)(const char*,const char*,const char*,int,int,const char*);
+typedef int (*PFN_BrainTrain)(const char*,const char*,int,int,int,int,int,double*);
+static PFN_BrainAsk g_bAsk=nullptr; static PFN_BrainSubmit g_bSubmit=nullptr; static PFN_BrainTrain g_bTrain=nullptr;
+enum { WM_APP_BRAIN=WM_APP+5 };
+static bool BrainLoad(){
+    if(g_brainDll) return true; g_brainDll=LoadLibraryW((exeDir()/"PoneglyphBrain.dll").c_str()); if(!g_brainDll) return false;
+    g_bAsk=(PFN_BrainAsk)GetProcAddress(g_brainDll,"pgbrain_ask"); g_bSubmit=(PFN_BrainSubmit)GetProcAddress(g_brainDll,"pgbrain_submit"); g_bTrain=(PFN_BrainTrain)GetProcAddress(g_brainDll,"pgbrain_train");
+    if(!g_bAsk||!g_bSubmit||!g_bTrain){ FreeLibrary(g_brainDll); g_brainDll=nullptr; g_bAsk=nullptr; g_bSubmit=nullptr; g_bTrain=nullptr; return false; } return true;
+}
+static void BrainUnload(){ if(!g_brainDll||g_brainBusy) return; FreeLibrary(g_brainDll); g_brainDll=nullptr; g_bAsk=nullptr; g_bSubmit=nullptr; g_bTrain=nullptr; }
+static std::string LoungeIntro(){ return "DEVELOPERS LOUNGE\n\nAsk Poneglyph or Sogeking for exact, verified facts. Examples:\n  sha256 of \"C:\\Games\\Game\\game.exe\"\n  is \"C:\\Games\\Game\\game.exe\" 4gb large address aware?\n  ini value Renderer.Mode in \"C:\\Games\\Game\\.Poneglyph\\poneglyph.ini\"\n\nThe Brain is loaded only while this page is open and unloaded when you leave it. Nothing is learned unless you turn Learning on.\n\n"; }
+static void LoungeAppend(const std::string& t){ g_loungeText+=t; SetMain(PG_LOUNGE,LoungeIntro()+g_loungeText); }
+static void RefreshLoungeButtons(){
+    static const wchar_t* who[3]={L"Poneglyph",L"Sogeking",L"Both"};
+    if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_WHO)){ SetWindowTextW(b,(std::wstring(L"Talk to: ")+who[std::clamp(g_loungeWho,0,2)]).c_str()); InvalidateRect(b,nullptr,TRUE); }
+    if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_LEARN)){ SetWindowTextW(b,(std::wstring(L"Learning from my chats: ")+(g_loungeLearn?L"On":L"Off")).c_str()); InvalidateRect(b,nullptr,TRUE); }
+}
+static void LoungeSend(){
+    if(!g_loungeEdit) return; wchar_t wb[1024]={0}; GetWindowTextW(g_loungeEdit,wb,1023); std::string q=U(std::wstring(wb));
+    while(!q.empty()&&(q.back()==' '||q.back()=='\r'||q.back()=='\n')) q.pop_back(); size_t a=q.find_first_not_of(' '); if(a==std::string::npos) return; q=q.substr(a);
+    SetWindowTextW(g_loungeEdit,L""); static const char* who[3]={"Poneglyph","Sogeking","Poneglyph and Sogeking"};
+    LoungeAppend(std::string("You (to ")+who[std::clamp(g_loungeWho,0,2)]+"): "+q+"\n");
+    if(!BrainLoad()){ LoungeAppend("  PoneglyphBrain.dll was not found next to Poneglyph.exe, so I cannot answer yet.\n\n"); return; }
+    std::vector<char> out(4096); int n=g_bAsk(q.c_str(),out.data(),(int)out.size()); std::string ans=(n>0)?std::string(out.data(),(size_t)n):std::string();
+    if(ans.empty()) ans="I only answer from verified checks right now: a file's SHA-256, a PE header (4 GB flag, architecture) or an ini value. Give me the full path of the file. I will not guess.";
+    LoungeAppend(std::string(who[std::clamp(g_loungeWho,0,2)])+": "+ans+"\n\n");
+    if(g_loungeLearn&&n>0){ std::string dir=pathToUtf8(appDataDir()/"Brain"); g_bSubmit(q.c_str(),ans.c_str(),ans.c_str(),1,1,dir.c_str()); }
+}
+static void LoungeTrain(){
+    if(g_brainBusy){ Msg("Training is already running","Please wait until it finishes."); return; }
+    if(g_running||g_mon.on){ Msg("A game is running","Brain training never runs while a game is open. Close the game first."); return; }
+    if(!BrainLoad()){ Msg("PoneglyphBrain.dll not found","PoneglyphBrain.dll must be in the same folder as Poneglyph.exe."); return; }
+    g_brainBusy=true; LoungeAppend("Training started in the background at low priority. You can keep using Poneglyph.\n\n");
+    std::string brainDir=pathToUtf8(appDataDir()/"Brain"), corpus=pathToUtf8(exeDir()); PFN_BrainTrain fn=g_bTrain; HWND hw=g_hwnd;
+    std::thread([fn,brainDir,corpus,hw](){ SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL); double loss=0; int code=fn(brainDir.c_str(),corpus.c_str(),300,0,0,0,1,&loss);
+        PostMessageW(hw,WM_APP_BRAIN,(WPARAM)(code+10),(LPARAM)(loss*1000.0)); }).detach();
+}
+static LRESULT CALLBACK LoungeEditProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
+    if(m==WM_CHAR&&w==VK_RETURN){ PostMessageW(g_hwnd,WM_COMMAND,MAKEWPARAM(B_LOUNGE_SEND,BN_CLICKED),0); return 0; }
+    return DefSubclassProc(h,m,w,l);
+}
 static void SaveGraphicsTweaks(){
     auto pp=curPaths(); IniFile c; c.load(pp.config); c.setInt("Graphics","Anisotropy",kAniso[g_anisoIdx]); c.set("Graphics","MipBias",kMipKey[g_mipIdx]); c.set("Graphics","VSync",kVsyncKey[g_vsyncIdx]); c.setInt("Graphics","FrameLimit",kCap[g_capIdx]);
     if(!c.save(pp.config)){ Msg("Could not save","The settings file could not be written."); return; }
@@ -360,6 +433,7 @@ static void SogekingScan(){
     if(fstat) tips.push_back("Frame statistics is ON. It is the one Poneglyph part that runs inside the game. Turn it OFF in Settings if you see stutter.");
     if(ov) tips.push_back("The Live FPS overlay is ON. Turn it OFF in Game Options when you do not need it.");
     if(!en) tips.push_back("The Poneglyph engine is OFF in Settings, so Poneglyph only passes graphics through.");
+    { int hz=ScreenHz(); r+="  Screen refresh rate: "+std::to_string(hz)+" Hz\n  Frame limit setting: "+(g_capIdx?std::to_string(kCap[g_capIdx])+" FPS":std::string("off"))+"\n"; if(hz>=100&&g_capIdx==0) tips.push_back("Your screen runs at "+std::to_string(hz)+" Hz and no frame limit is set. These games were made for 60 FPS and can hitch when they run faster. Set Frame limit to 60 FPS in Game Options."); }
     FILETIME nowF; GetSystemTimeAsFileTime(&nowF); std::wstring tr=L"TimeCreated[@SystemTime>='"+IsoUtc(nowF,-86400)+L"' and @SystemTime<='"+IsoUtc(nowF,0)+L"']", ex=L"EventData[Data='"+g_prof[g_cur].exe.filename().wstring()+L"']";
     int cr=CountEvents(L"Application",L"*[System[EventID=1000 and "+tr+L"] and "+ex+L"]"), hg=CountEvents(L"Application",L"*[System[EventID=1002 and "+tr+L"] and "+ex+L"]"), gp=CountEvents(L"System",L"*[System[Provider[@Name='Display'] and EventID=4101 and "+tr+L"]]");
     r+="\nWINDOWS RECORDS (last 24 hours)\n  Crash reports for this game: "+std::to_string(cr)+"\n  Freeze reports for this game: "+std::to_string(hg)+"\n  Graphics-driver resets: "+std::to_string(gp)+"\n";
@@ -370,7 +444,7 @@ static void SogekingScan(){
     r+="\nWHAT SOGEKING SUGGESTS (it only proposes; you and Poneglyph decide)\n"; if(tips.empty()) r+="  Nothing. No problems were found by the checks that can be measured.\n"; else for(auto& t:tips) r+="  - "+t+"\n";
     g_mlog.log(LogLevel::Info,"Sogeking scan run (read-only): %d suggestion(s)",(int)tips.size()); SetMain(PG_SOGEKING,r); }
 static void OnGameExit(){
-    HANDLE h=g_watch.proc; if(!h) return; bool wasHidden=g_watch.hidden;
+    RestorePlayRefresh(); HANDLE h=g_watch.proc; if(!h) return; bool wasHidden=g_watch.hidden;
     if(g_mon.on||!g_explainOpt){ g_running=false; WatchStop(); if(wasHidden) TrayShow(); RefreshHome(); ShowOptionsText(); return; }   // the Performance monitor reports this exit, or the explanation is switched off
     DWORD ec=STILL_ACTIVE; bool gotEc=GetExitCodeProcess(h,&ec)&&ec!=STILL_ACTIVE;
     FILETIME ct{},et{},kt{},ut{}; bool gotT=GetProcessTimes(h,&ct,&et,&kt,&ut)!=0; std::string out="HOW IT ENDED\n";
@@ -422,7 +496,7 @@ static void MonitorTick(){
     DWORD ec=0; BOOL gotEc=GetExitCodeProcess(g_mon.h,&ec);
     if(!gotEc||ec!=STILL_ACTIVE){ CloseHandle(g_mon.h); g_mon.h=nullptr;
         if(!gotEc){ g_exitText="The game stopped, but Windows would not tell Poneglyph why (exit code unavailable)."; SetMain(PG_PERF,"THE GAME HAS EXITED\n\n"+g_exitText+"\n\nSamples kept: "+std::to_string(g_samples.size())+"."); return; }
-        if(g_watch.hidden){ TrayShow(); ShowPage(PG_PERF); }
+        RestorePlayRefresh(); if(g_watch.hidden){ TrayShow(); ShowPage(PG_PERF); }
         auto dg=translateExitCode((uint32_t)ec,g_lastWS,g_lastPriv); g_exitText=dg.title+"\n "+dg.explanation; g_mlog.log(LogLevel::Info,"game exited with code 0x%08lX: %s",(unsigned long)ec,dg.title.c_str());
         SetMain(PG_PERF,"THE GAME HAS EXITED\n\n"+dg.title+"\n"+dg.explanation+"\n\nSamples kept: "+std::to_string(g_samples.size())+". You can export the CSV or view the report."); return; }
     FILETIME c,e,k,u; if(!GetProcessTimes(g_mon.h,&c,&e,&k,&u)) return; ULONGLONG cpu=Ft(k)+Ft(u), now=GetTickCount64(); SYSTEM_INFO si; GetSystemInfo(&si);
@@ -548,7 +622,7 @@ static void RefreshOptionButtons(){
     set(C_RENDERER,g_renderMode==1?L"Graphics engine: DXVK (Vulkan)":L"Graphics engine: Windows (default)");
     set(O_DISPMODE,std::wstring(L"Window mode: ")+(g_dispModeIdx==0?L"Game default":g_dispModeIdx==1?L"Borderless window":L"Borderless fullscreen")); set(O_MONITOR,std::wstring(L"Monitor: ")+(g_monitorIdx?(L"Monitor "+std::to_wstring(g_monitorIdx)):std::wstring(L"Game default"))); set(O_REFRESH,std::wstring(L"Refresh rate: ")+(g_refreshIdx?(std::to_wstring(kRefresh[g_refreshIdx])+L" Hz"):std::wstring(L"Game default")));
     set(O_FULLSCREEN,std::wstring(L"Full screen: ")+(g_opt.fullscreen?L"On":L"Off")); set(O_VOICEJP,std::wstring(L"Voice: ")+(g_opt.voiceJP?L"Japanese":L"Game default")); set(O_DECIDE,std::wstring(L"Confirm / Cancel: ")+(g_opt.decideReverse?L"Swapped":L"Normal"));
-    set(O_FPS,std::wstring(L"Live FPS overlay: ")+(g_fpsOverlay?L"On":L"Off")); set(O_TRIPLE,std::wstring(L"Triple buffering: ")+(g_triple?L"On":L"Off")); set(O_MAPSIZE,L"Map size: Game default");
+    set(O_PLAYHZ,std::wstring(L"Screen refresh while playing: ")+(g_playHz==60?L"60 Hz":L"Game default")); set(O_FPS,std::wstring(L"Live FPS overlay: ")+(g_fpsOverlay?L"On":L"Off")); set(O_TRIPLE,std::wstring(L"Triple buffering: ")+(g_triple?L"On":L"Off")); set(O_MAPSIZE,L"Map size: Game default");
     set(O_MIPBIAS,std::wstring(L"Texture sharpness: ")+(g_mipIdx==0?L"Game default":g_mipIdx==1?L"Sharper":g_mipIdx==2?L"Sharpest":L"Softer"));
     set(O_ANISO,std::wstring(L"Anisotropic filtering: ")+(g_anisoIdx?std::to_wstring(kAniso[g_anisoIdx])+L"x":std::wstring(L"Game default"))); set(O_VSYNC,std::wstring(L"VSync: ")+(g_vsyncIdx==0?L"Game default":g_vsyncIdx==1?L"Off":L"On")); set(O_FPSCAP,std::wstring(L"Frame limit: ")+(g_capIdx?std::to_wstring(kCap[g_capIdx])+L" FPS":std::wstring(L"Off")));
     set(C_RES,L"Resolution: "+rl); set(C_MSAA,g_opt.msaa?L"Anti-aliasing: "+std::to_wstring(g_opt.msaa)+L"x":std::wstring(L"Anti-aliasing: Off")); set(C_SHADOW,g_opt.shadow?L"Shadow quality: "+std::to_wstring(g_opt.shadow):std::wstring(L"Shadow quality: Game default"));
@@ -557,10 +631,10 @@ static void RefreshOptionButtons(){
     g_toggle[O_FULLSCREEN]=g_opt.fullscreen; g_toggle[O_VOICEJP]=g_opt.voiceJP; g_toggle[O_DECIDE]=g_opt.decideReverse; g_toggle[O_FPS]=g_fpsOverlay; g_toggle[O_TRIPLE]=g_triple;
     for(HWND h:g_pages[PG_OPTIONS].buttons) InvalidateRect(h,nullptr,TRUE);
 }
-static void LoadOptionsFromProfile(){ g_opt=LaunchOptions(); g_renderMode=0; g_fpsOverlay=false; g_anisoIdx=0; g_mipIdx=0; g_vsyncIdx=0; g_capIdx=0; g_dispModeIdx=0; g_monitorIdx=0; g_refreshIdx=0; g_triple=false; if(haveExe()){ IniFile c; c.load(curPaths().config); g_opt=loadLaunchOptions(c); g_fpsOverlay=c.getBool("Diagnostics","FpsOverlay",false);
+static void LoadOptionsFromProfile(){ g_opt=LaunchOptions(); g_renderMode=0; g_fpsOverlay=false; g_anisoIdx=0; g_mipIdx=0; g_vsyncIdx=0; g_capIdx=0; g_dispModeIdx=0; g_monitorIdx=0; g_refreshIdx=0; g_triple=false; g_playHz=0; if(haveExe()){ IniFile c; c.load(curPaths().config); g_opt=loadLaunchOptions(c); g_fpsOverlay=c.getBool("Diagnostics","FpsOverlay",false);
         { int a=c.getInt("Graphics","Anisotropy",0); g_anisoIdx=0; for(int i=1;i<5;i++) if(kAniso[i]==a) g_anisoIdx=i; std::string v=toLower(c.get("Graphics","VSync","default")); g_vsyncIdx=v=="off"?1:v=="on"?2:0; int f=c.getInt("Graphics","FrameLimit",0); g_capIdx=0; for(int i=1;i<7;i++) if(kCap[i]==f) g_capIdx=i;
           { std::string mk=toLower(c.get("Graphics","MipBias","default")); g_mipIdx=0; for(int i=1;i<4;i++) if(mk==kMipKey[i]) g_mipIdx=i; }
-          std::string dm=toLower(c.get("Display","Mode","default")); g_dispModeIdx=dm=="window"?1:dm=="fullscreen"?2:0; g_monitorIdx=c.getInt("Display","Monitor",0); if(g_monitorIdx<0||g_monitorIdx>4) g_monitorIdx=0; int rr=c.getInt("Display","RefreshRate",0); g_refreshIdx=0; for(int i=1;i<8;i++) if(kRefresh[i]==rr) g_refreshIdx=i; g_triple=c.getBool("Display","TripleBuffer",false); } g_renderMode=(toLower(c.get("Renderer","Mode","system"))=="dxvk")?1:0; } RefreshOptionButtons(); }
+          std::string dm=toLower(c.get("Display","Mode","default")); g_dispModeIdx=dm=="window"?1:dm=="fullscreen"?2:0; g_monitorIdx=c.getInt("Display","Monitor",0); if(g_monitorIdx<0||g_monitorIdx>4) g_monitorIdx=0; int rr=c.getInt("Display","RefreshRate",0); g_refreshIdx=0; for(int i=1;i<8;i++) if(kRefresh[i]==rr) g_refreshIdx=i; g_triple=c.getBool("Display","TripleBuffer",false); g_playHz=c.getInt("Display","PlayRefresh",0)==60?60:0; } g_renderMode=(toLower(c.get("Renderer","Mode","system"))=="dxvk")?1:0; } RefreshOptionButtons(); ShowOptionsText(); }
 static bool SaveOptions(bool quiet){
     if(!haveExe()){ Msg("Please do Step 1 first","Press 'Find My Game' on the Home page first."); return false; }
     auto bad=validateLaunchOptions(g_opt); if(!bad.empty()){ Msg("These options cannot be saved",join(bad,"\n"),MB_ICONWARNING); return false; }
@@ -602,7 +676,7 @@ static void ApplyRenderer(int mode){
     if(!HasEmbeddedDxvk()){ Msg("DXVK is not in this download","This copy of Poneglyph was built without the DXVK file (its download failed while the program was being made), so DXVK cannot be offered. Nothing was changed."); return; }
     if(!Ask("Use DXVK (Vulkan) for this game?","WHAT IT IS\nDXVK translates the game's old Direct3D 9 graphics into Vulkan, a newer way of talking to your graphics card.\n\nWHY YOU MAY WANT IT\nOn many PCs it smooths out stutter and driver problems. It does not help on every PC, and some graphics cards or drivers do not support it.\n\nYOUR PC\n"+VulkanStatus()+"\n\nIF YOU PRESS YES\nPoneglyph copies ONE file into the game's .Poneglyph\\Renderers folder (checked by SHA-256). No game file is changed. If the game cannot stay running for 20 seconds with DXVK, Poneglyph switches back to Windows by itself.\n\nHOW TO UNDO\nChoose \"Windows (default)\" here at any time.\n\nUse DXVK?")) return;
     std::string err; if(!ExtractDxvk(pp.renderers/"dxvk"/"d3d9.dll",err)){ Msg("DXVK was not set up",err+"\n\nNothing was changed.",MB_ICONWARNING); return; }
-    fs::path conf=pp.renderers/"dxvk"/"dxvk.conf"; if(!fs::exists(conf,ec)) writeFileAtomic(conf,"# DXVK settings for this game. Poneglyph does not guess any tuning values; add your own lines below if you know them.\n# See https://github.com/doitsujin/dxvk for the list of options.\n");
+    fs::path conf=pp.renderers/"dxvk"/"dxvk.conf"; if(!fs::exists(conf,ec)) writeFileAtomic(conf,"# DXVK settings for this game. Poneglyph does not guess any tuning values; add your own lines below if you know them.\n# See https://github.com/doitsujin/dxvk for the list of options.\n"); WriteDxvkConf();
     c.set("Renderer","Mode","dxvk"); c.remove("Renderer","LastRecovery"); if(!c.save(pp.config)){ Msg("Could not save","The settings file could not be written.",MB_ICONWARNING); return; }
     g_renderMode=1; RefreshOptionButtons(); RefreshHome(); Msg("DXVK is ready","DXVK will be used the next time the game starts. To check it, look at 'Graphics engine' on the Home page after the game has run.");
 }
@@ -634,6 +708,7 @@ static void DrawIconKind(HDC dc,int k,int cx,int cy,int sz,COLORREF c){
     case PG_OPTIONS: for(int i=-1;i<=1;i++){ int y=cy+i*S(6); MoveToEx(dc,cx-h,y,nullptr); LineTo(dc,cx+h,y); int kx=cx+(i==0?-S(3):(i<0?S(4):-S(5))); Ellipse(dc,kx-S(2),y-S(2),kx+S(3),y+S(3)); } break;
     case PG_BACKUPS: RoundRect(dc,cx-h,cy-h,cx+h,cy-h/3,S(4),S(4)); RoundRect(dc,cx-h,cy-h/3+S(2),cx+h,cy+h/3+S(2),S(4),S(4)); RoundRect(dc,cx-h,cy+h/3+S(4),cx+h,cy+h,S(4),S(4)); break;
     case PG_SETTINGS: Ellipse(dc,cx-h*2/3,cy-h*2/3,cx+h*2/3,cy+h*2/3); for(int i=0;i<8;i++){ double a=i*3.14159265/4; MoveToEx(dc,cx+(int)(std::cos(a)*h*0.8),cy+(int)(std::sin(a)*h*0.8),nullptr); LineTo(dc,cx+(int)(std::cos(a)*h),cy+(int)(std::sin(a)*h)); } break;
+    case PG_LOUNGE: { Ellipse(dc,cx-h,cy-h,cx+h,cy+h); SelectObject(dc,g_fBold); SetTextColor(dc,c); SetBkMode(dc,TRANSPARENT); RECT q={cx-h,cy-h,cx+h,cy+h}; DrawTextW(dc,L"D",1,&q,DT_CENTER|DT_VCENTER|DT_SINGLELINE); break; }
     case PG_SOGEKING: { Ellipse(dc,cx-h,cy-h,cx+h,cy+h); SelectObject(dc,g_fBold); SetTextColor(dc,c); SetBkMode(dc,TRANSPARENT); RECT q={cx-h,cy-h,cx+h,cy+h}; DrawTextW(dc,L"S",1,&q,DT_CENTER|DT_VCENTER|DT_SINGLELINE); break; }
     case PG_HELP: { Ellipse(dc,cx-h,cy-h,cx+h,cy+h); SelectObject(dc,g_fBold); SetTextColor(dc,c); SetBkMode(dc,TRANSPARENT); RECT q={cx-h,cy-h,cx+h,cy+h}; DrawTextW(dc,L"?",1,&q,DT_CENTER|DT_VCENTER|DT_SINGLELINE); break; }
     }
@@ -756,6 +831,9 @@ static void OpenDropdown(int id){
     case O_MONITOR: { d.items.push_back(L"Game default"); int nm=std::max(1,std::min(4,GetSystemMetrics(SM_CMONITORS))); for(int k=1;k<=nm;k++) d.items.push_back(L"Monitor "+std::to_wstring(k)); d.sel=std::min(g_monitorIdx,(int)d.items.size()-1); } break;
     case O_REFRESH: d.items.push_back(L"Game default"); for(int k=1;k<8;k++) d.items.push_back(std::to_wstring(kRefresh[k])+L" Hz"); d.sel=g_refreshIdx; break;
     case O_MAPSIZE: d.items={L"Game default",L"Adjustable (coming soon)"}; d.sel=0; break;
+    case O_LOUNGE_WHO: d.items={L"Poneglyph",L"Sogeking",L"Both"}; d.sel=g_loungeWho; break;
+    case O_LOUNGE_LEARN: d.items={L"Off",L"On (I confirm)"}; d.sel=g_loungeLearn?1:0; break;
+    case O_PLAYHZ: d.items={L"Game default",L"60 Hz"}; d.sel=(g_playHz==60)?1:0; break;
     case T_ENABLED: case T_LOADADDONS: case T_FRAMESTATS: case T_BOLD: case T_WELCOME: case T_TRAY: case T_EXPLAIN: d.items={L"Off",L"On"}; d.sel=g_toggle[id]?1:0; break;
     default: return; }
     HWND btn=GetDlgItem(g_hwnd,id); if(!btn) return; g_dd=d; RECT br; GetWindowRect(btn,&br); int w=std::max((int)(br.right-br.left),S(220)), hgt=(int)d.items.size()*S(32)+S(10), x=br.left, y=br.bottom+S(4);
@@ -784,7 +862,10 @@ static void OnDropdownPick(int id,int i){
         if(id==O_FPS){ g_fpsOverlay=(i==1); IniFile fc; fc.load(curPaths().config); fc.setBool("Diagnostics","FpsOverlay",g_fpsOverlay); if(!fc.save(curPaths().config)) Msg("Could not save","The settings file could not be written."); WriteDxvkConf(); }
         else if(id==O_TRIPLE||id==O_DISPMODE||id==O_MONITOR||id==O_REFRESH){ if(id==O_TRIPLE) g_triple=(i==1); else if(id==O_DISPMODE) g_dispModeIdx=i; else if(id==O_MONITOR) g_monitorIdx=i; else g_refreshIdx=i; SaveDisplayTweaks(); }
         else { if(id==O_ANISO) g_anisoIdx=i; else if(id==O_MIPBIAS) g_mipIdx=i; else if(id==O_VSYNC) g_vsyncIdx=i; else g_capIdx=i; SaveGraphicsTweaks(); }
-        RefreshOptionButtons(); SetStatus("Saved. It applies the next time you press Play."); break;
+        RefreshOptionButtons(); ShowOptionsText(); SetStatus("Saved. It applies the next time you press Play."); break;
+    case O_LOUNGE_WHO: g_loungeWho=std::clamp(i,0,2); SaveManagerSettings(); RefreshLoungeButtons(); break;
+    case O_LOUNGE_LEARN: g_loungeLearn=(i==1); SaveManagerSettings(); RefreshLoungeButtons(); LoungeAppend(g_loungeLearn?"Learning is ON: verified questions and answers are kept (with names, paths and secrets removed) so the Brain can learn from them. Nothing is sent anywhere.\n\n":"Learning is OFF: nothing from this chat is kept.\n\n"); break;
+    case O_PLAYHZ: if(!haveExe()){ Msg("Choose the game first","Select this game first (Home, Find My Game)."); break; } g_playHz=(i==1)?60:0; SaveDisplayTweaks(); RefreshOptionButtons(); ShowOptionsText(); SetStatus(g_playHz?"Saved. While you play, Poneglyph switches your screen to 60 Hz and puts it back when the game closes.":"Saved. Your screen refresh rate is left alone."); break;
     case O_MAPSIZE: if(i==1) Msg("Map size (coming soon)","An adjustable map size for Final Fantasy XIII and Final Fantasy XIII-2 is planned. It is not active yet."); break;
     case T_ENABLED: case T_LOADADDONS: case T_FRAMESTATS: g_toggle[id]=(i==1); RefreshSettingButtons(); break;
     case T_BOLD: g_bold=(i==1); g_toggle[T_BOLD]=g_bold; SaveManagerSettings(); ApplyFonts(); ShowPage(g_page); RedrawWindow(g_hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN); RefreshSettingButtons(); break;
@@ -862,8 +943,8 @@ static LRESULT CALLBACK BtnProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_P
 }
 static bool IsDropdownId(int id){
     switch(id){ case C_RENDERER: case C_RES: case C_MSAA: case C_SHADOW: case C_SUMMARY: case C_LOGLEVEL: case C_THEME: case C_FONT: case C_FSIZE:
-    case O_FULLSCREEN: case O_VOICEJP: case O_DECIDE: case O_FPS: case O_ANISO: case O_VSYNC: case O_FPSCAP: case O_MAPSIZE: case O_DISPMODE: case O_MONITOR: case O_REFRESH: case O_TRIPLE: case O_MIPBIAS:
-    case T_ENABLED: case T_LOADADDONS: case T_FRAMESTATS: case T_BOLD: case T_WELCOME: case T_TRAY: case T_EXPLAIN: case H_VOICE: return true; }
+    case O_FULLSCREEN: case O_VOICEJP: case O_DECIDE: case O_FPS: case O_ANISO: case O_VSYNC: case O_FPSCAP: case O_MAPSIZE: case O_DISPMODE: case O_MONITOR: case O_REFRESH: case O_TRIPLE: case O_MIPBIAS: case O_PLAYHZ:
+    case T_ENABLED: case T_LOADADDONS: case T_FRAMESTATS: case T_BOLD: case T_WELCOME: case T_TRAY: case T_EXPLAIN: case H_VOICE: case O_LOUNGE_WHO: case O_LOUNGE_LEARN: return true; }
     return false; }
 static void DrawOwner(DRAWITEMSTRUCT* d){
     int id=(int)d->CtlID; HDC dc=d->hDC; RECT r=d->rcItem; if(id==ID_MEMCARD){ DrawMemCard(d); return; } if(id==ID_HERO){ DrawHero(d); return; }
@@ -946,18 +1027,19 @@ static void ApplyTheme(){
     RefreshSettingButtons(); ShowPage(g_page); RedrawWindow(g_hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
 }
 static void ShowPage(int p){
-    g_page=p; for(int i=0;i<PG_COUNT;i++){ int sh=i==p?SW_SHOW:SW_HIDE; for(HWND b:g_pages[i].buttons) ShowWindow(b,sh); if(g_pages[i].main) ShowWindow(g_pages[i].main,sh); if(g_pages[i].second) ShowWindow(g_pages[i].second,sh); if(g_pages[i].card) ShowWindow(g_pages[i].card,sh); }
+    if(g_page==PG_LOUNGE&&p!=PG_LOUNGE) BrainUnload();
+    g_page=p; if(g_loungeEdit) ShowWindow(g_loungeEdit,p==PG_LOUNGE?SW_SHOW:SW_HIDE); if(g_loungeSend) ShowWindow(g_loungeSend,p==PG_LOUNGE?SW_SHOW:SW_HIDE); for(int i=0;i<PG_COUNT;i++){ int sh=i==p?SW_SHOW:SW_HIDE; for(HWND b:g_pages[i].buttons) ShowWindow(b,sh); if(g_pages[i].main) ShowWindow(g_pages[i].main,sh); if(g_pages[i].second) ShowWindow(g_pages[i].second,sh); if(g_pages[i].card) ShowWindow(g_pages[i].card,sh); }
     switch(p){ case PG_HOME: LoadOptionsFromProfile(); RefreshHome(); break; case PG_ADDONS: if(haveExe()&&g_scan.empty()) DoScan(); else FillAddonList(); UpdateAddonDetails(); break;
       case PG_PERF: if(!g_mon.on) SetMain(PG_PERF,"PERFORMANCE\n\nThis page watches how hard the game works your computer. It does this from OUTSIDE the game, once per second, and never touches the game.\n\n  Start Monitoring - begin watching (then play).\n  View Report - a summary you can send to whoever is helping you.\n  Export CSV - saves the numbers to a file.\n"); break;
       case PG_MEM: LaaCheck(); break; case PG_OPTIONS: LoadOptionsFromProfile(); ShowOptionsText(); break; case PG_BACKUPS: FillBackups(); break;
       case PG_SETTINGS: LoadSettingsFromProfile(); SetMain(PG_SETTINGS,"SETTINGS\n\nLook settings (theme, font, size, bold, welcome note) are for Poneglyph itself. The other settings are stored for each game in that game's .Poneglyph folder and apply the next time the game starts.\n\n  Poneglyph engine OFF - Poneglyph only passes the game's graphics straight to Windows. Nothing else runs.\n  Load add-ons OFF - no mods (.asi/.dll) are loaded.\n  Frame statistics - a tiny recorder writes one summary line every few seconds. OFF by default; there is no per-frame logging.\n  Hide in tray while playing - after you press Play, Poneglyph hides in the tray and uses no CPU, then shows itself again when the game ends. OFF by default.\n  Explain how the game ended - after the game closes, Poneglyph says in plain words how it ended and what Windows recorded. It never polls or samples while you play.\n\nPress Save Settings to keep your changes."); break;
-      case PG_HELP: SetMain(PG_HELP,kHelpText); break; case PG_SOGEKING: SetMain(PG_SOGEKING,SogekingHome()); break; default: break; }
+      case PG_HELP: SetMain(PG_HELP,kHelpText); break; case PG_SOGEKING: SetMain(PG_SOGEKING,SogekingHome()); break; case PG_LOUNGE: RefreshLoungeButtons(); SetMain(PG_LOUNGE,LoungeIntro()+g_loungeText); if(g_loungeEdit) SetFocus(g_loungeEdit); break; default: break; }
     for(int i=0;i<PG_COUNT;i++) if(HWND n=GetDlgItem(g_hwnd,ID_NAV+i)) InvalidateRect(n,nullptr,TRUE); InvalidateRect(g_hwnd,nullptr,FALSE);
 }
 static void Layout(){
     if(!g_hwnd) return; RECT rc; GetClientRect(g_hwnd,&rc); int tb=TB(), sw=S(216), sh=S(30), pad=S(18), tabBar=S(62);
     SetWindowPos(GetDlgItem(g_hwnd,ID_QUICKPLAY),nullptr,S(10),tb+S(76),sw-S(20),S(46),SWP_NOZORDER);
-    int y=tb+S(132); for(int i=0;i<PG_COUNT;i++){ SetWindowPos(GetDlgItem(g_hwnd,ID_NAV+i),nullptr,S(10),y,sw-S(20),S(35),SWP_NOZORDER); y+=S(38); }
+    int y=tb+S(132); for(int i=0;i<PG_COUNT;i++){ SetWindowPos(GetDlgItem(g_hwnd,ID_NAV+i),nullptr,S(10),y,sw-S(20),S(31),SWP_NOZORDER); y+=S(34); }
     int tabsX=sw+pad, gapT=S(10), tabW=(rc.right-tabsX-pad-2*gapT)/3, tabH=S(40); for(int i=0;i<3;i++) SetWindowPos(GetDlgItem(g_hwnd,ID_PROFILE+i),nullptr,tabsX+i*(tabW+gapT),tb+(tabBar-tabH)/2,tabW,tabH,SWP_NOZORDER);
     SetWindowPos(g_status,nullptr,sw+pad,rc.bottom-sh,rc.right-sw-pad-S(190),sh,SWP_NOZORDER); SetWindowPos(g_progress,nullptr,rc.right-S(180),rc.bottom-sh+S(8),S(164),S(14),SWP_NOZORDER);
     RECT c={sw+pad,tb+tabBar+pad,rc.right-pad,rc.bottom-sh-S(6)}; int gap=S(10), bh=S(40);
@@ -967,7 +1049,8 @@ static void Layout(){
         int top=yy+(pg.buttons.empty()?0:bh2+S(14)); int bottom=c.bottom;
         if(i!=PG_HOME&&pg.card){ int ch=S(150); SetWindowPos(pg.card,nullptr,c.left,top,c.right-c.left,ch,SWP_NOZORDER); top+=ch+S(12); }
         if(pg.main&&pg.second){ int split=top+(bottom-top)*58/100; SetWindowPos(pg.main,nullptr,c.left,top,c.right-c.left,split-top,SWP_NOZORDER); SetWindowPos(pg.second,nullptr,c.left,split+S(10),c.right-c.left,bottom-split-S(10),SWP_NOZORDER); }
-        else if(pg.main) SetWindowPos(pg.main,nullptr,c.left,top,c.right-c.left,std::max(S(40),bottom-top),SWP_NOZORDER); }
+        else if(pg.main){ int bot2=(i==PG_LOUNGE)?bottom-S(44):bottom; SetWindowPos(pg.main,nullptr,c.left,top,c.right-c.left,std::max(S(40),bot2-top),SWP_NOZORDER);
+            if(i==PG_LOUNGE&&g_loungeEdit&&g_loungeSend){ int by=bottom-S(36); SetWindowPos(g_loungeEdit,nullptr,c.left,by,c.right-c.left-S(110),S(32),SWP_NOZORDER); SetWindowPos(g_loungeSend,nullptr,c.right-S(100),by,S(100),S(32),SWP_NOZORDER); } } }
     InvalidateRect(g_hwnd,nullptr,TRUE);
 }
 static void BuildUi(){
@@ -983,7 +1066,7 @@ static void BuildUi(){
     g_pages[PG_ADDONS].main=MakeList(g_hwnd,ID_LIST_ADDONS,{{L"Add-on",S(230)},{L"Status",S(150)},{L"Order",S(60)},{L"Architecture",S(110)},{L"Size",S(80)},{L"Compatibility",S(260)},{L"Details",S(420)}}); g_pages[PG_ADDONS].second=MakeRich(ID_EDIT+1);
     MakeBtn(PG_PERF,B_MON_START,L"Start Monitoring"); MakeBtn(PG_PERF,B_MON_STOP,L"Stop Monitoring"); MakeBtn(PG_PERF,B_LAUNCH_MON,L"Launch + Monitor"); MakeBtn(PG_PERF,B_EXPORT_CSV,L"Export CSV"); MakeBtn(PG_PERF,B_REPORT,L"View Report"); MakeBtn(PG_PERF,B_SAVE_REPORT,L"Save Report"); MakeBtn(PG_PERF,B_COMPARE,L"Compare Frame Data..."); g_pages[PG_PERF].main=MakeRich(ID_EDIT+2);
     MakeBtn(PG_MEM,B_LAA_CHECK,L"Check Status"); MakeBtn(PG_MEM,B_LAA_ENABLE,L"Enable 4 GB Flag"); MakeBtn(PG_MEM,B_LAA_RESTORE,L"Restore Original"); g_pages[PG_MEM].card=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_OWNERDRAW,0,0,10,10,g_hwnd,(HMENU)(INT_PTR)ID_MEMCARD,g_inst,nullptr); g_pages[PG_MEM].main=MakeRich(ID_EDIT+3);
-    EnableWindow(MakeBtn(PG_OPTIONS,H_SEC1,L"PICTURE AND DISPLAY"),FALSE); MakeBtn(PG_OPTIONS,C_RES,L"Resolution: Game default"); MakeBtn(PG_OPTIONS,O_DISPMODE,L"Window mode: Game default"); MakeBtn(PG_OPTIONS,O_MONITOR,L"Monitor: Game default"); MakeBtn(PG_OPTIONS,O_REFRESH,L"Refresh rate: Game default"); MakeBtn(PG_OPTIONS,O_VSYNC,L"VSync: Game default"); MakeBtn(PG_OPTIONS,O_FPSCAP,L"Frame limit: Off"); MakeBtn(PG_OPTIONS,O_TRIPLE,L"Triple buffering: Off");
+    EnableWindow(MakeBtn(PG_OPTIONS,H_SEC1,L"PICTURE AND DISPLAY"),FALSE); MakeBtn(PG_OPTIONS,C_RES,L"Resolution: Game default"); MakeBtn(PG_OPTIONS,O_DISPMODE,L"Window mode: Game default"); MakeBtn(PG_OPTIONS,O_MONITOR,L"Monitor: Game default"); MakeBtn(PG_OPTIONS,O_REFRESH,L"Refresh rate: Game default"); MakeBtn(PG_OPTIONS,O_VSYNC,L"VSync: Game default"); MakeBtn(PG_OPTIONS,O_FPSCAP,L"Frame limit: Off"); MakeBtn(PG_OPTIONS,O_TRIPLE,L"Triple buffering: Off"); MakeBtn(PG_OPTIONS,O_PLAYHZ,L"Screen refresh while playing: Game default");
     EnableWindow(MakeBtn(PG_OPTIONS,H_SEC2,L"QUALITY"),FALSE); MakeBtn(PG_OPTIONS,C_MSAA,L"Anti-aliasing: Off"); MakeBtn(PG_OPTIONS,C_SHADOW,L"Shadow quality: Game default"); MakeBtn(PG_OPTIONS,O_ANISO,L"Anisotropic filtering: Game default"); MakeBtn(PG_OPTIONS,O_MIPBIAS,L"Texture sharpness: Game default");
     EnableWindow(MakeBtn(PG_OPTIONS,H_SEC3,L"GAME"),FALSE); MakeBtn(PG_OPTIONS,O_FULLSCREEN,L"Full screen: Off"); MakeBtn(PG_OPTIONS,O_VOICEJP,L"Voice: Game default"); MakeBtn(PG_OPTIONS,O_DECIDE,L"Confirm / Cancel: Normal");
     EnableWindow(MakeBtn(PG_OPTIONS,H_SEC4,L"ENGINE AND TOOLS"),FALSE); MakeBtn(PG_OPTIONS,C_RENDERER,L"Graphics engine: Windows (default)"); MakeBtn(PG_OPTIONS,O_FPS,L"Live FPS overlay: Off"); MakeBtn(PG_OPTIONS,O_MAPSIZE,L"Map size: Game default"); MakeBtn(PG_OPTIONS,B_OPT_SAVE,L"Save Game Options");                  g_pages[PG_OPTIONS].main=MakeRich(ID_EDIT+7);
@@ -991,6 +1074,9 @@ static void BuildUi(){
     MakeBtn(PG_SETTINGS,T_ENABLED,L"Poneglyph engine ON"); MakeBtn(PG_SETTINGS,T_LOADADDONS,L"Load add-ons"); MakeBtn(PG_SETTINGS,T_FRAMESTATS,L"Frame statistics (light)"); MakeBtn(PG_SETTINGS,T_BOLD,L"Bold text"); MakeBtn(PG_SETTINGS,T_WELCOME,L"Show welcome note"); MakeBtn(PG_SETTINGS,T_TRAY,L"Hide in tray while playing"); MakeBtn(PG_SETTINGS,T_EXPLAIN,L"Explain how the game ended");
     MakeBtn(PG_SETTINGS,C_THEME,L"Theme"); MakeBtn(PG_SETTINGS,C_FONT,L"Font"); MakeBtn(PG_SETTINGS,C_FSIZE,L"Text size"); MakeBtn(PG_SETTINGS,C_SUMMARY,L"Summary every 10 s"); MakeBtn(PG_SETTINGS,C_LOGLEVEL,L"Log detail: Normal"); MakeBtn(PG_SETTINGS,B_SAVE_SETTINGS,L"Save Settings"); g_pages[PG_SETTINGS].main=MakeRich(ID_EDIT+5);
     MakeBtn(PG_HELP,B_README,L"Open Read_Me"); MakeBtn(PG_HELP,B_OPEN_LOGS,L"Open Logs Folder"); MakeBtn(PG_HELP,B_SUPPORT,L"Create Support Report"); g_pages[PG_HELP].main=MakeRich(ID_EDIT+6); MakeBtn(PG_SOGEKING,B_SOG_SCAN,L"Run Sogeking scan"); g_pages[PG_SOGEKING].main=MakeRich(ID_EDIT+8);
+    MakeBtn(PG_LOUNGE,O_LOUNGE_WHO,L"Talk to: Poneglyph"); MakeBtn(PG_LOUNGE,O_LOUNGE_LEARN,L"Learning from my chats: Off"); MakeBtn(PG_LOUNGE,B_LOUNGE_TRAIN,L"Train Brain Now"); g_pages[PG_LOUNGE].main=MakeRich(ID_EDIT+9);
+    g_loungeEdit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_TABSTOP|ES_AUTOHSCROLL,0,0,10,10,g_hwnd,(HMENU)(INT_PTR)(ID_EDIT+10),g_inst,nullptr); SendMessageW(g_loungeEdit,WM_SETFONT,(WPARAM)g_fBody,TRUE); SetWindowSubclass(g_loungeEdit,LoungeEditProc,3,0);
+    g_loungeSend=CreateWindowExW(0,L"BUTTON",L"Send",WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,0,0,10,10,g_hwnd,(HMENU)(INT_PTR)B_LOUNGE_SEND,g_inst,nullptr); SetWindowSubclass(g_loungeSend,BtnProc,2,0);
     for(int i=0;i<PG_COUNT;i++){ for(HWND b:g_pages[i].buttons) ShowWindow(b,SW_HIDE); if(g_pages[i].main) ShowWindow(g_pages[i].main,SW_HIDE); if(g_pages[i].second) ShowWindow(g_pages[i].second,SW_HIDE); if(g_pages[i].card) ShowWindow(g_pages[i].card,SW_HIDE); }
     for(int pg:{PG_ADDONS,PG_BACKUPS}) SetWindowSubclass(ListView_GetHeader(g_pages[pg].main),HeaderProc,1,0);
     g_toggle[T_ENABLED]=true; g_toggle[T_LOADADDONS]=true; g_toggle[T_FRAMESTATS]=false; g_toggle[T_BOLD]=g_bold; g_toggle[T_WELCOME]=g_welcome; g_toggle[T_TRAY]=g_trayOpt; g_toggle[T_EXPLAIN]=g_explainOpt; g_toggle[O_FULLSCREEN]=false; g_toggle[O_VOICEJP]=false; g_toggle[O_DECIDE]=false;
@@ -1010,6 +1096,8 @@ static void OnCommand(int id){
     case O_DISPMODE: case O_MONITOR: case O_REFRESH: case O_TRIPLE: if(!haveExe()){ Msg("Choose the game first","Select this game first (Home, Find My Game)."); break; } if(id==O_DISPMODE) g_dispModeIdx=(g_dispModeIdx+1)%3; else if(id==O_MONITOR) g_monitorIdx=(g_monitorIdx+1)%5; else if(id==O_REFRESH) g_refreshIdx=(g_refreshIdx+1)%8; else g_triple=!g_triple; SaveDisplayTweaks(); RefreshOptionButtons(); SetStatus("Saved. It applies the next time you press Play. If the game does not stay up for 20 seconds, Poneglyph switches these back by itself."); break;
     case O_MAPSIZE: Msg("Map size (coming soon)","An adjustable map size for Final Fantasy XIII and Final Fantasy XIII-2 is planned. It is not active yet."); break;
     case B_SOG_SCAN: SogekingScan(); break;
+    case B_LOUNGE_SEND: LoungeSend(); break;
+    case B_LOUNGE_TRAIN: LoungeTrain(); break;
     case O_FPS: if(!haveExe()){ Msg("Choose the game first","Select this game first (Home, Find My Game)."); break; } { g_fpsOverlay=!g_fpsOverlay; IniFile c; c.load(curPaths().config); c.setBool("Diagnostics","FpsOverlay",g_fpsOverlay); if(!c.save(curPaths().config)){ g_fpsOverlay=!g_fpsOverlay; Msg("Could not save","The settings file could not be written."); } RefreshOptionButtons(); SetStatus(g_fpsOverlay?"Live FPS overlay ON. It shows in the game the next time you press Play.":"Live FPS overlay OFF."); } break;
     case O_FULLSCREEN: g_opt.fullscreen=!g_opt.fullscreen; RefreshOptionButtons(); break; case O_VOICEJP: g_opt.voiceJP=!g_opt.voiceJP; RefreshOptionButtons(); break; case O_DECIDE: g_opt.decideReverse=!g_opt.decideReverse; RefreshOptionButtons(); break;
     case C_RENDERER: case C_RES: case C_MSAA: case C_SHADOW: case C_SUMMARY: case C_LOGLEVEL: case C_THEME: case C_FONT: case C_FSIZE: OpenDropdown(id); break;
@@ -1040,7 +1128,7 @@ static LRESULT OnNotify(LPARAM l){
 }
 static void FrameAround(HDC dc,HWND h,COLORREF c){ if(!h||!IsWindowVisible(h)) return; RECT r; GetWindowRect(h,&r); MapWindowPoints(nullptr,g_hwnd,(POINT*)&r,2); InflateRect(&r,1,1); HBRUSH b=CreateSolidBrush(c); FrameRect(dc,&r,b); DeleteObject(b); }
 static void InfoFor(int id,std::wstring& title,std::wstring& body){
-    static const wchar_t* names[PG_COUNT]={L"Home",L"Add-ons",L"Performance",L"Memory (4 GB)",L"Game Options",L"Backups",L"Settings",L"Help",L"Sogeking"};
+    static const wchar_t* names[PG_COUNT]={L"Home",L"Add-ons",L"Performance",L"Memory (4 GB)",L"Game Options",L"Backups",L"Settings",L"Help",L"Sogeking",L"Developers Lounge"};
     static const wchar_t* text[PG_COUNT]={
       L"Your starting point. It shows the next step, and the state of your game, mods and controller.",
       L"Your mods. Install a ZIP, switch mods on or off, and see which ones have a problem. Switching a mod off never deletes it.",
@@ -1050,7 +1138,8 @@ static void InfoFor(int id,std::wstring& title,std::wstring& body){
       L"Safe copies of game files that Poneglyph saved before changing anything. Restore them if something goes wrong.",
       L"How Poneglyph looks (theme, font, size) and how it behaves.",
       L"Quick answers, your log files, and a report you can send if you ever need help.",
-      L"Your helper. It looks things over, points out problems and suggests fixes. It only reads: it never changes anything. Poneglyph and you decide."};
+      L"Your helper. It looks things over, points out problems and suggests fixes. It only reads: it never changes anything. Poneglyph and you decide.",
+      L"Ask Poneglyph or Sogeking for exact, verified facts. Loaded only while this page is open."};
     if(id==ID_QUICKPLAY){ title=L"Play"; body=L"Starts your game right now, using the Game Options you saved. You can press it from any page."; return; }
     bool navHover=(id>=ID_NAV&&id<ID_NAV+PG_COUNT); int idx=navHover?id-ID_NAV:g_page; title=navHover?std::wstring(names[idx]):std::wstring(L"You are here: ")+names[idx]; body=text[idx];
 }
@@ -1098,11 +1187,14 @@ static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_NOTIFY: return OnNotify(l);
     case WM_DEVICECHANGE: if(w==DBT_DEVNODES_CHANGED||w==DBT_DEVICEARRIVAL||w==DBT_DEVICEREMOVECOMPLETE) SetTimer(h,2,1200,nullptr); return TRUE;
     case WM_TIMER: if(w==1) MonitorTick(); else if(w==2){ KillTimer(h,2); if(g_page==PG_HOME&&!g_busy) RefreshHome(); } else if(w==77){ KillTimer(h,77); UpdateRunInfo(); if(g_page==PG_HOME&&!g_busy) RefreshHome(); if(g_page==PG_OPTIONS) ShowOptionsText(); } return 0;
+    case WM_APP_BRAIN: { g_brainBusy=false; int code=(int)w-10; char b[160]; std::snprintf(b,sizeof b,"%.3f",(double)l/1000.0); std::string v=b;
+        std::string m=code==1?"Training finished: a better checkpoint was saved (validation loss "+v+").":code==0?"Training finished: the new result was worse, so the previous best was kept (rolled back).":code==-2?"Not enough text to learn from yet. Turn Learning on and chat, or add text files next to Poneglyph.exe.":code==-1?"Training is not allowed right now.":"Training stopped because of an error.";
+        LoungeAppend(m+"\n\n"); if(g_page!=PG_LOUNGE) BrainUnload(); return 0; }
     case WM_APP_GAMEEXIT: OnGameExit(); return 0;
     case WM_APP_TRAY: if(l==WM_LBUTTONUP||l==WM_RBUTTONUP||l==WM_LBUTTONDBLCLK) TrayShow(); return 0;
     case WM_APP_DONE: { auto* d=(std::function<void()>*)l; g_busy=false; SetStatus("Ready"); if(*d) (*d)(); delete d; return 0; }
     case WM_CLOSE: if(g_busy&&!Ask("Operation running","An operation is still running. Closing now could interrupt it. Close anyway?")) return 0; MonitorStop(); SaveManagerSettings(); DestroyWindow(h); return 0;
-    case WM_DESTROY: WatchStop(); TrayRemove(); g_mlog.log(LogLevel::Info,"manager closed"); PostQuitMessage(0); return 0;
+    case WM_DESTROY: BrainUnload(); RestorePlayRefresh(); WatchStop(); TrayRemove(); g_mlog.log(LogLevel::Info,"manager closed"); PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(h,m,w,l);
 }

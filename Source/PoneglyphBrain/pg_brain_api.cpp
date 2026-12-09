@@ -1,0 +1,38 @@
+#include "pg_brain_api.h"
+#include "pg_learner.h"
+#include "pg_symbolic.h"
+#include "pg_tokenizer.h"
+#include "pg_trainer.h"
+#include <cstdlib>
+#include <cstring>
+#ifdef _MSC_VER
+#pragma warning(disable:4996)
+#endif
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+namespace fs=std::filesystem;
+PG_BRAIN_API const char* pgbrain_version(void){ return "PoneglyphBrain 0.1 (tokenizer, tools, governed learning; neural core in progress)"; }
+PG_BRAIN_API int pgbrain_ask(const char* prompt,char* out,int capacity){
+    if(!prompt||!out||capacity<=1) return 0; pgbrain::ToolResult r=pgbrain::runSymbolic(prompt); if(!r.handled) { out[0]=0; return 0; }
+    int n=(int)r.text.size(); if(n>capacity-1) n=capacity-1; std::memcpy(out,r.text.data(),(size_t)n); out[n]=0; return n;
+}
+PG_BRAIN_API int pgbrain_train_tokenizer(const char* corpusDir,const char* outFile,int vocabSize){
+    if(!corpusDir||!outFile) return 0; std::string corpus; std::error_code ec;
+    for(fs::recursive_directory_iterator it(fs::u8path(corpusDir),ec),end; !ec&&it!=end; it.increment(ec)){
+        if(!it->is_regular_file(ec)) continue; std::string e=it->path().extension().string();
+        if(e!=".txt"&&e!=".md"&&e!=".ini"&&e!=".cpp"&&e!=".h"&&e!=".hpp"&&e!=".jsonl") continue;
+        std::ifstream f(it->path(),std::ios::binary); std::string t((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>()); if(t.size()<4000000) corpus+=t+"\n"; }
+    if(corpus.empty()) return 0; pgbrain::Tokenizer tk; tk.train(corpus,vocabSize); if(!tk.save(fs::u8path(outFile))) return 0; return tk.vocabSize();
+}
+PG_BRAIN_API int pgbrain_submit(const char* prompt,const char* toolResult,const char* answer,int userEnabled,int brainConfirmed,const char* brainDir){
+    if(!prompt||!answer||!brainDir) return 5; pgbrain::Learner l(fs::u8path(brainDir)); pgbrain::Sample s; s.prompt=prompt; s.toolResult=toolResult?toolResult:""; s.answer=answer;
+    pgbrain::ObserverPolicy p; p.userEnabled=userEnabled!=0; p.brainConfirmed=brainConfirmed!=0;
+    std::vector<std::string> extra; for(const char* k:{"USERNAME","USER","COMPUTERNAME","HOSTNAME"}) if(const char* v=std::getenv(k)) if(*v) extra.push_back(v);
+    return (int)l.submit(s,p,extra);
+}
+PG_BRAIN_API int pgbrain_train(const char* brainDir,const char* corpusDir,int steps,int gameRunning,int userChatting,int pcIdle,int ownerClickedTrain,double* outValLoss){
+    if(!brainDir||!corpusDir) return -3; pgbrain::TrainState st; st.gameRunning=gameRunning!=0; st.userChatting=userChatting!=0; st.pcIdle=pcIdle!=0; st.ownerClickedTrain=ownerClickedTrain!=0;
+    pgbrain::TrainConfig cfg; if(steps>0) cfg.steps=steps; pgbrain::TrainOutcome o=pgbrain::trainBrain(fs::u8path(brainDir),fs::u8path(corpusDir),cfg,st); if(outValLoss) *outValLoss=o.valLoss; return o.code;
+}

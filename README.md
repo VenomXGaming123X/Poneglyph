@@ -1,3 +1,17 @@
+
+### Content Channels
+* <a href="https://youtube.com" target="_blank"><img src="assets/youtube.png" alt="YouTube" width="36" align="absmiddle" /> **youtube.com/@VenomXGaming123**</a>
+* <a href="https://tiktok.com" target="_blank"><img src="assets/tiktok.png" alt="TikTok" width="36" align="absmiddle" /> **tiktok.com/@venomxgaming_123**</a>
+
+### Support & Donations
+<p align="left">
+  <a href="https://ko-fi.com" target="_blank">
+    <img src="assets/kofi.png" alt="Support on Ko-fi" width="60" align="absmiddle" />
+    &nbsp; <b>ko-fi.com/venomxgaming123</b>
+  </a>
+</p>
+
+
 # Poneglyph Mod Loader
 
 Native, single-purpose mod loader for the PC (Steam) versions of **FINAL FANTASY XIII**, **XIII-2** and **LIGHTNING RETURNS: FINAL FANTASY XIII**.
@@ -22,3 +36,4 @@ See `Documentation/TEST_REPORT.md` for exactly what has and has not been verifie
 `Source/PoneglyphCore | PoneglyphEngine | PoneglyphManager | PoneglyphTools | PoneglyphTests | PoneglyphSDK`, `Documentation/`, `.github/workflows/`.
 
 MIT licensed. Not affiliated with Square Enix, Valve or Nexus Mods.
+

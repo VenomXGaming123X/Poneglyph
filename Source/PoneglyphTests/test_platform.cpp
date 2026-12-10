@@ -60,7 +60,8 @@ int main(){
       std::vector<pg::Release> rs; std::string err; CHECK(pg::parseReleaseManifest(m,rs,&err)); CHECK(rs.size()==4); CHECK(rs[1].pulled); const pg::Release* u=pg::chooseUpdate(rs,"1.1.0"); CHECK(u&&u->version=="1.2.0"); CHECK(pg::chooseUpdate(rs,"1.2.0")==nullptr);
       CHECK(!pg::parseReleaseManifest("{\"x\":1}",rs,&err)); CHECK(!pg::parseReleaseManifest("not json",rs,&err)); }
     // ---- Steam discovery
-    { std::string vdf="\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\""+(T/"steamA").string()+"\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\""+(T/"steamB").string()+"\"\n\t}\n}\n"; auto libs=pg::parseSteamLibraries(vdf); CHECK(libs.size()==2); CHECK(libs[1]==T/"steamB");
+    { auto esc=[](const std::string& q){ std::string o; for(char c:q){ if(c=='\\') o+="\\\\"; else o+=c; } return o; };   // Steam writes backslashes doubled
+      std::string vdf="\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\""+esc((T/"steamA").string())+"\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\""+esc((T/"steamB").string())+"\"\n\t}\n}\n"; auto libs=pg::parseSteamLibraries(vdf); CHECK(libs.size()==2); CHECK(libs[1]==T/"steamB");
       put(T/"steamB"/"steamapps"/"appmanifest_292140.acf","\"AppState\"\n{\n\t\"appid\"\t\t\"292140\"\n\t\"installdir\"\t\t\"FINAL FANTASY XIII-2\"\n}\n"); fs::create_directories(T/"steamB"/"steamapps"/"common"/"FINAL FANTASY XIII-2",ec);
       CHECK(pg::findSteamGame(libs,"292140")==T/"steamB"/"steamapps"/"common"/"FINAL FANTASY XIII-2"); CHECK(pg::findSteamGame(libs,"292120").empty());
       put(T/"steamA"/"steamapps"/"appmanifest_345350.acf","\"AppState\"\n{\n\t\"installdir\"\t\t\"..\\\\evil\"\n}\n"); CHECK(pg::findSteamGame(libs,"345350").empty());

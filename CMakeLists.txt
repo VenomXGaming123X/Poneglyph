@@ -15,3 +15,6 @@ if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
   add_subdirectory(Source/PoneglyphManager)         # x64 GUI
 endif()
 add_subdirectory(Source/PoneglyphTests)
+if(NOT WIN32 OR CMAKE_SIZEOF_VOID_P EQUAL 8)
+  add_subdirectory(Source/PoneglyphBrain)           # standalone, loaded only on demand by the Manager; never by the engine
+endif()

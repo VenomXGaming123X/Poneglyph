@@ -320,6 +320,7 @@ static EngNotes ReadEngineNotes(const fs::path& p,const std::string& minStamp){
     std::string s((size_t)(sz-from),'\0'); f.read(&s[0],(std::streamsize)s.size()); size_t k=s.rfind("starting in"); if(k==std::string::npos) return r;
     size_t ls=s.rfind('[',k); if(ls==std::string::npos||ls+20>s.size()) return r; if(s.substr(ls+1,19)<minStamp) return r;   // that start belongs to an older session
     std::string t=s.substr(k); r.found=true; r.goodbye=t.find("shutdown")!=std::string::npos; r.recovery=t.find("RECOVERY")!=std::string::npos; return r; }
+static int ScreenHz(){ DEVMODEW dm{}; dm.dmSize=sizeof dm; if(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&dm)) return (int)dm.dmDisplayFrequency; return 0; }
 struct EngInfo { bool found=false, ended=false, dxvk=false, sys=false, rec=false, health=false, addonsOff=false; std::string stamp, display; };
 static EngInfo ReadEngineInfo(const fs::path& p,const std::string& minStamp){
     EngInfo r; std::ifstream f(p,std::ios::binary); if(!f) return r; f.seekg(0,std::ios::end); long long sz=(long long)f.tellg(); long long from=std::max(0LL,sz-65536); f.seekg(from);
@@ -347,7 +348,6 @@ static void WriteDxvkConf();
 static void SaveDisplayTweaks(){
     auto pp=curPaths(); IniFile c; c.load(pp.config); static const char* kMode[3]={"default","window","fullscreen"}; c.set("Display","Mode",kMode[g_dispModeIdx]); c.setInt("Display","Monitor",g_monitorIdx); c.setInt("Display","RefreshRate",kRefresh[g_refreshIdx]); c.setBool("Display","TripleBuffer",g_triple); c.setInt("Display","PlayRefresh",g_playHz);
     if(!c.save(pp.config)) Msg("Could not save","The settings file could not be written."); WriteDxvkConf(); }
-static int ScreenHz(){ DEVMODEW dm{}; dm.dmSize=sizeof dm; if(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&dm)) return (int)dm.dmDisplayFrequency; return 0; }
 static void WriteDxvkConf(){
     auto pp=curPaths(); std::error_code ec; fs::path conf=pp.renderers/"dxvk"/"dxvk.conf"; std::string keep; { std::ifstream f(conf,std::ios::binary); if(f) keep.assign((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>()); }
     const std::string kBeg="# >>> Poneglyph managed settings (set in Game Options; do not edit between these two lines)", kEnd="# <<< Poneglyph managed settings";

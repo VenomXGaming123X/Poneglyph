@@ -28,6 +28,11 @@ ToolResult runSymbolic(const std::string& prompt){
     bool wantsIni=low.find(".ini")!=std::string::npos&&(low.find("value")!=std::string::npos||low.find("setting")!=std::string::npos||low.find("read")!=std::string::npos||low.find("what is")!=std::string::npos);
     bool wantsSha=low.find("sha256")!=std::string::npos||low.find("sha-256")!=std::string::npos||low.find("hash")!=std::string::npos;
     bool wantsPe=low.find("pe header")!=std::string::npos||low.find("large address")!=std::string::npos||low.find(" laa")!=std::string::npos||low.find("4gb")!=std::string::npos||low.find("4 gb")!=std::string::npos||low.find("architecture")!=std::string::npos||low.find("x86")!=std::string::npos||low.find("x64")!=std::string::npos||low.find("32-bit")!=std::string::npos||low.find("64-bit")!=std::string::npos;
+    { std::string t=low; while(!t.empty()&&(t.back()=='!'||t.back()=='.'||t.back()=='?'||t.back()==' ')) t.pop_back(); size_t b0=t.find_first_not_of(' '); if(b0!=std::string::npos) t=t.substr(b0);
+      static const char* hello[]={"hi","hey","hello","yo","yow","hola","sup","good morning","good evening","hey there","hi there"};
+      static const char* help[]={"help","what can you do","commands","how do you work","what do you do"};
+      for(const char* h:hello) if(t==h){ r.handled=true; r.tool="greeting"; r.text="Hello! I am awake. I can check things for real, never guess: ask me for a file\'s SHA-256, a program\'s PE header (4 GB flag, architecture) or an ini value. Type help to see examples."; return r; }
+      for(const char* h:help) if(t==h){ r.handled=true; r.tool="help"; r.text="I can check three things on your PC, read-only, and answer from the real result:\n  1. sha256 of \"C:\\Path\\file.exe\"\n  2. is \"C:\\Path\\game.exe\" 4gb large address aware?\n  3. ini value Section.Key in \"C:\\Path\\file.ini\"\nEverything else I will not guess. Turn Learning on if you want me to keep verified answers to learn from."; return r; } }
     if(!wantsIni&&!wantsSha&&!wantsPe) return r;
     int pi=findPath(tok); r.handled=true;
     if(pi<0){ r.tool="none"; r.text="I can check that for real, but I need the full path of the file (for example C:\\Games\\Game\\game.exe)."; return r; }

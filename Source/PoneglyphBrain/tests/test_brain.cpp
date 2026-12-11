@@ -60,6 +60,7 @@ int main(){
     { std::ofstream o(T/"abc.bin",std::ios::binary); o<<"abc"; }
     auto r=pgbrain::runSymbolic("What is the SHA-256 of \""+(T/"abc.bin").string()+"\"?"); CHECK(r.handled); CHECK(r.tool=="sha256"); CHECK(has(r.text,"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
     CHECK(!pgbrain::runSymbolic("how are you today").handled);
+    r=pgbrain::runSymbolic("yow"); CHECK(r.handled&&r.tool=="greeting"); r=pgbrain::runSymbolic("Hey!"); CHECK(r.handled&&r.tool=="greeting"); r=pgbrain::runSymbolic("help"); CHECK(r.handled&&has(r.text,"sha256")); CHECK(!pgbrain::runSymbolic("hello world how is it going").handled);
     r=pgbrain::runSymbolic("give me the sha256 hash please"); CHECK(r.handled); CHECK(has(r.text,"full path"));
     r=pgbrain::runSymbolic("sha256 of "+(T/"nothere.exe").string()); CHECK(r.handled); CHECK(has(r.text,"could not find"));
     { std::ofstream o(T/"p.ini"); o<<"[Renderer]\nMode=dxvk\n"; }

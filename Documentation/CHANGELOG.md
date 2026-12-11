@@ -42,4 +42,8 @@ Note: Update 7 features (Play button, info box, solid dropdowns, graphics-engine
 - New option "Screen refresh while playing": switches the screen to 60 Hz for the game and puts it back when the game closes.
 - "Find My Game" now looks for the game through Steam first when no game file is chosen yet.
 - The build now also packages PoneglyphBrain.dll.
-
+## Update 16
+- PoneglyphBrain is now built into Poneglyph.exe itself, so the Developers Lounge works with nothing extra to copy. It is idle code: no CPU and no memory until you ask it something or press Train. The game engine never links it.
+- Frame limit now runs from 30 FPS up to Uncapped (30, 40, 45, 50, 60, 72, 75, 90, 100, 120, 144, 165, 180, 240).
+- "Screen refresh while playing" now lists every refresh rate your screen supports at its current resolution, not just 60 Hz.
+- The Linux test build links the Brain correctly.- The Lounge now answers greetings and "help" with a plain description of what it can check, instead of staying silent.

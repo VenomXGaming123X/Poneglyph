@@ -1,8 +1,10 @@
-// PoneglyphBrain - plain C interface. PoneglyphManager loads PoneglyphBrain.dll only when the Developers Lounge opens; PoneglyphEngine never loads it.
+// PoneglyphBrain - plain C interface. Built into PoneglyphManager (idle code, no threads, no memory until the Developers Lounge is used); PoneglyphEngine never links it.
 #pragma once
 #ifdef _WIN32
-  #ifdef PG_BRAIN_EXPORTS
+  #if defined(PG_BRAIN_EXPORTS)
     #define PG_BRAIN_API extern "C" __declspec(dllexport)
+  #elif defined(PG_BRAIN_STATIC)
+    #define PG_BRAIN_API extern "C"
   #else
     #define PG_BRAIN_API extern "C" __declspec(dllimport)
   #endif

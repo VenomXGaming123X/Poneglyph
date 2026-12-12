@@ -680,8 +680,50 @@ static void VGrad(HDC dc,const RECT& r,COLORREF top,COLORREF bot){
     GRADIENT_RECT g{0,1}; GradientFill(dc,v,2,&g,1,GRADIENT_FILL_RECT_V);
 }
 static void Fill(HDC dc,const RECT& r,COLORREF c){ HBRUSH b=CreateSolidBrush(c); FillRect(dc,&r,b); DeleteObject(b); }
+// ---- smooth (anti-aliased) rounded shapes. GDI+ is loaded on demand from gdiplus.dll that ships with Windows; if it is missing every shape falls back to the plain GDI drawing below.
+namespace aa {
+    typedef int (WINAPI* PStartup)(ULONG_PTR*,const void*,void*);
+    typedef int (WINAPI* PFromHdc)(HDC,void**);       typedef int (WINAPI* PDelG)(void*);
+    typedef int (WINAPI* PSmooth)(void*,int);          typedef int (WINAPI* PNewPath)(int,void**);
+    typedef int (WINAPI* PArc)(void*,float,float,float,float,float,float);   typedef int (WINAPI* PVoid1)(void*);
+    typedef int (WINAPI* PSolid)(unsigned,void**);     typedef int (WINAPI* PLine)(const void*,unsigned,unsigned,int,int,void**);
+    typedef int (WINAPI* PFill)(void*,void*,void*);    typedef int (WINAPI* PPen)(unsigned,float,int,void**);
+    typedef int (WINAPI* PDraw)(void*,void*,void*);
+    struct Api { bool ok=false,tried=false; ULONG_PTR tok=0; HMODULE m=nullptr;
+        PFromHdc fromHdc; PDelG delG; PSmooth smooth; PNewPath newPath; PArc arc; PVoid1 closeFig, delPath, delBrush, delPen; PSolid solid; PLine line; PFill fill; PPen pen; PDraw draw; };
+    static Api& A(){ static Api a; if(a.tried) return a; a.tried=true;
+        a.m=LoadLibraryW(L"gdiplus.dll"); if(!a.m) return a;
+        PStartup st=(PStartup)GetProcAddress(a.m,"GdiplusStartup");
+        a.fromHdc=(PFromHdc)GetProcAddress(a.m,"GdipCreateFromHDC"); a.delG=(PDelG)GetProcAddress(a.m,"GdipDeleteGraphics"); a.smooth=(PSmooth)GetProcAddress(a.m,"GdipSetSmoothingMode");
+        a.newPath=(PNewPath)GetProcAddress(a.m,"GdipCreatePath"); a.arc=(PArc)GetProcAddress(a.m,"GdipAddPathArc"); a.closeFig=(PVoid1)GetProcAddress(a.m,"GdipClosePathFigure"); a.delPath=(PVoid1)GetProcAddress(a.m,"GdipDeletePath");
+        a.delBrush=(PVoid1)GetProcAddress(a.m,"GdipDeleteBrush"); a.delPen=(PVoid1)GetProcAddress(a.m,"GdipDeletePen"); a.solid=(PSolid)GetProcAddress(a.m,"GdipCreateSolidFill");
+        a.line=(PLine)GetProcAddress(a.m,"GdipCreateLineBrushFromRectI"); a.fill=(PFill)GetProcAddress(a.m,"GdipFillPath"); a.pen=(PPen)GetProcAddress(a.m,"GdipCreatePen1"); a.draw=(PDraw)GetProcAddress(a.m,"GdipDrawPath");
+        if(!st||!a.fromHdc||!a.delG||!a.smooth||!a.newPath||!a.arc||!a.closeFig||!a.delPath||!a.delBrush||!a.delPen||!a.solid||!a.line||!a.fill||!a.pen||!a.draw) return a;
+        struct { UINT32 ver; void* cb; BOOL noThread; BOOL noCodecs; } in={1,nullptr,FALSE,FALSE};
+        if(st(&a.tok,&in,nullptr)==0) a.ok=true; return a; }
+    static unsigned Argb(COLORREF c){ return 0xFF000000u|((unsigned)GetRValue(c)<<16)|((unsigned)GetGValue(c)<<8)|(unsigned)GetBValue(c); }
+    static void* MakePath(float x,float y,float w,float h,float d){
+        Api& a=A(); void* p=nullptr; if(a.newPath(0,&p)!=0||!p) return nullptr;
+        a.arc(p,x,y,d,d,180,90); a.arc(p,x+w-d,y,d,d,270,90); a.arc(p,x+w-d,y+h-d,d,d,0,90); a.arc(p,x,y+h-d,d,d,90,90); a.closeFig(p); return p; }
+    // returns false when GDI+ is not available, so the caller draws with plain GDI instead
+    static bool Rounded(HDC dc,RECT r,COLORREF top,COLORREF bot,COLORREF border,int rad){
+        Api& a=A(); if(!a.ok) return false; int W=r.right-r.left, H=r.bottom-r.top; if(W<2||H<2) return false;
+        void* g=nullptr; if(a.fromHdc(dc,&g)!=0||!g) return false; a.smooth(g,4);
+        float d=(float)std::min(rad,std::min(W,H)); bool ok=true;
+        void* fp=MakePath((float)r.left,(float)r.top,(float)W,(float)H,d);
+        void* bp=MakePath((float)r.left+0.5f,(float)r.top+0.5f,(float)W-1.0f,(float)H-1.0f,std::max(1.0f,d-1.0f));
+        if(fp&&bp){
+            void* br=nullptr;
+            if(top==bot) a.solid(Argb(top),&br); else { int rc[4]={r.left,r.top,W,H}; a.line(rc,Argb(top),Argb(bot),1,0,&br); }
+            if(br){ a.fill(g,br,fp); a.delBrush(br); } else ok=false;
+            void* pn=nullptr; if(a.pen(Argb(border),1.0f,0,&pn)==0&&pn){ a.draw(g,pn,bp); a.delPen(pn); }
+        } else ok=false;
+        if(fp) a.delPath(fp); if(bp) a.delPath(bp); a.delG(g); return ok; }
+}
+static bool g_dwmRound=false;   // true when Windows 11 draws the rounded window corners and border for us
 static void RoundPanel(HDC dc,RECT r,COLORREF top,COLORREF bot,COLORREF border,int rad=0){
     if(!rad) rad=S(10);
+    if(aa::Rounded(dc,r,top,bot,border,rad)) return;   // smooth edges; plain GDI below is the fallback
     HRGN rg=CreateRoundRectRgn(r.left,r.top,r.right+1,r.bottom+1,rad,rad);
     SelectClipRgn(dc,rg);
     if(top==bot) Fill(dc,r,top); else VGrad(dc,r,top,bot);
@@ -698,6 +740,11 @@ static void Chrome(HDC dc,RECT r,bool pressed,bool selected,bool disabled,bool p
     if(disabled){ top=Mix(top,T().bg,0.65); bot=Mix(bot,T().bg,0.65); }
     COLORREF brd=hi?Mix(T().accent,RGB(255,255,255),0.20):(outline?T().accent:Mix(T().border,T().panelHi,0.35));
     RoundPanel(dc,r,top,bot,brd,S(10));
+}
+// Windows 11: rounded window corners + a soft border in the theme's own border/frame blend. Windows 10 ignores this and keeps the square window.
+static void ApplyWindowShape(){
+    if(!g_hwnd) return; int pref=2; /*DWMWCP_ROUND*/ HRESULT hr=DwmSetWindowAttribute(g_hwnd,33/*DWMWA_WINDOW_CORNER_PREFERENCE*/,&pref,sizeof(pref));
+    g_dwmRound=SUCCEEDED(hr); if(g_dwmRound){ COLORREF bc=Mix(T().border,T().frame,0.35); DwmSetWindowAttribute(g_hwnd,34/*DWMWA_BORDER_COLOR*/,&bc,sizeof(bc)); }
 }
 static void DrawIconKind(HDC dc,int k,int cx,int cy,int sz,COLORREF c){
     int h=sz/2; HPEN pen=CreatePen(PS_SOLID,std::max(1,S(2)),c); HGDIOBJ op=SelectObject(dc,pen), ob=SelectObject(dc,GetStockObject(NULL_BRUSH));
@@ -1063,7 +1110,7 @@ static void ApplyTheme(){
     if(g_brBg){ DeleteObject(g_brBg); DeleteObject(g_brSide); DeleteObject(g_brEdit); } g_brBg=CreateSolidBrush(T().bg); g_brSide=CreateSolidBrush(T().sidebar); g_brEdit=CreateSolidBrush(T().listAlt);
     ThemeLists(); HICON ic=(HICON)LoadImageW(g_inst,MAKEINTRESOURCEW(g_theme==1?IDI_PG_PURPLE:IDI_PG_SILVER),IMAGE_ICON,0,0,LR_DEFAULTSIZE); if(ic) SendMessageW(g_hwnd,WM_SETICON,ICON_BIG,(LPARAM)ic);
     HICON sm=(HICON)LoadImageW(g_inst,MAKEINTRESOURCEW(g_theme==1?IDI_PG_PURPLE:IDI_PG_SILVER),IMAGE_ICON,GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),0); if(sm) SendMessageW(g_hwnd,WM_SETICON,ICON_SMALL,(LPARAM)sm);
-    RefreshSettingButtons(); ShowPage(g_page); RedrawWindow(g_hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+    ApplyWindowShape(); RefreshSettingButtons(); ShowPage(g_page); RedrawWindow(g_hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
 }
 static void ShowPage(int p){
     if(g_page==PG_LOUNGE&&p!=PG_LOUNGE) BrainUnload();
@@ -1203,7 +1250,7 @@ static void PaintMain(HDC dc,RECT rc){
     SelectObject(dc,g_fSmall); SetTextColor(dc,T().header); RECT sr={S(22),tb+S(46),sw,tb+S(68)}; DrawTextW(dc,L"Mod Loader   v" PG_MANAGER_VERSION,-1,&sr,DT_LEFT|DT_SINGLELINE);
     for(int i=0;i<PG_COUNT;i++){ if(i!=PG_HOME) FrameAround(dc,g_pages[i].main,T().border); FrameAround(dc,g_pages[i].second,T().border); if(i!=PG_HOME) FrameAround(dc,g_pages[i].card,T().border); }
     DrawInfoBox(dc,rc); PaintCaption(dc,rc);
-    if(!IsZoomed(g_hwnd)){ HBRUSH fb=CreateSolidBrush(Mix(T().border,T().frame,0.35)); FrameRect(dc,&rc,fb); DeleteObject(fb); }   // soft outline of the whole window
+    if(!IsZoomed(g_hwnd)&&!g_dwmRound){ HBRUSH fb=CreateSolidBrush(Mix(T().border,T().frame,0.35)); FrameRect(dc,&rc,fb); DeleteObject(fb); }   // soft outline of the whole window
 }
 static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l){
     switch(m){

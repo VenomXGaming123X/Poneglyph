@@ -19,7 +19,8 @@ set(PG_FONTS
   "202|exo2/Exo2%5Bwght%5D.ttf|exo2.ttf"
   "203|rajdhani/Rajdhani-Regular.ttf|rajdhani.ttf"
   "204|chakrapetch/ChakraPetch-Regular.ttf|chakrapetch.ttf"
-  "205|nunito/Nunito%5Bwght%5D.ttf|nunito.ttf")
+  "205|nunito/Nunito%5Bwght%5D.ttf|nunito.ttf"
+  "206|cinzel/Cinzel%5Bwght%5D.ttf|cinzel.ttf")
 set(PG_FONT_RC "")
 foreach(entry ${PG_FONTS})
   string(REPLACE "|" ";" parts "${entry}")

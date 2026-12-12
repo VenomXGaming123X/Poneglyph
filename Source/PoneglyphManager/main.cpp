@@ -72,7 +72,7 @@ enum { B_CHOOSE_EXE=200,B_SEARCH_DIR,B_INSTALL_ENGINE,B_REMOVE_ENGINE,B_LAUNCH,B
 #define WM_APP_DONE (WM_APP+1)
 struct Page { std::vector<HWND> buttons; HWND main=nullptr, second=nullptr, card=nullptr; };
 static HINSTANCE g_inst; static HWND g_hwnd, g_status, g_progress; static Page g_pages[PG_COUNT];
-static int g_page=PG_HOME, g_theme=0, g_cur=0, g_dpi=96; static HFONT g_fBody,g_fBold,g_fTitle,g_fSmall,g_fText,g_fMono,g_fHead; static int g_nextStep=0; static wchar_t g_faceBody[LF_FACESIZE]=L"Segoe UI",g_faceMono[LF_FACESIZE]=L"Consolas",g_faceHead[LF_FACESIZE]=L"Segoe UI";
+static int g_page=PG_HOME, g_theme=0, g_cur=0, g_dpi=96; static HFONT g_fBody,g_fBold,g_fTitle,g_fSmall,g_fText,g_fMono,g_fHead,g_fBrand=nullptr; static int g_nextStep=0; static wchar_t g_faceBody[LF_FACESIZE]=L"Segoe UI",g_faceMono[LF_FACESIZE]=L"Consolas",g_faceHead[LF_FACESIZE]=L"Segoe UI";
 static int g_laaState=-1; static LaunchOptions g_opt; static std::vector<ControllerInfo> g_ctl;
 static const wchar_t* kFontNames[5]={L"Inter",L"Exo 2",L"Rajdhani",L"Chakra Petch",L"Nunito"};
 static const wchar_t* kSizeNames[4]={L"Small",L"Medium",L"Large",L"Extra large"}; static const int kSizeTenths[4]={90,100,110,130};
@@ -770,7 +770,7 @@ static void Chrome(HDC dc,RECT r,bool pressed,bool selected,bool disabled,bool p
 static void ApplyWindowShape(){
     if(!g_hwnd) return; int pref=2; /*DWMWCP_ROUND*/ HRESULT hr=DwmSetWindowAttribute(g_hwnd,33/*DWMWA_WINDOW_CORNER_PREFERENCE*/,&pref,sizeof(pref));
     { BOOL dark=TRUE; DwmSetWindowAttribute(g_hwnd,20/*DWMWA_USE_IMMERSIVE_DARK_MODE*/,&dark,sizeof(dark)); }
-    g_dwmRound=SUCCEEDED(hr); if(g_dwmRound){ COLORREF bc=Mix(T().border,T().frame,0.35); DwmSetWindowAttribute(g_hwnd,34/*DWMWA_BORDER_COLOR*/,&bc,sizeof(bc)); }
+    g_dwmRound=SUCCEEDED(hr); if(g_dwmRound){ COLORREF bc=Mix(T().border,T().sidebar,0.45), cc=Mix(T().sidebar,T().panelLo,0.5), tc=T().text; DwmSetWindowAttribute(g_hwnd,34/*DWMWA_BORDER_COLOR*/,&bc,sizeof(bc)); DwmSetWindowAttribute(g_hwnd,35/*DWMWA_CAPTION_COLOR*/,&cc,sizeof(cc)); DwmSetWindowAttribute(g_hwnd,36/*DWMWA_TEXT_COLOR*/,&tc,sizeof(tc)); }   // same dark colours whether the window is selected or not
 }
 static void DrawIconKindGdi(HDC dc,int k,int cx,int cy,int sz,COLORREF c){
     int h=sz/2; HPEN pen=CreatePen(PS_SOLID,std::max(1,S(2)),c); HGDIOBJ op=SelectObject(dc,pen), ob=SelectObject(dc,GetStockObject(NULL_BRUSH));
@@ -1155,17 +1155,28 @@ static void LoadBundledFonts(){   // Google Fonts embedded in Poneglyph.exe (SIL
         DWORD n=0; SetLastError(0); HANDLE h=AddFontMemResourceEx(data,sz,nullptr,&n); DWORD err=h?0:GetLastError(); bool seen=h&&FontExists(kFontNames[k]); int viaFile=0;
         if(!seen){ fs::path fp=cache/kFiles[k]; if(writeFileAtomic(fp,std::string((const char*)data,sz))) viaFile=AddFontResourceExW(fp.c_str(),FR_PRIVATE,nullptr); }   // fallback: register a private copy from a file
         g_mlog.log(LogLevel::Info,"font %s: memory=%s (fonts %lu, error %lu), visible=%s, file fallback=%d",kFiles[k],h?"added":"refused",(unsigned long)n,(unsigned long)err,FontExists(kFontNames[k])?"yes":"no",viaFile); }
+    {   // Cinzel (id 206): used only for the "PONEGLYPH" name beside the sidebar logo; it is not one of the Settings font choices
+        HRSRC r=FindResourceW(nullptr,MAKEINTRESOURCEW(206),RT_RCDATA);
+        if(!r) g_mlog.log(LogLevel::Info,"font cinzel.ttf: not inside this build");
+        else { HGLOBAL g=LoadResource(nullptr,r); void* data=g?LockResource(g):nullptr; DWORD sz=SizeofResource(nullptr,r);
+            if(!data||!sz) g_mlog.log(LogLevel::Warn,"font cinzel.ttf: embedded data could not be read");
+            else { DWORD n=0; HANDLE h=AddFontMemResourceEx(data,sz,nullptr,&n); int viaFile=0;
+                if(!(h&&FontExists(L"Cinzel"))){ fs::path fp=cache/"cinzel.ttf"; if(writeFileAtomic(fp,std::string((const char*)data,sz))) viaFile=AddFontResourceExW(fp.c_str(),FR_PRIVATE,nullptr); }
+                g_mlog.log(LogLevel::Info,"font cinzel.ttf: memory=%s, visible=%s, file fallback=%d",h?"added":"refused",FontExists(L"Cinzel")?"yes":"no",viaFile); } }
+    }
     std::error_code ec; fs::path d=exeDir()/"Fonts"; if(!fs::is_directory(d,ec)) return;
     for(auto& e:fs::directory_iterator(d,ec)){ auto ext=toLower(pathToUtf8(e.path().extension())); if(ext==".ttf"||ext==".otf") AddFontResourceExW(e.path().c_str(),FR_PRIVATE,nullptr); }
 }
 static void LogFontStatus(){ std::string t; for(int k=0;k<5;k++) t+=U(kFontNames[k])+(FontExists(kFontNames[k])?"=available ":"=NOT AVAILABLE "); g_mlog.log(LogLevel::Info,"fonts: %s",t.c_str()); }
 static void ApplyFonts(){
     if(g_fBody){ DeleteObject(g_fBody); DeleteObject(g_fBold); DeleteObject(g_fTitle); DeleteObject(g_fSmall); DeleteObject(g_fText); DeleteObject(g_fMono); DeleteObject(g_fHead); }
+    if(g_fBrand){ DeleteObject(g_fBrand); g_fBrand=nullptr; }
     if(FontExists(kFontNames[g_fontIdx])){ lstrcpyW(g_faceBody,kFontNames[g_fontIdx]); } else PickFace(g_faceBody,{L"Segoe UI Variable Text",L"Segoe UI"},L"Tahoma");
     lstrcpyW(g_faceHead,g_faceBody); PickFace(g_faceMono,{L"Cascadia Mono",L"Cascadia Code",L"Consolas"},L"Courier New");
     double k=kSizeTenths[g_sizeIdx]/100.0; int wBody=g_bold?FW_SEMIBOLD:FW_NORMAL, wBold=g_bold?FW_EXTRABOLD:FW_SEMIBOLD;
     auto mk=[&](const wchar_t* face,int tenths,int wt){ return CreateFontW(-MulDiv((int)(tenths*k),g_dpi,720),0,0,0,wt,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,face); };
     g_fBody=mk(g_faceBody,100,wBody); g_fBold=mk(g_faceBody,100,wBold); g_fTitle=mk(g_faceHead,160,wBold); g_fHead=mk(g_faceHead,100,wBold); g_fSmall=mk(g_faceBody,90,wBody); g_fText=mk(g_faceBody,105,wBody); g_fMono=mk(g_faceMono,100,FW_NORMAL);
+    g_fBrand=CreateFontW(-MulDiv(15,g_dpi,72),0,0,0,FW_BOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,FontExists(L"Cinzel")?L"Cinzel":g_faceHead);   // sidebar brand name only
     EnumChildWindows(g_hwnd,[](HWND c,LPARAM)->BOOL{ SendMessageW(c,WM_SETFONT,(WPARAM)g_fBody,TRUE); return TRUE; },0);
     for(int pg:{PG_ADDONS,PG_BACKUPS}){ HWND lv=g_pages[pg].main; if(lv) SendMessageW(ListView_GetHeader(lv),WM_SETFONT,(WPARAM)g_fBold,TRUE); }
     SendMessageW(g_status,WM_SETFONT,(WPARAM)g_fSmall,TRUE);
@@ -1315,18 +1326,20 @@ static void PaintMain(HDC dc,RECT rc){
     RECT side={0,tb,sw,rc.bottom}; Fill(dc,side,T().sidebar);
         RECT tabs={sw,tb,rc.right,tb+tabBar}; Fill(dc,tabs,Mix(T().sidebar,T().panelLo,0.5)); HPEN fp=CreatePen(PS_SOLID,1,Mix(T().border,T().panelHi,0.25)); HGDIOBJ op=SelectObject(dc,fp); MoveToEx(dc,sw,tb+tabBar,nullptr); LineTo(dc,rc.right,tb+tabBar); SelectObject(dc,op); DeleteObject(fp);
     HPEN p2=CreatePen(PS_SOLID,1,Mix(T().border,T().panelHi,0.25)); op=SelectObject(dc,p2); MoveToEx(dc,sw,tb,nullptr); LineTo(dc,sw,rc.bottom); SelectObject(dc,op); DeleteObject(p2);
-    SetBkMode(dc,TRANSPARENT); SelectObject(dc,g_fTitle); SetTextColor(dc,T().text); bool hasLogo=DrawSidebarLogo(dc,S(16),tb+S(14),S(40)); int tx=hasLogo?S(62):S(20); RECT tr={tx,tb+S(10),sw,tb+S(46)}; DrawTextW(dc,L"PONEGLYPH",-1,&tr,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
+    SetBkMode(dc,TRANSPARENT); SelectObject(dc,g_fTitle); SetTextColor(dc,T().text); bool hasLogo=DrawSidebarLogo(dc,S(12),tb+S(8),S(60)); int tx=hasLogo?S(80):S(20); RECT tr={tx,tb+S(10),sw,tb+S(46)};
+    SelectObject(dc,(hasLogo&&g_fBrand)?g_fBrand:g_fTitle); { SIZE bsz{}; GetTextExtentPoint32W(dc,L"PONEGLYPH",9,&bsz); if(hasLogo&&g_fBrand&&bsz.cx>sw-tx-S(6)) SelectObject(dc,g_fTitle); }   // Cinzel only beside the logo; plain title font if it would not fit DrawTextW(dc,L"PONEGLYPH",-1,&tr,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
     SelectObject(dc,g_fSmall); SetTextColor(dc,T().header); RECT sr={tx+S(2),tb+S(46),sw,tb+S(68)}; DrawTextW(dc,L"Mod Loader   v" PG_MANAGER_VERSION,-1,&sr,DT_LEFT|DT_SINGLELINE);
     for(int i=0;i<PG_COUNT;i++){ if(i!=PG_HOME) FrameAround(dc,g_pages[i].main,T().border); FrameAround(dc,g_pages[i].second,T().border); if(i!=PG_HOME) FrameAround(dc,g_pages[i].card,T().border); }
     DrawInfoBox(dc,rc); PaintCaption(dc,rc);
-    if(!IsZoomed(g_hwnd)&&!g_dwmRound){ HBRUSH fb=CreateSolidBrush(Mix(T().border,T().frame,0.35)); FrameRect(dc,&rc,fb); DeleteObject(fb); }   // soft outline of the whole window
+    if(!IsZoomed(g_hwnd)&&!g_dwmRound){ HBRUSH fb=CreateSolidBrush(Mix(T().border,T().sidebar,0.45)); FrameRect(dc,&rc,fb); DeleteObject(fb); }   // soft outline of the whole window
 }
 static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l){
     switch(m){
     case WM_CREATE: g_hwnd=h; g_dpi=GetDpiForWindow(h); BuildUi(); ApplyFonts(); ApplyTheme(); Layout(); ShowPage(PG_HOME); return 0;
     case WM_NCCALCSIZE: if(w){ if(IsZoomed(h)){ auto* p=(NCCALCSIZE_PARAMS*)l; int fx=GetSystemMetricsForDpi(SM_CXFRAME,g_dpi)+GetSystemMetricsForDpi(SM_CXPADDEDBORDER,g_dpi), fy=GetSystemMetricsForDpi(SM_CYFRAME,g_dpi)+GetSystemMetricsForDpi(SM_CXPADDEDBORDER,g_dpi); p->rgrc[0].left+=fx; p->rgrc[0].right-=fx; p->rgrc[0].top+=fy; p->rgrc[0].bottom-=fy; } return 0; } break;
     case WM_NCPAINT: return 0;
-    case WM_NCACTIVATE: return DefWindowProcW(h,m,w,-1);
+    case WM_NCACTIVATE: ApplyWindowShape(); return DefWindowProcW(h,m,w,-1);   // re-apply the dark border colours every time the window gains or loses focus
+    case WM_ACTIVATE: ApplyWindowShape(); break;
     case WM_NCHITTEST: { POINT pt={GET_X_LPARAM(l),GET_Y_LPARAM(l)}; ScreenToClient(h,&pt); RECT rc; GetClientRect(h,&rc); int b=S(7);
         if(!IsZoomed(h)){ bool L=pt.x<b,R=pt.x>=rc.right-b,Tp=pt.y<b,Bt=pt.y>=rc.bottom-b; if(Tp&&L) return HTTOPLEFT; if(Tp&&R) return HTTOPRIGHT; if(Bt&&L) return HTBOTTOMLEFT; if(Bt&&R) return HTBOTTOMRIGHT; if(L) return HTLEFT; if(R) return HTRIGHT; if(Tp) return HTTOP; if(Bt) return HTBOTTOM; }
         if(pt.y>=0&&pt.y<TB()){ for(int i=0;i<3;i++){ RECT br=CapBtn(i,rc); if(PtInRect(&br,pt)) return i==0?HTMINBUTTON:(i==1?HTMAXBUTTON:HTCLOSE); } return HTCAPTION; }
@@ -1355,7 +1368,7 @@ static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_APP_TRAY: if(l==WM_LBUTTONUP||l==WM_RBUTTONUP||l==WM_LBUTTONDBLCLK) TrayShow(); return 0;
     case WM_APP_DONE: { auto* d=(std::function<void()>*)l; g_busy=false; SetStatus("Ready"); if(*d) (*d)(); delete d; return 0; }
     case WM_CLOSE: if(g_busy&&!Ask("Operation running","An operation is still running. Closing now could interrupt it. Close anyway?")) return 0; MonitorStop(); SaveManagerSettings(); DestroyWindow(h); return 0;
-    case WM_DESTROY: if(g_logo){ DestroyIcon(g_logo); g_logo=nullptr; } BrainUnload(); RestorePlayRefresh(); WatchStop(); TrayRemove(); g_mlog.log(LogLevel::Info,"manager closed"); PostQuitMessage(0); return 0;
+    case WM_DESTROY: if(g_logo){ DestroyIcon(g_logo); g_logo=nullptr; } if(g_fBrand){ DeleteObject(g_fBrand); g_fBrand=nullptr; } BrainUnload(); RestorePlayRefresh(); WatchStop(); TrayRemove(); g_mlog.log(LogLevel::Info,"manager closed"); PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(h,m,w,l);
 }

@@ -681,14 +681,23 @@ static void VGrad(HDC dc,const RECT& r,COLORREF top,COLORREF bot){
 }
 static void Fill(HDC dc,const RECT& r,COLORREF c){ HBRUSH b=CreateSolidBrush(c); FillRect(dc,&r,b); DeleteObject(b); }
 static void RoundPanel(HDC dc,RECT r,COLORREF top,COLORREF bot,COLORREF border,int rad=0){
-    if(!rad) rad=S(14); HRGN rg=CreateRoundRectRgn(r.left,r.top,r.right+1,r.bottom+1,rad,rad); SelectClipRgn(dc,rg); VGrad(dc,r,top,bot); SelectClipRgn(dc,nullptr);
+    if(!rad) rad=S(10);
+    HRGN rg=CreateRoundRectRgn(r.left,r.top,r.right+1,r.bottom+1,rad,rad);
+    SelectClipRgn(dc,rg);
+    if(top==bot) Fill(dc,r,top); else VGrad(dc,r,top,bot);
+    SelectClipRgn(dc,nullptr);
     HBRUSH bb=CreateSolidBrush(border); FrameRgn(dc,rg,bb,1,1); DeleteObject(bb); DeleteObject(rg);
 }
 // Action button: dark rounded face with a visible border. primary = accent fill; outline = accent border (key buttons and hover).
 static void Chrome(HDC dc,RECT r,bool pressed,bool selected,bool disabled,bool primary=false,bool outline=false){
-    bool hi=selected||primary; COLORREF base=hi?T().accent:T().panelLo; COLORREF top=Mix(base,RGB(255,255,255),hi?0.14:0.08), bot=Mix(base,RGB(0,0,0),hi?0.10:0.14);
-    if(pressed){ top=Mix(top,RGB(0,0,0),0.22); bot=Mix(bot,RGB(0,0,0),0.22); } if(disabled){ top=Mix(top,T().bg,0.65); bot=Mix(bot,T().bg,0.65); }
-    RoundPanel(dc,r,top,bot,hi?Mix(T().accent,RGB(255,255,255),0.35):(outline?T().accent:T().border),S(12));
+    bool hi=selected||primary;
+    COLORREF base=hi?T().accent:T().panelLo;
+    COLORREF top=Mix(base,RGB(255,255,255),hi?0.05:0.03);
+    COLORREF bot=Mix(base,RGB(0,0,0),hi?0.05:0.04);
+    if(pressed){ top=Mix(base,RGB(0,0,0),0.14); bot=Mix(base,RGB(0,0,0),0.14); }
+    if(disabled){ top=Mix(top,T().bg,0.65); bot=Mix(bot,T().bg,0.65); }
+    COLORREF brd=hi?Mix(T().accent,RGB(255,255,255),0.20):(outline?T().accent:Mix(T().border,T().panelHi,0.35));
+    RoundPanel(dc,r,top,bot,brd,S(10));
 }
 static void DrawIconKind(HDC dc,int k,int cx,int cy,int sz,COLORREF c){
     int h=sz/2; HPEN pen=CreatePen(PS_SOLID,std::max(1,S(2)),c); HGDIOBJ op=SelectObject(dc,pen), ob=SelectObject(dc,GetStockObject(NULL_BRUSH));
@@ -719,7 +728,7 @@ static void DrawMemCard(DRAWITEMSTRUCT* d){
     RECT lr={r.left+S(16),bar.bottom+S(4),r.right-S(16),r.bottom-S(2)}; SelectObject(dc,g_fSmall); SetTextColor(dc,T().dim); { std::wstring full=buf; if(ws>0&&limit==4096) full+=L"   -   "+W(commitLevelText(commitLevel(used))); DrawTextW(dc,full.c_str(),-1,&lr,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS); }
 }
 static void DrawHero(DRAWITEMSTRUCT* d){
-    HDC dc=d->hDC; RECT r=d->rcItem; Fill(dc,r,T().bg); RoundPanel(dc,r,Mix(T().panelHi,T().accent,0.10),Mix(T().panelLo,T().bg,0.30),T().frame,S(16)); SetBkMode(dc,TRANSPARENT);
+    HDC dc=d->hDC; RECT r=d->rcItem; Fill(dc,r,T().bg); RoundPanel(dc,r,Mix(T().panelHi,T().accent,0.08),Mix(T().panelLo,T().bg,0.20),Mix(T().border,T().frame,0.25),S(14)); SetBkMode(dc,TRANSPARENT);
     int pad=S(20); RECT kr={r.left+pad,r.top+S(12),r.right-pad,r.top+S(30)}; SelectObject(dc,g_fSmall); SetTextColor(dc,T().header); std::wstring k=W(g_home.kicker); for(auto& c:k) c=(wchar_t)towupper(c); DrawTextW(dc,k.c_str(),-1,&kr,DT_LEFT|DT_SINGLELINE);
     RECT tr={r.left+pad,r.top+S(30),r.right-pad,r.top+S(64)}; SelectObject(dc,g_fTitle); SetTextColor(dc,T().text); DrawTextW(dc,W(g_home.title).c_str(),-1,&tr,DT_LEFT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
     RECT dr={r.left+pad,r.top+S(62),r.right-pad,r.bottom-S(8)}; SelectObject(dc,g_fBody); SetTextColor(dc,T().dim); DrawTextW(dc,W(g_home.desc).c_str(),-1,&dr,DT_LEFT|DT_WORDBREAK|DT_END_ELLIPSIS);
@@ -737,7 +746,7 @@ static int PaintHome(HDC dc,int vw,int scroll,bool draw){
     for(int i=0;i<3;i++){
         auto& st=g_home.steps[i]; int numW=S(28), left=pad+numW+S(12); std::wstring ds=W(st.desc), ti=W(st.title); int dh=TextH(dc,ds,vw-left-pad,g_fBody), th=S(22); int h=std::max(S(64),pad*2+th+dh+S(2));
         if(draw){
-            RECT r={0,y,vw,y+h}; RoundPanel(dc,r,Mix(T().panelLo,RGB(255,255,255),0.04),Mix(T().panelLo,T().bg,0.30),T().border);
+            RECT r={0,y,vw,y+h}; RoundPanel(dc,r,Mix(T().panelLo,T().panelHi,0.35),T().panelLo,Mix(T().border,T().panelHi,0.30),S(10));
             RECT nc={pad,y+pad,pad+numW,y+pad+numW}; HBRUSH nb=CreateSolidBrush(T().panelHi); HPEN np=CreatePen(PS_SOLID,1,st.kind==0?T().ok:T().border); HGDIOBJ op=SelectObject(dc,np),ob=SelectObject(dc,nb); Ellipse(dc,nc.left,nc.top,nc.right,nc.bottom); SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(np); DeleteObject(nb);
             SelectObject(dc,g_fBold); SetTextColor(dc,st.kind==0?T().ok:T().text); wchar_t num[2]={(wchar_t)(L'1'+i),0}; DrawTextW(dc,st.kind==0?L"\u2713":num,-1,&nc,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
             RECT tr={left,y+pad,vw-pad,y+pad+th}; SetTextColor(dc,T().text); DrawTextW(dc,ti.c_str(),-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE); SIZE ts{}; GetTextExtentPoint32W(dc,ti.c_str(),(int)ti.size(),&ts);
@@ -747,7 +756,7 @@ static int PaintHome(HDC dc,int vw,int scroll,bool draw){
         y+=h+gap;
     }
     { std::wstring body=L"1.   Open Steam and go to your Library.\n2.   Right-click the game, then choose Manage, then Browse local files.\n3.   A folder opens. Copy its address from the bar at the top, or press \"Search a Folder for My Game\" and choose that folder.";
-      int hh=S(42), bh=g_helpOpen?TextH(dc,body,vw-pad*2,g_fBody)+pad:0, h=hh+bh; RECT r={0,y,vw,y+h}; if(draw){ g_helpRect=r; RoundPanel(dc,r,Mix(T().panelLo,RGB(255,255,255),0.04),Mix(T().panelLo,T().bg,0.30),g_helpOpen?T().accent:T().border);
+      int hh=S(42), bh=g_helpOpen?TextH(dc,body,vw-pad*2,g_fBody)+pad:0, h=hh+bh; RECT r={0,y,vw,y+h}; if(draw){ g_helpRect=r; RoundPanel(dc,r,Mix(T().panelLo,T().panelHi,0.35),T().panelLo,g_helpOpen?T().accent:Mix(T().border,T().panelHi,0.30),S(10));
         SelectObject(dc,g_fBold); SetTextColor(dc,T().accent); RECT tr={pad,y,vw-pad-S(24),y+hh}; DrawTextW(dc,L"Where can I find my game folder?",-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
         HPEN cp=CreatePen(PS_SOLID,S(2),T().accent); HGDIOBJ op=SelectObject(dc,cp); int cx=vw-pad-S(8), cy=y+hh/2; if(g_helpOpen){ MoveToEx(dc,cx-S(5),cy+S(2),nullptr); LineTo(dc,cx,cy-S(3)); LineTo(dc,cx+S(5),cy+S(2)); } else { MoveToEx(dc,cx-S(5),cy-S(3),nullptr); LineTo(dc,cx,cy+S(2)); LineTo(dc,cx+S(5),cy-S(3)); } SelectObject(dc,op); DeleteObject(cp);
         if(g_helpOpen){ SelectObject(dc,g_fBody); SetTextColor(dc,T().text); RECT br={pad,y+hh,vw-pad,y+h}; DrawTextW(dc,body.c_str(),-1,&br,DT_LEFT|DT_WORDBREAK); } }
@@ -755,8 +764,8 @@ static int PaintHome(HDC dc,int vw,int scroll,bool draw){
     { int colW=(vw-pad*2-S(10))/2; int rows=((int)g_home.chips.size()+1)/2; std::vector<int> rh(rows,S(50));
       for(int i=0;i<(int)g_home.chips.size();i++){ int h=S(24)+TextH(dc,W(g_home.chips[i].second),colW-S(20),g_fBody); rh[i/2]=std::max(rh[i/2],h+S(8)); }
       int total=S(34)+pad; for(int v:rh) total+=v+S(8); RECT r={0,y,vw,y+total};
-      if(draw){ RoundPanel(dc,r,Mix(T().panelLo,RGB(255,255,255),0.04),Mix(T().panelLo,T().bg,0.30),T().border); SelectObject(dc,g_fBold); SetTextColor(dc,T().header); RECT tr={pad,y+S(8),vw-pad,y+S(32)}; DrawTextW(dc,L"More information",-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
-        int cy=y+S(36); for(int row=0;row<rows;row++){ for(int c=0;c<2;c++){ int i=row*2+c; if(i>=(int)g_home.chips.size()) break; RECT cr={pad+c*(colW+S(10)),cy,pad+c*(colW+S(10))+colW,cy+rh[row]}; RoundPanel(dc,cr,T().sidebar,T().sidebar,T().border,S(10));
+      if(draw){ RoundPanel(dc,r,Mix(T().panelLo,T().panelHi,0.35),T().panelLo,Mix(T().border,T().panelHi,0.30),S(10)); SelectObject(dc,g_fBold); SetTextColor(dc,T().header); RECT tr={pad,y+S(8),vw-pad,y+S(32)}; DrawTextW(dc,L"More information",-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
+        int cy=y+S(36); for(int row=0;row<rows;row++){ for(int c=0;c<2;c++){ int i=row*2+c; if(i>=(int)g_home.chips.size()) break; RECT cr={pad+c*(colW+S(10)),cy,pad+c*(colW+S(10))+colW,cy+rh[row]}; RoundPanel(dc,cr,Mix(T().sidebar,T().bg,0.25),Mix(T().sidebar,T().bg,0.25),Mix(T().border,T().sidebar,0.40),S(8));
             SelectObject(dc,g_fSmall); SetTextColor(dc,T().header); std::wstring lb=W(g_home.chips[i].first); for(auto& ch:lb) ch=(wchar_t)towupper(ch); RECT lr={cr.left+S(10),cr.top+S(5),cr.right-S(10),cr.top+S(22)}; DrawTextW(dc,lb.c_str(),-1,&lr,DT_LEFT|DT_SINGLELINE|DT_END_ELLIPSIS);
             SelectObject(dc,g_fBody); SetTextColor(dc,T().text); RECT vr={cr.left+S(10),cr.top+S(22),cr.right-S(10),cr.bottom-S(2)}; DrawTextW(dc,W(g_home.chips[i].second).c_str(),-1,&vr,DT_LEFT|DT_WORDBREAK); }
           cy+=rh[row]+S(8); } }
@@ -786,7 +795,7 @@ static LRESULT CALLBACK DDProc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc=BeginPaint(h,&ps); RECT rc; GetClientRect(h,&rc); Fill(dc,rc,Mix(T().panelLo,T().bg,0.35)); SetBkMode(dc,TRANSPARENT);
         for(int i=0;i<(int)g_dd.items.size();i++){ RECT ir={pd,pd+i*ih,rc.right-pd,pd+(i+1)*ih}; bool hot=i==g_dd.hot, sel=i==g_dd.sel; if(hot) RoundPanel(dc,ir,T().accent,T().accent,T().accent,S(8));
             SelectObject(dc,sel?g_fBold:g_fBody); SetTextColor(dc,hot?T().accentText:(sel?T().header:T().text)); RECT tr=ir; tr.left+=S(12); DrawTextW(dc,g_dd.items[i].c_str(),-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE); }
-        HBRUSH fb=CreateSolidBrush(T().frame); FrameRect(dc,&rc,fb); DeleteObject(fb); EndPaint(h,&ps); return 0; }
+        HBRUSH fb=CreateSolidBrush(Mix(T().border,T().frame,0.35)); FrameRect(dc,&rc,fb); DeleteObject(fb); EndPaint(h,&ps); return 0; }
     case WM_MOUSEMOVE: { int i=(GET_Y_LPARAM(l)-pd)/ih; if(GET_Y_LPARAM(l)<pd||i<0||i>=(int)g_dd.items.size()) i=-1; if(i!=g_dd.hot){ g_dd.hot=i; InvalidateRect(h,nullptr,FALSE); } return 0; }
     case WM_LBUTTONDOWN: case WM_LBUTTONUP: { POINT pt={GET_X_LPARAM(l),GET_Y_LPARAM(l)}; RECT rc; GetClientRect(h,&rc);
         if(!PtInRect(&rc,pt)){ if(m==WM_LBUTTONDOWN) DestroyWindow(h); return 0; }
@@ -918,12 +927,12 @@ static void ShowWelcome(){
 // ---- window caption (our own title bar so the theme reaches the border and the three buttons)
 static RECT CapBtn(int i,const RECT& rc){ int w=S(46); RECT r={rc.right-w*(3-i),0,rc.right-w*(2-i),TB()}; return r; }
 static void PaintCaption(HDC dc,const RECT& rc){
-    RECT cb={0,0,rc.right,TB()}; VGrad(dc,cb,T().panelHi,T().panelLo); HPEN fp=CreatePen(PS_SOLID,1,T().frame); HGDIOBJ op=SelectObject(dc,fp); MoveToEx(dc,0,TB()-1,nullptr); LineTo(dc,rc.right,TB()-1); SelectObject(dc,op); DeleteObject(fp);
+    RECT cb={0,0,rc.right,TB()}; VGrad(dc,cb,Mix(T().panelHi,T().panelLo,0.35),T().panelLo); HPEN fp=CreatePen(PS_SOLID,1,Mix(T().border,T().frame,0.20)); HGDIOBJ op=SelectObject(dc,fp); MoveToEx(dc,0,TB()-1,nullptr); LineTo(dc,rc.right,TB()-1); SelectObject(dc,op); DeleteObject(fp);
     HICON ic=(HICON)SendMessageW(g_hwnd,WM_GETICON,ICON_SMALL,0); if(ic) DrawIconEx(dc,S(12),(TB()-S(16))/2,ic,S(16),S(16),0,nullptr,DI_NORMAL);
     SetBkMode(dc,TRANSPARENT); SelectObject(dc,g_fSmall); SetTextColor(dc,T().dim); RECT tr={S(36),0,rc.right-S(150),TB()}; DrawTextW(dc,L"Poneglyph Mod Loader",-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
     const int codes[3]={HTMINBUTTON,HTMAXBUTTON,HTCLOSE};
     for(int i=0;i<3;i++){ RECT b=CapBtn(i,rc); bool hot=g_capHover==codes[i]; COLORREF glyph=T().text;
-        if(hot){ Fill(dc,b,i==2?T().danger:Mix(T().panelHi,T().accent,0.30)); glyph=i==2?RGB(255,255,255):T().accent; }
+        if(hot){ Fill(dc,b,i==2?T().danger:Mix(T().panelHi,T().accent,0.24)); glyph=i==2?RGB(255,255,255):T().accent; }
         HPEN gp=CreatePen(PS_SOLID,std::max(1,S(1)+S(1)/2),glyph); HGDIOBJ o2=SelectObject(dc,gp),ob=SelectObject(dc,GetStockObject(NULL_BRUSH)); int cx=(b.left+b.right)/2, cy=(b.top+b.bottom)/2, q=S(6);
         if(i==0){ MoveToEx(dc,cx-q,cy,nullptr); LineTo(dc,cx+q,cy); }
         else if(i==1){ if(IsZoomed(g_hwnd)){ Rectangle(dc,cx-q+S(2),cy-q,cx+q,cy+q-S(2)); Rectangle(dc,cx-q,cy-q+S(2),cx+q-S(2),cy+q); } else Rectangle(dc,cx-q,cy-q,cx+q,cy+q); }
@@ -957,14 +966,48 @@ static void DrawOwner(DRAWITEMSTRUCT* d){
         HBRUSH bg=CreateSolidBrush(on?T().accent:T().sidebar); HPEN pen=CreatePen(PS_SOLID,1,on?T().accent:(hot?T().accent:T().border)); HGDIOBJ op=SelectObject(dc,pen),ob=SelectObject(dc,bg); RoundRect(dc,bx.left,bx.top,bx.right,bx.bottom,S(22),S(22)); SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(pen); DeleteObject(bg);
         int kn=S(16), kx=on?bx.right-kn-S(3):bx.left+S(3); HBRUSH kb=CreateSolidBrush(on?T().accentText:T().dim); HPEN kp=CreatePen(PS_NULL,0,0); op=SelectObject(dc,kp); ob=SelectObject(dc,kb); Ellipse(dc,kx,bx.top+S(3),kx+kn,bx.top+S(3)+kn); SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(kb); DeleteObject(kp);
         RECT tr=r; tr.left=bx.right+S(12); SelectObject(dc,g_fBody); SetTextColor(dc,hot?T().accent:T().text); DrawTextW(dc,txt,-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE); if(d->itemState&ODS_FOCUS){ RECT f=r; InflateRect(&f,-1,-1); DrawFocusRect(dc,&f); } return; }
-    if(nav){ int idx=id-ID_NAV; bool sel=idx==g_page; Fill(dc,r,T().sidebar); if(sel||pressed) Chrome(dc,r,pressed&&!sel,sel,false); else if(hot) RoundPanel(dc,r,Mix(T().sidebar,T().accent,0.12),Mix(T().sidebar,T().accent,0.08),Mix(T().sidebar,T().accent,0.12),S(12));
-        COLORREF ic=sel?T().accentText:(hot?T().accent:T().header); DrawIconKind(dc,idx,r.left+S(28),(r.top+r.bottom)/2,S(18),ic);
-        RECT tr=r; tr.left+=S(54); SelectObject(dc,sel?g_fHead:g_fBody); SetTextColor(dc,sel?T().accentText:(hot?T().accent:T().text)); DrawTextW(dc,txt,-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE); return; }
-    if(tab){ bool sel=(id-ID_PROFILE)==g_cur; Fill(dc,r,Mix(T().panelHi,T().panelLo,0.5)); COLORREF fill=sel?Mix(T().sidebar,T().accent,0.22):T().sidebar; HBRUSH fb=CreateSolidBrush(fill); HPEN bp=CreatePen(PS_SOLID,sel?std::max(2,S(2)):1,(sel||hot)?T().accent:T().border); HGDIOBJ op=SelectObject(dc,bp),ob=SelectObject(dc,fb);
-        RoundRect(dc,r.left+1,r.top+1,r.right-1,r.bottom-1,S(12),S(12)); SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(bp); DeleteObject(fb);
-        RECT tr=r; InflateRect(&tr,-S(8),-S(2)); SelectObject(dc,sel?g_fHead:g_fBody); SetTextColor(dc,sel?T().text:(hot?T().accent:T().dim));
-        RECT calc=tr; DrawTextW(dc,txt,-1,&calc,DT_CALCRECT|DT_WORDBREAK|DT_CENTER); int hh=calc.bottom-calc.top; tr.top+=((tr.bottom-tr.top)-hh)/2; DrawTextW(dc,txt,-1,&tr,DT_CENTER|DT_WORDBREAK); return; }
-    if(isDD){ Fill(dc,r,T().bg); bool open=(g_ddWnd&&g_dd.id==id); RoundPanel(dc,r,T().sidebar,T().sidebar,(hot||open)?T().accent:T().border,S(12)); RECT tr=r; tr.left+=S(14); tr.right-=S(34); SelectObject(dc,g_fBody); SetTextColor(dc,dis?T().dim:((hot||open)?T().accent:T().text)); DrawTextW(dc,txt,-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_END_ELLIPSIS);
+    if(nav){
+        int idx=id-ID_NAV; bool sel=idx==g_page;
+        Fill(dc,r,T().sidebar);
+        if(sel){
+            RoundPanel(dc,r,Mix(T().sidebar,T().accent,0.16),Mix(T().sidebar,T().accent,0.12),Mix(T().border,T().accent,0.40),S(10));
+            RECT pill={r.left+S(4),r.top+S(7),r.left+S(7),r.bottom-S(7)};
+            RoundPanel(dc,pill,T().accent,T().accent,T().accent,S(3));
+        } else if(pressed){
+            RoundPanel(dc,r,Mix(T().sidebar,T().panelHi,0.50),Mix(T().sidebar,T().panelHi,0.50),T().border,S(10));
+        } else if(hot){
+            RoundPanel(dc,r,Mix(T().sidebar,T().accent,0.08),Mix(T().sidebar,T().accent,0.08),Mix(T().sidebar,T().accent,0.16),S(10));
+        }
+        COLORREF ic=sel?T().accent:(hot?T().accent:T().header);
+        DrawIconKind(dc,idx,r.left+S(28),(r.top+r.bottom)/2,S(18),ic);
+        RECT tr=r; tr.left+=S(54);
+        SelectObject(dc,sel?g_fHead:g_fBody);
+        SetTextColor(dc,sel?T().text:(hot?T().accent:T().text));
+        DrawTextW(dc,txt,-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
+        return;
+    }
+    if(tab){
+        bool sel=(id-ID_PROFILE)==g_cur;
+        Fill(dc,r,Mix(T().panelHi,T().panelLo,0.5));
+        COLORREF fillTop=sel?Mix(T().panelHi,T().accent,0.16):Mix(T().sidebar,T().panelLo,0.45);
+        COLORREF fillBot=sel?Mix(T().panelLo,T().accent,0.10):T().sidebar;
+        COLORREF brd=sel?Mix(T().border,T().accent,0.55):(hot?T().accent:Mix(T().border,T().panelHi,0.30));
+        RoundPanel(dc,r,fillTop,fillBot,brd,S(10));
+        if(sel){
+            int barW=std::min(S(48),(int)(r.right-r.left)/3);
+            int cx=(r.left+r.right)/2;
+            RECT ind={cx-barW/2,r.bottom-S(4),cx+barW/2,r.bottom-S(1)};
+            RoundPanel(dc,ind,T().accent,T().accent,T().accent,S(3));
+        }
+        RECT tr=r; InflateRect(&tr,-S(8),-S(2));
+        SelectObject(dc,sel?g_fHead:g_fBody);
+        SetTextColor(dc,sel?T().text:(hot?T().accent:T().dim));
+        RECT calc=tr; DrawTextW(dc,txt,-1,&calc,DT_CALCRECT|DT_WORDBREAK|DT_CENTER);
+        int hh=calc.bottom-calc.top; tr.top+=((tr.bottom-tr.top)-hh)/2;
+        DrawTextW(dc,txt,-1,&tr,DT_CENTER|DT_WORDBREAK);
+        return;
+    }
+    if(isDD){ Fill(dc,r,T().bg); bool open=(g_ddWnd&&g_dd.id==id); COLORREF ddFill=hot?Mix(T().sidebar,T().panelHi,0.35):T().sidebar; RoundPanel(dc,r,ddFill,ddFill,(hot||open)?T().accent:Mix(T().border,T().panelHi,0.35),S(10)); RECT tr=r; tr.left+=S(14); tr.right-=S(34); SelectObject(dc,g_fBody); SetTextColor(dc,dis?T().dim:((hot||open)?T().accent:T().text)); DrawTextW(dc,txt,-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_END_ELLIPSIS);
         HPEN cp=CreatePen(PS_SOLID,S(2),(hot||open)?T().accent:T().dim); HGDIOBJ op=SelectObject(dc,cp); int cx=r.right-S(18), cy=(r.top+r.bottom)/2; MoveToEx(dc,cx-S(5),cy-S(2),nullptr); LineTo(dc,cx,cy+S(3)); LineTo(dc,cx+S(5),cy-S(2)); SelectObject(dc,op); DeleteObject(cp); return; }
     bool fillNext=(id==g_nextStep)||id==B_SAVE_SETTINGS||id==B_OPT_SAVE; bool key=(id==B_CHOOSE_EXE||id==B_LAUNCH||id==B_INSTALL_ENGINE);
     Fill(dc,r,T().bg); Chrome(dc,r,pressed,false,dis,fillNext,(key||hot)&&!fillNext);
@@ -1043,9 +1086,10 @@ static void Layout(){
         if(i==PG_HOME&&pg.card){ int hh=S(104); SetWindowPos(pg.card,nullptr,c.left,c.top,c.right-c.left,hh,SWP_NOZORDER); yy=c.top+hh+S(12); }
         for(HWND b:pg.buttons){ int bid2=GetDlgCtrlID(b); if(bid2>=H_SEC1&&bid2<=H_SEC4){ if(col>0) yy+=bh2+gap2; x=c.left; col=0; SetWindowPos(b,nullptr,c.left,yy,c.right-c.left,S(22),SWP_NOZORDER); yy+=S(22)+S(4); continue; } if(cols3?(col==3):(x+bw>c.right&&x>c.left)){ x=c.left; yy+=bh2+gap2; col=0; } SetWindowPos(b,nullptr,x,yy,bw,bh2,SWP_NOZORDER); x+=bw+gap; col++; }
         int top=yy+(pg.buttons.empty()?0:bh2+S(14)); int bottom=c.bottom;
-        if(i!=PG_HOME&&pg.card){ int ch=S(150); SetWindowPos(pg.card,nullptr,c.left,top,c.right-c.left,ch,SWP_NOZORDER); top+=ch+S(12); }
-        if(pg.main&&pg.second){ int split=top+(bottom-top)*58/100; SetWindowPos(pg.main,nullptr,c.left,top,c.right-c.left,split-top,SWP_NOZORDER); SetWindowPos(pg.second,nullptr,c.left,split+S(10),c.right-c.left,bottom-split-S(10),SWP_NOZORDER); }
-        else if(pg.main){ int bot2=(i==PG_LOUNGE)?bottom-S(44):bottom; SetWindowPos(pg.main,nullptr,c.left,top,c.right-c.left,std::max(S(40),bot2-top),SWP_NOZORDER);
+        int inset=(i==PG_HOME)?0:S(4);
+        if(i!=PG_HOME&&pg.card){ int ch=S(150); SetWindowPos(pg.card,nullptr,c.left+inset,top+inset,c.right-c.left-2*inset,ch-2*inset,SWP_NOZORDER); top+=ch+S(12); }
+        if(pg.main&&pg.second){ int split=top+(bottom-top)*58/100; SetWindowPos(pg.main,nullptr,c.left+inset,top+inset,c.right-c.left-2*inset,split-top-2*inset,SWP_NOZORDER); SetWindowPos(pg.second,nullptr,c.left+inset,split+S(10)+inset,c.right-c.left-2*inset,bottom-split-S(10)-2*inset,SWP_NOZORDER); }
+        else if(pg.main){ int bot2=(i==PG_LOUNGE)?bottom-S(44):bottom; SetWindowPos(pg.main,nullptr,c.left+inset,top+inset,c.right-c.left-2*inset,std::max(S(40),bot2-top-2*inset),SWP_NOZORDER);
             if(i==PG_LOUNGE&&g_loungeEdit&&g_loungeSend){ int by=bottom-S(36); SetWindowPos(g_loungeEdit,nullptr,c.left,by,c.right-c.left-S(110),S(32),SWP_NOZORDER); SetWindowPos(g_loungeSend,nullptr,c.right-S(100),by,S(100),S(32),SWP_NOZORDER); } } }
     InvalidateRect(g_hwnd,nullptr,TRUE);
 }
@@ -1122,7 +1166,12 @@ static LRESULT OnNotify(LPARAM l){
             cd->clrText=T().text; cd->clrTextBk=sel?T().hot:(row%2?Mix(T().listAlt,T().panelLo,0.30):T().listAlt); if(sel){ cd->nmcd.uItemState&=~(CDIS_SELECTED|CDIS_FOCUS); cd->clrText=RGB(255,255,255); } return CDRF_NEWFONT; } }
     return 0;
 }
-static void FrameAround(HDC dc,HWND h,COLORREF c){ if(!h||!IsWindowVisible(h)) return; RECT r; GetWindowRect(h,&r); MapWindowPoints(nullptr,g_hwnd,(POINT*)&r,2); InflateRect(&r,1,1); HBRUSH b=CreateSolidBrush(c); FrameRect(dc,&r,b); DeleteObject(b); }
+static void FrameAround(HDC dc,HWND h,COLORREF c){
+    if(!h||!IsWindowVisible(h)) return;
+    RECT r; GetWindowRect(h,&r); MapWindowPoints(nullptr,g_hwnd,(POINT*)&r,2);
+    InflateRect(&r,S(4),S(4));
+    RoundPanel(dc,r,T().listAlt,T().listAlt,Mix(c,T().panelHi,0.30),S(10));
+}
 static void InfoFor(int id,std::wstring& title,std::wstring& body){
     static const wchar_t* names[PG_COUNT]={L"Home",L"Add-ons",L"Performance",L"Memory (4 GB)",L"Game Options",L"Backups",L"Settings",L"Help",L"Sogeking",L"Developers Lounge"};
     static const wchar_t* text[PG_COUNT]={
@@ -1140,21 +1189,21 @@ static void InfoFor(int id,std::wstring& title,std::wstring& body){
     bool navHover=(id>=ID_NAV&&id<ID_NAV+PG_COUNT); int idx=navHover?id-ID_NAV:g_page; title=navHover?std::wstring(names[idx]):std::wstring(L"You are here: ")+names[idx]; body=text[idx];
 }
 static void DrawInfoBox(HDC dc,const RECT& rc){
-    RECT ib={S(10),rc.bottom-S(134),S(206),rc.bottom-S(10)}; RoundPanel(dc,ib,Mix(T().panelLo,T().bg,0.15),Mix(T().panelLo,T().bg,0.45),T().border,S(12)); std::wstring title,body; InfoFor(g_hover,title,body);
+    RECT ib={S(10),rc.bottom-S(134),S(206),rc.bottom-S(10)}; RoundPanel(dc,ib,Mix(T().panelLo,T().bg,0.20),Mix(T().panelLo,T().bg,0.40),Mix(T().border,T().panelHi,0.30),S(10)); std::wstring title,body; InfoFor(g_hover,title,body);
     SetBkMode(dc,TRANSPARENT); SelectObject(dc,g_fHead); SetTextColor(dc,T().header); RECT tr={ib.left+S(12),ib.top+S(8),ib.right-S(10),ib.top+S(30)}; DrawTextW(dc,title.c_str(),-1,&tr,DT_LEFT|DT_SINGLELINE|DT_END_ELLIPSIS);
     SelectObject(dc,g_fSmall); SetTextColor(dc,T().text); RECT br={ib.left+S(12),ib.top+S(32),ib.right-S(10),ib.bottom-S(6)}; DrawTextW(dc,body.c_str(),-1,&br,DT_LEFT|DT_WORDBREAK|DT_END_ELLIPSIS);
 }
 static void PaintMain(HDC dc,RECT rc){
     FillRect(dc,&rc,g_brBg); int tb=TB(), sw=S(216), tabBar=S(62);
-    RECT side={0,tb,sw,rc.bottom}; VGrad(dc,side,T().sidebar,Mix(T().sidebar,T().bg,0.55));
-    if(g_theme==2){ RECT glow={sw,tb,rc.right,tb+S(160)}; VGrad(dc,glow,Mix(T().bg,T().header,0.07),T().bg); }
-    RECT tabs={sw,tb,rc.right,tb+tabBar}; VGrad(dc,tabs,T().panelHi,T().panelLo); HPEN fp=CreatePen(PS_SOLID,1,T().frame); HGDIOBJ op=SelectObject(dc,fp); MoveToEx(dc,sw,tb+tabBar,nullptr); LineTo(dc,rc.right,tb+tabBar); SelectObject(dc,op); DeleteObject(fp);
-    HPEN p2=CreatePen(PS_SOLID,1,T().border); op=SelectObject(dc,p2); MoveToEx(dc,sw,tb,nullptr); LineTo(dc,sw,rc.bottom); SelectObject(dc,op); DeleteObject(p2);
+    RECT side={0,tb,sw,rc.bottom}; VGrad(dc,side,T().sidebar,Mix(T().sidebar,T().bg,0.40));
+    { RECT glow={sw,tb,rc.right,tb+S(140)}; VGrad(dc,glow,Mix(T().bg,T().header,0.04),T().bg); }   // soft top glow, same for every theme
+    RECT tabs={sw,tb,rc.right,tb+tabBar}; VGrad(dc,tabs,Mix(T().panelHi,T().panelLo,0.45),T().panelLo); HPEN fp=CreatePen(PS_SOLID,1,Mix(T().border,T().panelHi,0.25)); HGDIOBJ op=SelectObject(dc,fp); MoveToEx(dc,sw,tb+tabBar,nullptr); LineTo(dc,rc.right,tb+tabBar); SelectObject(dc,op); DeleteObject(fp);
+    HPEN p2=CreatePen(PS_SOLID,1,Mix(T().border,T().panelHi,0.25)); op=SelectObject(dc,p2); MoveToEx(dc,sw,tb,nullptr); LineTo(dc,sw,rc.bottom); SelectObject(dc,op); DeleteObject(p2);
     SetBkMode(dc,TRANSPARENT); SelectObject(dc,g_fTitle); SetTextColor(dc,T().text); RECT tr={S(20),tb+S(10),sw,tb+S(46)}; DrawTextW(dc,L"PONEGLYPH",-1,&tr,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
     SelectObject(dc,g_fSmall); SetTextColor(dc,T().header); RECT sr={S(22),tb+S(46),sw,tb+S(68)}; DrawTextW(dc,L"Mod Loader   v" PG_MANAGER_VERSION,-1,&sr,DT_LEFT|DT_SINGLELINE);
     for(int i=0;i<PG_COUNT;i++){ if(i!=PG_HOME) FrameAround(dc,g_pages[i].main,T().border); FrameAround(dc,g_pages[i].second,T().border); if(i!=PG_HOME) FrameAround(dc,g_pages[i].card,T().border); }
     DrawInfoBox(dc,rc); PaintCaption(dc,rc);
-    if(!IsZoomed(g_hwnd)){ HBRUSH fb=CreateSolidBrush(T().frame); FrameRect(dc,&rc,fb); DeleteObject(fb); }   // the bright outline of the whole window
+    if(!IsZoomed(g_hwnd)){ HBRUSH fb=CreateSolidBrush(Mix(T().border,T().frame,0.35)); FrameRect(dc,&rc,fb); DeleteObject(fb); }   // soft outline of the whole window
 }
 static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l){
     switch(m){

@@ -21,6 +21,10 @@ set(PG_FONTS
   "204|chakrapetch/ChakraPetch-Regular.ttf|chakrapetch.ttf"
   "205|nunito/Nunito%5Bwght%5D.ttf|nunito.ttf"
   "206|cinzel/Cinzel%5Bwght%5D.ttf|cinzel.ttf")
+# Cinzel Bold (SIL Open Font License, see Fonts/OFL-Cinzel.txt) ships with the sources, so the sidebar name never depends on a download
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Fonts/Cinzel-Bold.ttf")
+  configure_file("${CMAKE_CURRENT_SOURCE_DIR}/Fonts/Cinzel-Bold.ttf" "${PG_FONT_DIR}/cinzel.ttf" COPYONLY)
+endif()
 set(PG_FONT_RC "")
 foreach(entry ${PG_FONTS})
   string(REPLACE "|" ";" parts "${entry}")

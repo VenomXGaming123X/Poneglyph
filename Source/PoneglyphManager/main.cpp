@@ -1169,6 +1169,12 @@ static void LoadBundledFonts(){   // Google Fonts embedded in Poneglyph.exe (SIL
 }
 static void LogFontStatus(){ std::string t; for(int k=0;k<5;k++) t+=U(kFontNames[k])+(FontExists(kFontNames[k])?"=available ":"=NOT AVAILABLE "); g_mlog.log(LogLevel::Info,"fonts: %s",t.c_str()); }
 // true if this font really paints visible letters (guards the sidebar name against a font that loads but draws nothing)
+// first installed font family whose name starts with `prefix` (variable fonts can be listed under a slightly different family name)
+static bool FindFamilyStartingWith(const wchar_t* prefix,wchar_t* out){
+    struct Ctx{ const wchar_t* p; wchar_t* o; bool found; } cx{prefix,out,false}; LOGFONTW lf{}; lf.lfCharSet=DEFAULT_CHARSET; HDC dc=GetDC(nullptr);
+    EnumFontFamiliesExW(dc,&lf,[](const LOGFONTW* l,const TEXTMETRICW*,DWORD,LPARAM p)->int{ Ctx* c=(Ctx*)p; if(!c->found&&_wcsnicmp(l->lfFaceName,c->p,wcslen(c->p))==0){ lstrcpynW(c->o,l->lfFaceName,LF_FACESIZE); c->found=true; } return 1; },(LPARAM)&cx,0);
+    ReleaseDC(nullptr,dc); return cx.found;
+}
 static bool FontDrawsInk(HFONT f,const wchar_t* t){
     HDC sd=GetDC(nullptr); HDC m=CreateCompatibleDC(sd); HBITMAP bm=CreateCompatibleBitmap(sd,300,70); HGDIOBJ ob=SelectObject(m,bm);
     RECT r={0,0,300,70}; FillRect(m,&r,(HBRUSH)GetStockObject(BLACK_BRUSH)); HGDIOBJ of=SelectObject(m,f); SetBkMode(m,TRANSPARENT); SetTextColor(m,RGB(255,255,255));
@@ -1185,8 +1191,11 @@ static void ApplyFonts(){
     auto mk=[&](const wchar_t* face,int tenths,int wt){ return CreateFontW(-MulDiv((int)(tenths*k),g_dpi,720),0,0,0,wt,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,face); };
     g_fBody=mk(g_faceBody,100,wBody); g_fBold=mk(g_faceBody,100,wBold); g_fTitle=mk(g_faceHead,160,wBold); g_fHead=mk(g_faceHead,100,wBold); g_fSmall=mk(g_faceBody,90,wBody); g_fText=mk(g_faceBody,105,wBody); g_fMono=mk(g_faceMono,100,FW_NORMAL);
     auto mkBrand=[&](const wchar_t* face){ return CreateFontW(-MulDiv(15,g_dpi,72),0,0,0,FW_BOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,face); };
-    g_fBrand=mkBrand(FontExists(L"Cinzel")?L"Cinzel":g_faceHead);   // sidebar brand name only
-    if(!g_fBrand||!FontDrawsInk(g_fBrand,L"PONEGLYPH")){ if(g_fBrand) DeleteObject(g_fBrand); g_fBrand=mkBrand(g_faceHead); g_mlog.log(LogLevel::Warn,"brand font Cinzel drew nothing - the normal heading font is used for the sidebar name"); }
+    wchar_t brandFace[LF_FACESIZE]={0}; if(FontExists(L"Cinzel")) lstrcpyW(brandFace,L"Cinzel"); else FindFamilyStartingWith(L"Cinzel",brandFace);
+    g_fBrand=mkBrand(brandFace[0]?brandFace:g_faceHead);   // sidebar brand name only
+    bool brandInk=g_fBrand&&FontDrawsInk(g_fBrand,L"PONEGLYPH");
+    g_mlog.log(LogLevel::Info,"sidebar name font: wanted Cinzel, found='%s', draws letters=%s",U(std::wstring(brandFace)).c_str(),brandInk?"yes":"no");
+    if(!brandInk){ if(g_fBrand) DeleteObject(g_fBrand); g_fBrand=mkBrand(g_faceHead); g_mlog.log(LogLevel::Warn,"sidebar name: Cinzel not usable - the normal heading font is used"); }
     EnumChildWindows(g_hwnd,[](HWND c,LPARAM)->BOOL{ SendMessageW(c,WM_SETFONT,(WPARAM)g_fBody,TRUE); return TRUE; },0);
     for(int pg:{PG_ADDONS,PG_BACKUPS}){ HWND lv=g_pages[pg].main; if(lv) SendMessageW(ListView_GetHeader(lv),WM_SETFONT,(WPARAM)g_fBold,TRUE); }
     SendMessageW(g_status,WM_SETFONT,(WPARAM)g_fSmall,TRUE);
@@ -1336,7 +1345,7 @@ static void PaintMain(HDC dc,RECT rc){
     RECT side={0,tb,sw,rc.bottom}; Fill(dc,side,T().sidebar);
         RECT tabs={sw,tb,rc.right,tb+tabBar}; Fill(dc,tabs,Mix(T().sidebar,T().panelLo,0.5)); HPEN fp=CreatePen(PS_SOLID,1,Mix(T().border,T().panelHi,0.25)); HGDIOBJ op=SelectObject(dc,fp); MoveToEx(dc,sw,tb+tabBar,nullptr); LineTo(dc,rc.right,tb+tabBar); SelectObject(dc,op); DeleteObject(fp);
     HPEN p2=CreatePen(PS_SOLID,1,Mix(T().border,T().panelHi,0.25)); op=SelectObject(dc,p2); MoveToEx(dc,sw,tb,nullptr); LineTo(dc,sw,rc.bottom); SelectObject(dc,op); DeleteObject(p2);
-    SetBkMode(dc,TRANSPARENT); SelectObject(dc,g_fTitle); SetTextColor(dc,T().text); bool hasLogo=DrawSidebarLogo(dc,S(12),tb+S(8),S(60)); int tx=hasLogo?S(80):S(20); RECT tr={tx,tb+S(10),sw,tb+S(46)};
+    SetBkMode(dc,TRANSPARENT); SelectObject(dc,g_fTitle); SetTextColor(dc,T().text); bool hasLogo=DrawSidebarLogo(dc,S(12),tb+S(8),S(60)); int tx=hasLogo?S(74):S(20); RECT tr={tx,tb+S(10),sw,tb+S(46)};
     SelectObject(dc,(hasLogo&&g_fBrand)?g_fBrand:g_fTitle); { SIZE bsz{}; GetTextExtentPoint32W(dc,L"PONEGLYPH",9,&bsz); if(hasLogo&&g_fBrand&&bsz.cx>sw-tx-S(6)) SelectObject(dc,g_fTitle); }   /* Cinzel only beside the logo; plain title font if it would not fit */ DrawTextW(dc,L"PONEGLYPH",-1,&tr,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
     SelectObject(dc,g_fSmall); SetTextColor(dc,T().header); RECT sr={tx+S(2),tb+S(46),sw,tb+S(68)}; DrawTextW(dc,L"Mod Loader   v" PG_MANAGER_VERSION,-1,&sr,DT_LEFT|DT_SINGLELINE);
     for(int i=0;i<PG_COUNT;i++){ if(i!=PG_HOME) FrameAround(dc,g_pages[i].main,T().border); FrameAround(dc,g_pages[i].second,T().border); if(i!=PG_HOME) FrameAround(dc,g_pages[i].card,T().border); }

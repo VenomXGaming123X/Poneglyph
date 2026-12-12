@@ -29,6 +29,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cwctype>
+#include <vector>
+#include <utility>
 #include "theme.hpp"
 #include "resource.h"
 #include "poneglyph/util.hpp"
@@ -746,7 +748,7 @@ static void ApplyWindowShape(){
     if(!g_hwnd) return; int pref=2; /*DWMWCP_ROUND*/ HRESULT hr=DwmSetWindowAttribute(g_hwnd,33/*DWMWA_WINDOW_CORNER_PREFERENCE*/,&pref,sizeof(pref));
     g_dwmRound=SUCCEEDED(hr); if(g_dwmRound){ COLORREF bc=Mix(T().border,T().frame,0.35); DwmSetWindowAttribute(g_hwnd,34/*DWMWA_BORDER_COLOR*/,&bc,sizeof(bc)); }
 }
-static void DrawIconKind(HDC dc,int k,int cx,int cy,int sz,COLORREF c){
+static void DrawIconKindGdi(HDC dc,int k,int cx,int cy,int sz,COLORREF c){
     int h=sz/2; HPEN pen=CreatePen(PS_SOLID,std::max(1,S(2)),c); HGDIOBJ op=SelectObject(dc,pen), ob=SelectObject(dc,GetStockObject(NULL_BRUSH));
     switch(k){
     case PG_HOME: { POINT roof[3]={{cx-h,cy},{cx,cy-h},{cx+h,cy}}; Polyline(dc,roof,3); Rectangle(dc,cx-h+S(3),cy,cx+h-S(3),cy+h); Rectangle(dc,cx-S(3),cy+S(3),cx+S(3),cy+h); break; }
@@ -762,6 +764,42 @@ static void DrawIconKind(HDC dc,int k,int cx,int cy,int sz,COLORREF c){
     }
     SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(pen);
 }
+// ---- modern line icons: thin rounded strokes on a 24-unit grid, drawn smooth with GDI+ (same colour the old icons used). Falls back to the old GDI icons if GDI+ is missing.
+static bool DrawIconAA(HDC dc,int k,int cx,int cy,int sz,COLORREF c){
+    aa::Api& a=aa::A(); if(!a.ok) return false;
+    typedef int (WINAPI* PCap)(void*,int,int,int); typedef int (WINAPI* PJoin)(void*,int);
+    typedef int (WINAPI* PLn)(void*,void*,float,float,float,float); typedef int (WINAPI* PLns)(void*,void*,const void*,int);
+    typedef int (WINAPI* PEll)(void*,void*,float,float,float,float); typedef int (WINAPI* PArcD)(void*,void*,float,float,float,float,float,float);
+    static PCap cap=(PCap)GetProcAddress(a.m,"GdipSetPenLineCap197819"); static PJoin join=(PJoin)GetProcAddress(a.m,"GdipSetPenLineJoin");
+    static PLn ln=(PLn)GetProcAddress(a.m,"GdipDrawLine"); static PLns lns=(PLns)GetProcAddress(a.m,"GdipDrawLines");
+    static PEll ell=(PEll)GetProcAddress(a.m,"GdipDrawEllipse"); static PArcD arcd=(PArcD)GetProcAddress(a.m,"GdipDrawArc");
+    if(!cap||!join||!ln||!lns||!ell||!arcd) return false;
+    void* g=nullptr; if(a.fromHdc(dc,&g)!=0||!g) return false; a.smooth(g,4);
+    float u=sz*1.12f/24.0f, pw=std::max(1.4f,sz/11.0f); void* pn=nullptr;
+    if(a.pen(aa::Argb(c),pw,0,&pn)!=0||!pn){ a.delG(g); return false; }
+    cap(pn,2,2,2); join(pn,2);   // round ends and round corners
+    auto X=[&](float x){ return (float)cx+(x-12.0f)*u; }; auto Y=[&](float y){ return (float)cy+(y-12.0f)*u; };
+    auto L=[&](float x1,float y1,float x2,float y2){ ln(g,pn,X(x1),Y(y1),X(x2),Y(y2)); };
+    auto E=[&](float x,float y,float w,float h){ ell(g,pn,X(x),Y(y),w*u,h*u); };
+    auto A=[&](float x,float y,float w,float h,float st,float sw){ arcd(g,pn,X(x),Y(y),w*u,h*u,st,sw); };
+    auto RR=[&](float x,float y,float w,float h,float r){ void* p=aa::MakePath(X(x),Y(y),w*u,h*u,2*r*u); if(p){ a.draw(g,pn,p); a.delPath(p); } };
+    struct PF{ float x,y; };
+    auto P=[&](const std::vector<std::pair<float,float>>& pts){ std::vector<PF> v; for(auto& q:pts) v.push_back({X(q.first),Y(q.second)}); lns(g,pn,v.data(),(int)v.size()); };
+    switch(k){
+    case PG_HOME: P({{3,11},{12,3},{21,11}}); P({{5.5,9.5},{5.5,20},{18.5,20},{18.5,9.5}}); P({{10,20},{10,14},{14,14},{14,20}}); break;
+    case PG_ADDONS: RR(4,4,16,16,4); L(12,8.5f,12,15.5f); L(8.5f,12,15.5f,12); break;
+    case PG_PERF: A(3,3,18,18,150,240); L(12,13,16.5f,8.5f); E(11,12,2,2); break;
+    case PG_MEM: RR(6,6,12,12,2.5f); RR(9.5f,9.5f,5,5,1); for(int i=0;i<2;i++){ float p=10+i*4; L(p,2.5f,p,6); L(p,18,p,21.5f); L(2.5f,p,6,p); L(18,p,21.5f,p); } break;
+    case PG_OPTIONS: { const float ys[3]={6,12,18}, ks[3]={8,16,10}; for(int i=0;i<3;i++){ L(3,ys[i],ks[i]-2.8f,ys[i]); L(ks[i]+2.8f,ys[i],21,ys[i]); E(ks[i]-2.3f,ys[i]-2.3f,4.6f,4.6f); } break; }
+    case PG_BACKUPS: E(5,3,14,5); L(5,5.5f,5,18.5f); L(19,5.5f,19,18.5f); A(5,10.5f,14,5,0,180); A(5,16,14,5,0,180); break;
+    case PG_SETTINGS: { std::vector<std::pair<float,float>> v; for(int i=0;i<8;i++){ float ang=i*45.0f; const float off[4]={-15,-8,8,15}, rad[4]={7,9.6f,9.6f,7}; for(int j=0;j<4;j++){ float t=(ang+off[j])*3.14159265f/180.0f; v.push_back({12+rad[j]*std::cos(t),12+rad[j]*std::sin(t)}); } } v.push_back(v[0]); P(v); E(8.8f,8.8f,6.4f,6.4f); break; }
+    case PG_HELP: E(3,3,18,18); A(9.2f,6.7f,5.6f,5.6f,190,250); L(12.5f,12.3f,12,14.6f); L(12,17.2f,12,17.3f); break;
+    case PG_SOGEKING: E(4,4,16,16); L(12,2,12,7); L(12,17,12,22); L(2,12,7,12); L(17,12,22,12); L(12,11.9f,12,12.1f); break;
+    case PG_LOUNGE: RR(3,4,18,12,4); P({{8,16},{7,20.5f},{12.5f,16}}); L(8,10,8,10.1f); L(12,10,12,10.1f); L(16,10,16,10.1f); break;
+    }
+    a.delPen(pn); a.delG(g); return true;
+}
+static void DrawIconKind(HDC dc,int k,int cx,int cy,int sz,COLORREF c){ if(!DrawIconAA(dc,k,cx,cy,sz,c)) DrawIconKindGdi(dc,k,cx,cy,sz,c); }
 static void DrawMemCard(DRAWITEMSTRUCT* d){
     HDC dc=d->hDC; RECT r=d->rcItem; Fill(dc,r,T().listAlt); SetBkMode(dc,TRANSPARENT);
     RECT tb=r; tb.bottom=tb.top+S(36); VGrad(dc,tb,Mix(T().accent,RGB(255,255,255),0.10),Mix(T().accent,T().bg,0.35)); SelectObject(dc,g_fHead); SetTextColor(dc,T().accentText); RECT tt=tb; tt.left+=S(16); DrawTextW(dc,L"Large Address Aware   (the 4 GB setting)",-1,&tt,DT_LEFT|DT_VCENTER|DT_SINGLELINE);

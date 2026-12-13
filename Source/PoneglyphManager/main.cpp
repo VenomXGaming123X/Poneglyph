@@ -427,7 +427,7 @@ static bool HttpsCall(const wchar_t* host,const std::wstring& path,bool post,con
     if(r) WinHttpCloseHandle(r); if(c) WinHttpCloseHandle(c); WinHttpCloseHandle(s0); return ok; }
 static std::vector<std::string> NetNames(){ std::vector<std::string> v; for(const char* k:{"USERNAME","COMPUTERNAME"}){ char b[256]={0}; if(GetEnvironmentVariableA(k,b,255)&&b[0]) v.push_back(b); } return v; }
 static void NetAsk(const std::string& q,int who){
-    int mode=g_netMode; std::string key; if(mode==2&&!KeyLoad(key)){ LoungeAppend("The AI assistant needs your API key. Type:  setkey: <your key>  (it is stored encrypted and never shown again). Or choose Online: Web lookup.\n\n"); return; }
+    int mode=g_netMode; std::string key; if(mode==2&&!KeyLoad(key)){ LoungeAppend("No API key is saved yet, so the AI assistant cannot answer. Type  setkey: <your key>  (stored encrypted, never shown again), or pick Online: Web lookup (free) or Off.\n\n"); return; }
     g_netBusy=true; SetStatus("Asking online...",true); g_onlineQ=pg::sanitizeText(q,NetNames()); g_onlineA.clear();
     g_netLabel=std::string(who==1?"Sogeking":who==2?"Poneglyph and Sogeking":"Poneglyph")+(mode==2?" (online AI): ":" (online, Wikipedia): ");
     std::string clean=g_onlineQ, model=g_netModel, game; if(haveExe()){ game=curGame()->displayName; } HWND hw=g_hwnd;
@@ -1215,13 +1215,19 @@ static void DrawOwner(DRAWITEMSTRUCT* d){
     SelectObject(dc,(fillNext||key)?g_fHead:g_fBody); SetTextColor(dc,dis?T().dim:(fillNext?T().accentText:Mix(T().text,T().accent,fv))); RECT tr=r; InflateRect(&tr,-S(8),0);
     DrawTextW(dc,txt,-1,&tr,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS); if(d->itemState&ODS_FOCUS) FocusRing(dc,r);
 }
+static void PaintHeader(HWND h,HDC dc){
+    RECT rc; GetClientRect(h,&rc); Fill(dc,rc,Mix(T().sidebar,T().panelLo,0.5)); SetBkMode(dc,TRANSPARENT); HGDIOBJ of=SelectObject(dc,g_fHead); SetTextColor(dc,T().header);
+    int n=Header_GetItemCount(h); HPEN pen=CreatePen(PS_SOLID,1,T().border); HGDIOBJ op=SelectObject(dc,pen);
+    for(int i=0;i<n;i++){ RECT ir; Header_GetItemRect(h,i,&ir); wchar_t buf[128]={0}; HDITEMW hi{}; hi.mask=HDI_TEXT; hi.pszText=buf; hi.cchTextMax=128; Header_GetItem(h,i,&hi); RECT tr=ir; tr.left+=S(8); tr.right-=S(4); DrawTextW(dc,buf,-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS); }
+    MoveToEx(dc,0,rc.bottom-1,nullptr); LineTo(dc,rc.right,rc.bottom-1);   // one hairline under the header, no vertical grid lines
+    SelectObject(dc,op); DeleteObject(pen); SelectObject(dc,of);
+}
 static LRESULT CALLBACK HeaderProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
     if(m==WM_ERASEBKGND) return 1;
-    if(m==WM_PAINT){ PAINTSTRUCT ps; HDC dc=BeginPaint(h,&ps); RECT rc; GetClientRect(h,&rc); Fill(dc,rc,Mix(T().sidebar,T().panelLo,0.5)); SetBkMode(dc,TRANSPARENT); SelectObject(dc,g_fHead); SetTextColor(dc,T().header);
-        int n=Header_GetItemCount(h); HPEN pen=CreatePen(PS_SOLID,1,T().border); HGDIOBJ op=SelectObject(dc,pen);
-        for(int i=0;i<n;i++){ RECT ir; Header_GetItemRect(h,i,&ir); wchar_t buf[128]={0}; HDITEMW hi{}; hi.mask=HDI_TEXT; hi.pszText=buf; hi.cchTextMax=128; Header_GetItem(h,i,&hi); RECT tr=ir; tr.left+=S(8); tr.right-=S(4); DrawTextW(dc,buf,-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS); }
-        MoveToEx(dc,0,rc.bottom-1,nullptr); LineTo(dc,rc.right,rc.bottom-1);   // one hairline under the header, no vertical grid lines
-        SelectObject(dc,op); DeleteObject(pen); EndPaint(h,&ps); return 0; }
+    if(m==WM_PRINTCLIENT){ PaintHeader(h,(HDC)w); return 0; }   // the window is double-buffered by Windows, which asks for this: draw the same dark header, never the default one
+    if(m==WM_PAINT){ PAINTSTRUCT ps; HDC dc=BeginPaint(h,&ps); RECT rc; GetClientRect(h,&rc);
+        HDC mem=CreateCompatibleDC(dc); HBITMAP bm=CreateCompatibleBitmap(dc,std::max(1,(int)rc.right),std::max(1,(int)rc.bottom)); HGDIOBJ ob=SelectObject(mem,bm);
+        PaintHeader(h,mem); BitBlt(dc,0,0,rc.right,rc.bottom,mem,0,0,SRCCOPY); SelectObject(mem,ob); DeleteObject(bm); DeleteDC(mem); EndPaint(h,&ps); return 0; }
     if(m==WM_NCDESTROY) RemoveWindowSubclass(h,HeaderProc,1);
     return DefSubclassProc(h,m,w,l);
 }
@@ -1467,6 +1473,7 @@ static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_APP_BRAIN: { g_brainBusy=false; std::string* r=(std::string*)l; std::string m=r?*r:std::string("Training stopped."); delete r; LoungeAppend(m+"\n\n"); if(g_page!=PG_LOUNGE) BrainUnload(); return 0; }
     case WM_APP_ANS: { std::string* r=(std::string*)l; std::string t=r?*r:std::string(); delete r; g_askBusy=false; SetStatus("Ready");
         if(w==1){ LoungeAppend("Sogeking is looking over your PC (read-only)...\n"); g_lastScan=SogekingReport(); LoungeAsk(g_pendingQ,g_pendingWho,true); return 0; }
+        if(w==2&&g_netMode==2&&g_keyEnc.empty()){ LoungeAppend(t+"\n\n(Online: AI assistant is selected, but no API key is saved, so I could not ask it. An API key is a private code from an AI company that lets Poneglyph use their AI, billed to your own account. If you have one, type  setkey: <your key>.  If not, pick Online: Web lookup (free) or Online: Off.)\n\n"); return 0; }
         if(w==2&&g_netMode>0){ LoungeAppend("(I do not know that offline, so I am asking online...)\n"); NetAsk(g_pendingQ,g_pendingWho); return 0; }
         if(w==2) t+="\n(Tip: the Online button can let me look things up on the internet. It is Off now.)";
         LoungeAppend((t.empty()?std::string("I have no answer for that."):t)+"\n\n"); return 0; }

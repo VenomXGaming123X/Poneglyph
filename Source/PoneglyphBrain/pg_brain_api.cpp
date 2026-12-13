@@ -23,7 +23,7 @@ static int copyOut(const std::string& t,char* out,int cap){ int n=(int)t.size();
 PG_BRAIN_API int pgbrain_chat(const char* prompt,int persona,const char* context,const char* brainDir,int learningOn,char* out,int capacity,int* needScan){
     if(needScan) *needScan=0; if(!prompt||!out||capacity<=1) return -1; out[0]=0;
     try{ pgbrain::ChatRequest rq; rq.prompt=prompt; rq.persona=persona<0?0:persona>2?2:persona; rq.context=context?context:""; rq.brainDir=brainDir?brainDir:""; rq.learning=learningOn!=0;
-        pgbrain::ChatReply r=pgbrain::chat(rq); if(needScan) *needScan=r.code==1?1:0; return copyOut(r.text,out,capacity); }
+        pgbrain::ChatReply r=pgbrain::chat(rq); if(needScan) *needScan=r.code; return copyOut(r.text,out,capacity); }
     catch(...){ return copyOut("Something went wrong inside the Brain while answering. Nothing was changed.",out,capacity); }
 }
 PG_BRAIN_API int pgbrain_study(const char* brainDir,const char* docDirs,char* out,int capacity){

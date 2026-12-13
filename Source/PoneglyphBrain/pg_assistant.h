@@ -11,7 +11,7 @@ struct ChatRequest {
     std::string brainDir;
     bool learning=false;        // the owner's "Learning from my chats" switch
 };
-struct ChatReply { int code=0; std::string text; };   // code 1: Sogeking needs a fresh scan first (the caller runs it and asks again)
+struct ChatReply { int code=0; std::string text; };   // code 1: Sogeking needs a fresh scan first (the caller runs it and asks again); code 2: nothing local could answer
 ChatReply chat(const ChatRequest& req);
 // Studies the owner's own .txt/.md documents in the given folders (top level only), keeps useful passages for answering,
 // tidies the teaching memory and writes a plain-text corpus for the practice network. Returns a plain-words report.

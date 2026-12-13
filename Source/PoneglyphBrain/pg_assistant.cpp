@@ -157,7 +157,7 @@ ChatReply chat(const ChatRequest& rq){
     g_last=Last{q,"none","",g_last.path};
     if(rq.learning){ auto un=readLines(dir/"unanswered.txt"); std::string sq=pg::sanitizeText(q,extraNames()); if(!secretish(sq)&&!classifyKnowledge(sq).tier2){ bool dup=false; for(auto& u:un) if(u==sq) dup=true; if(!dup){ un.push_back(sq); if(un.size()>200) un.erase(un.begin(),un.begin()+(long)(un.size()-200)); writeLines(dir/"unanswered.txt",un); } } }
     std::string a="I do not know that yet, and I will not guess. You can teach me right now:\n  teach: "+(q.size()>60?q.substr(0,60)+"...":q)+" => <the right answer>\nOr ask me something about Poneglyph, your game, add-ons, 4 GB, DXVK, stutter or crashes, or type help."+(rq.learning?"\n(I added your question to my list of things to learn.)":"");
-    speak(a); return R; }
+    speak(a); R.code=2; return R; }   // code 2: nothing local answered (the app may ask the optional online helper)
 // ------------------------------------------------------------------ studying documents
 static std::vector<std::string> chunkText(const std::string& text){ std::vector<std::string> out; std::string cur; std::istringstream is(text); std::string line;
     auto flush=[&](){ std::string t=trim(cur); if(t.size()>=60) out.push_back(t); cur.clear(); };

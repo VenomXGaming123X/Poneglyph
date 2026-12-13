@@ -102,7 +102,7 @@ int main(){
       auto pa=ask(0,"what is sogeking"), sa=ask(1,"what is sogeking"); CHECK(has(pa.text,"Poneglyph:")); CHECK(has(sa.text,"Sogeking:"));
       CHECK(has(ask(2,"who are you").text,"Sogeking:")&&has(ask(2,"who are you").text,"Poneglyph:"));
       CHECK(ask(1,"scan").code==1); CHECK(has(ask(1,"scan","---SCAN---\nSOGEKING REPORT test").text,"SOGEKING REPORT test"));
-      CHECK(has(ask(0,"how do I fix the zorblax glitch").text,"do not know"));                                // honest, not invented
+      CHECK(has(ask(0,"how do I fix the zorblax glitch").text,"do not know")); CHECK(ask(0,"how do I fix the zorblax glitch").code==2); CHECK(ask(0,"what is poneglyph").code==0);                                // honest, not invented
       CHECK(has(ask(0,"teach: where are my saves => Saves live in Documents\\My Games").text,"I learned"));
       CHECK(has(ask(0,"where are my saves").text,"Documents\\My Games"));
       CHECK(has(ask(0,"what have you learned?").text,"Things you taught me: 1"));

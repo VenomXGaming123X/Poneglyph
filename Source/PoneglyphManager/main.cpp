@@ -20,6 +20,9 @@
 #include <dbt.h>
 #include <winevt.h>
 #include <dwmapi.h>
+#include <winhttp.h>
+#include <wincrypt.h>
+#include "poneglyph/sanitize.hpp"
 #include <windowsx.h>
 #include <functional>
 #include <thread>
@@ -31,6 +34,7 @@
 #include <cwctype>
 #include <vector>
 #include <utility>
+#include <cstring>
 #include "theme.hpp"
 #include "resource.h"
 #include "poneglyph/util.hpp"
@@ -68,7 +72,7 @@ enum { B_CHOOSE_EXE=200,B_SEARCH_DIR,B_INSTALL_ENGINE,B_REMOVE_ENGINE,B_LAUNCH,B
        T_ENABLED,T_LOADADDONS,T_FRAMESTATS,C_SUMMARY,C_LOGLEVEL,C_THEME,B_SAVE_SETTINGS,
        B_README,B_OPEN_LOGS,B_SUPPORT,
        H_VOICE,O_FULLSCREEN,O_VOICEJP,O_DECIDE,C_RES,C_MSAA,C_SHADOW,B_OPT_SAVE,ID_MEMCARD,
-       C_FONT,C_FSIZE,T_BOLD,T_WELCOME,ID_HERO,ID_HOMEVIEW,C_RENDERER,ID_QUICKPLAY,T_TRAY,T_EXPLAIN,O_FPS,O_ANISO,O_VSYNC,O_FPSCAP,O_MAPSIZE,B_SOG_SCAN,O_DISPMODE,O_MONITOR,O_REFRESH,O_TRIPLE,O_MIPBIAS,O_PLAYHZ,H_SEC1,H_SEC2,H_SEC3,H_SEC4,O_LOUNGE_WHO,O_LOUNGE_LEARN,B_LOUNGE_TRAIN,B_LOUNGE_SEND };
+       C_FONT,C_FSIZE,T_BOLD,T_WELCOME,ID_HERO,ID_HOMEVIEW,C_RENDERER,ID_QUICKPLAY,T_TRAY,T_EXPLAIN,O_FPS,O_ANISO,O_VSYNC,O_FPSCAP,O_MAPSIZE,B_SOG_SCAN,O_DISPMODE,O_MONITOR,O_REFRESH,O_TRIPLE,O_MIPBIAS,O_PLAYHZ,H_SEC1,H_SEC2,H_SEC3,H_SEC4,O_LOUNGE_WHO,O_LOUNGE_LEARN,B_LOUNGE_TRAIN,B_LOUNGE_SEND,O_LOUNGE_NET };
 #define WM_APP_DONE (WM_APP+1)
 struct Page { std::vector<HWND> buttons; HWND main=nullptr, second=nullptr, card=nullptr; };
 static HINSTANCE g_inst; static HWND g_hwnd, g_status, g_progress; static Page g_pages[PG_COUNT];
@@ -76,7 +80,8 @@ static int g_page=PG_HOME, g_theme=0, g_cur=0, g_dpi=96; static HFONT g_fBody,g_
 static int g_laaState=-1; static LaunchOptions g_opt; static std::vector<ControllerInfo> g_ctl;
 static const int kFontCount=6; static const wchar_t* kFontNames[kFontCount]={L"Inter",L"Exo 2",L"Rajdhani",L"Chakra Petch",L"Nunito",L"Cinzel"};
 static const wchar_t* kSizeNames[4]={L"Small",L"Medium",L"Large",L"Extra large"}; static const int kSizeTenths[4]={90,100,110,130};
-static int g_fontIdx=0,g_sizeIdx=1,g_hover=0,g_capHover=0,g_homeScroll=0; static bool g_bold=false,g_welcome=true,g_helpOpen=false; static RECT g_helpRect{}; static int g_renderMode=0; static std::string g_exitText; static bool g_trayOpt=false,g_explainOpt=true; static bool g_running=false, g_fpsOverlay=false; static int g_playHz=0; static bool g_hzChanged=false; static std::vector<int> g_hzList; static HWND g_loungeEdit=nullptr,g_loungeSend=nullptr; static int g_loungeWho=0; static bool g_loungeLearn=false; static std::string g_loungeText; static std::atomic<bool> g_brainBusy(false); static HMODULE g_brainDll=nullptr; static int g_mipIdx=0,g_anisoIdx=0,g_vsyncIdx=0,g_capIdx=0,g_dispModeIdx=0,g_monitorIdx=0,g_refreshIdx=0; static bool g_triple=false; static const int kRefresh[8]={0,60,75,100,120,144,165,240}; static const int kAniso[5]={0,2,4,8,16}, kCap[15]={0,30,40,45,50,60,72,75,90,100,120,144,165,180,240}; static const char* kVsyncKey[3]={"default","off","on"}; static const char* kMipKey[4]={"default","-0.5","-1","0.5"}; static std::string g_runInfo,g_runName,g_runSince,g_runStamp; static HangTracker g_hang; static uint64_t g_lastWS=0,g_lastPriv=0;
+static int g_fontIdx=0,g_sizeIdx=1,g_hover=0,g_capHover=0,g_homeScroll=0; static bool g_bold=false,g_welcome=true,g_helpOpen=false; static RECT g_helpRect{}; static int g_renderMode=0; static std::string g_exitText; static bool g_trayOpt=false,g_explainOpt=true; static bool g_running=false, g_fpsOverlay=false; static int g_playHz=0; static bool g_hzChanged=false; static std::vector<int> g_hzList; static HWND g_loungeEdit=nullptr,g_loungeSend=nullptr; static int g_loungeWho=0; static bool g_loungeLearn=false;
+static int g_netMode=0; static std::string g_keyEnc, g_netModel="claude-haiku-5-5", g_onlineQ, g_onlineA, g_netLabel; static bool g_netBusy=false;   // optional online helper (Off by default) static std::string g_loungeText; static std::atomic<bool> g_brainBusy(false); static HMODULE g_brainDll=nullptr; static int g_mipIdx=0,g_anisoIdx=0,g_vsyncIdx=0,g_capIdx=0,g_dispModeIdx=0,g_monitorIdx=0,g_refreshIdx=0; static bool g_triple=false; static const int kRefresh[8]={0,60,75,100,120,144,165,240}; static const int kAniso[5]={0,2,4,8,16}, kCap[15]={0,30,40,45,50,60,72,75,90,100,120,144,165,180,240}; static const char* kVsyncKey[3]={"default","off","on"}; static const char* kMipKey[4]={"default","-0.5","-1","0.5"}; static std::string g_runInfo,g_runName,g_runSince,g_runStamp; static HangTracker g_hang; static uint64_t g_lastWS=0,g_lastPriv=0;
 static HBRUSH g_brBg,g_brSide,g_brEdit; static std::map<int,bool> g_toggle; static int g_summarySecs=10, g_logLevel=2;
 static Logger g_mlog, g_oplog; static std::mutex g_mx; static bool g_busy=false;
 struct Profile { GameId id; fs::path exe; };
@@ -125,11 +130,11 @@ static void RunAsync(const std::string& msg,std::function<void()> work,std::func
 }
 // ------------------------------------------------------------------ settings persistence
 static void LoadManagerSettings(){
-    IniFile i; i.load(appDataDir()/"manager.ini"); g_theme=std::clamp(i.getInt("UI","Theme",0),0,kThemeCount-1); g_cur=std::clamp(i.getInt("UI","Profile",0),0,2); g_fontIdx=std::clamp(i.getInt("UI","Font",0),0,kFontCount-1); g_sizeIdx=std::clamp(i.getInt("UI","Size",1),0,3); g_bold=i.getBool("UI","Bold",false); g_welcome=i.getBool("UI","Welcome",true); g_trayOpt=i.getBool("UI","TrayWhilePlaying",false); g_loungeWho=std::clamp(i.getInt("Lounge","Who",0),0,2); g_loungeLearn=i.getBool("Lounge","Learn",false); g_explainOpt=i.getBool("UI","ExplainExit",true);
+    IniFile i; i.load(appDataDir()/"manager.ini"); g_theme=std::clamp(i.getInt("UI","Theme",0),0,kThemeCount-1); g_cur=std::clamp(i.getInt("UI","Profile",0),0,2); g_fontIdx=std::clamp(i.getInt("UI","Font",0),0,kFontCount-1); g_sizeIdx=std::clamp(i.getInt("UI","Size",1),0,3); g_bold=i.getBool("UI","Bold",false); g_welcome=i.getBool("UI","Welcome",true); g_trayOpt=i.getBool("UI","TrayWhilePlaying",false); g_loungeWho=std::clamp(i.getInt("Lounge","Who",0),0,2); g_loungeLearn=i.getBool("Lounge","Learn",false); g_netMode=std::clamp(i.getInt("Lounge","Online",0),0,2); g_keyEnc=i.get("Lounge","KeyEnc",""); g_netModel=i.get("Lounge","Model","claude-haiku-5-5"); if(g_netModel.empty()) g_netModel="claude-haiku-5-5"; g_explainOpt=i.getBool("UI","ExplainExit",true);
     for(auto& p:g_prof){ auto gi=gameInfo(p.id); auto e=i.get(std::string("Game.")+gi->key,"Exe"); if(!e.empty()) p.exe=pathFromUtf8(e); }
 }
 static void SaveManagerSettings(){
-    IniFile i; i.setInt("UI","Theme",g_theme); i.setInt("UI","Profile",g_cur); i.setInt("UI","Font",g_fontIdx); i.setInt("UI","Size",g_sizeIdx); i.setBool("UI","Bold",g_bold); i.setBool("UI","Welcome",g_welcome); i.setBool("UI","TrayWhilePlaying",g_trayOpt); i.setInt("Lounge","Who",g_loungeWho); i.setBool("Lounge","Learn",g_loungeLearn); i.setBool("UI","ExplainExit",g_explainOpt);
+    IniFile i; i.setInt("UI","Theme",g_theme); i.setInt("UI","Profile",g_cur); i.setInt("UI","Font",g_fontIdx); i.setInt("UI","Size",g_sizeIdx); i.setBool("UI","Bold",g_bold); i.setBool("UI","Welcome",g_welcome); i.setBool("UI","TrayWhilePlaying",g_trayOpt); i.setInt("Lounge","Who",g_loungeWho); i.setBool("Lounge","Learn",g_loungeLearn); i.setInt("Lounge","Online",g_netMode); if(!g_keyEnc.empty()) i.set("Lounge","KeyEnc",g_keyEnc); i.set("Lounge","Model",g_netModel); i.setBool("UI","ExplainExit",g_explainOpt);
     for(auto& p:g_prof){ auto gi=gameInfo(p.id); if(!p.exe.empty()) i.set(std::string("Game.")+gi->key,"Exe",pathToUtf8(p.exe)); }
     i.save(appDataDir()/"manager.ini");
 }
@@ -375,16 +380,68 @@ enum { WM_APP_BRAIN=WM_APP+5 };
 static bool BrainLoad(){ return true; }     // the Brain is part of this program: nothing to find, nothing to load
 static void BrainUnload(){}
 static std::string LoungeIntro(){ return "DEVELOPERS LOUNGE\n\nPoneglyph and Sogeking answer from real checks on your files, what is built into them, your own documents, and what you teach them. They never guess: when they do not know, they say so.\n\nTry:\n  what is sogeking\n  sha256 of my game\n  is my game 4gb large address aware?\n  ini value Renderer.Mode in my config\n  scan          (Sogeking looks at your PC, read-only)\n  my game keeps stuttering\n\nTeach them:\n  teach: question => answer\n  remember that ...\n  say good or wrong after an answer\n  forget that: ...\n  what have you learned?\n\nTrain Brain Now studies the .txt and .md documents next to Poneglyph.exe and in your Brain\\Notes folder, tidies the memory and runs a practice session of the small network. Nothing leaves your PC. Nothing is recorded from your chats unless Learning is On (teaching and good/wrong always work).\n\n"; }
+static void LoungeScrollEnd(){ HWND h=g_pages[PG_LOUNGE].main; if(!h) return; SendMessageW(h,EM_SETSEL,(WPARAM)-1,(LPARAM)-1); SendMessageW(h,EM_SCROLLCARET,0,0); SendMessageW(h,WM_VSCROLL,SB_BOTTOM,0); }
 static void LoungeAppend(const std::string& t){ g_loungeText+=t; if(g_loungeText.size()>60000){ size_t cut=g_loungeText.find("\n\n",g_loungeText.size()-40000); g_loungeText.erase(0,cut==std::string::npos?g_loungeText.size()-40000:cut+2); }   // keep the chat short enough to stay fast
-    SetMain(PG_LOUNGE,LoungeIntro()+g_loungeText); }
+    HWND rh=g_pages[PG_LOUNGE].main; if(rh) SendMessageW(rh,WM_SETREDRAW,FALSE,0);   // no flicker while the text is rebuilt
+    SetMain(PG_LOUNGE,LoungeIntro()+g_loungeText); LoungeScrollEnd();
+    if(rh){ SendMessageW(rh,WM_SETREDRAW,TRUE,0); RedrawWindow(rh,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOERASE); } }
 static void RefreshLoungeButtons(){
     static const wchar_t* who[3]={L"Poneglyph",L"Sogeking",L"Both"};
     if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_WHO)){ SetWindowTextW(b,(std::wstring(L"Talk to: ")+who[std::clamp(g_loungeWho,0,2)]).c_str()); InvalidateRect(b,nullptr,TRUE); }
-    if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_LEARN)){ SetWindowTextW(b,(std::wstring(L"Learning from my chats: ")+(g_loungeLearn?L"On":L"Off")).c_str()); InvalidateRect(b,nullptr,TRUE); }
+    if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_LEARN)){ SetWindowTextW(b,(std::wstring(L"Learning: ")+(g_loungeLearn?L"On":L"Off")).c_str()); InvalidateRect(b,nullptr,TRUE); }
+    if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_NET)){ static const wchar_t* nm[3]={L"Off",L"Web lookup",L"AI assistant"}; SetWindowTextW(b,(std::wstring(L"Online: ")+nm[std::clamp(g_netMode,0,2)]).c_str()); InvalidateRect(b,nullptr,TRUE); }
 }
 enum { WM_APP_ANS=WM_APP+6 };
 static bool g_askBusy=false; static std::string g_lastScan, g_pendingQ; static int g_pendingWho=0;
 static std::string SogekingReport();
+
+// ---------------------------------------------------------------- Optional online helper (OFF unless the owner turns it on)
+// Only the question leaves this PC, with names, drive paths, IPs, e-mails and secrets removed first. Web lookup asks Wikipedia (no account);
+// the AI assistant uses the owner's own API key, kept encrypted for this Windows account (DPAPI) and never shown again.
+enum { WM_APP_NET=WM_APP+7 };
+static std::string HexEnc(const BYTE* d,size_t n){ static const char* k="0123456789abcdef"; std::string o; for(size_t i=0;i<n;i++){ o+=k[d[i]>>4]; o+=k[d[i]&15]; } return o; }
+static bool HexDec(const std::string& t,std::vector<BYTE>& v){ v.clear(); if(t.size()%2) return false; auto nib=[](char c)->int{ return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1; }; for(size_t i=0;i<t.size();i+=2){ int a=nib(t[i]),b=nib(t[i+1]); if(a<0||b<0) return false; v.push_back((BYTE)(a*16+b)); } return true; }
+static bool KeyStore(const std::string& key){ DATA_BLOB in; in.cbData=(DWORD)key.size(); in.pbData=(BYTE*)key.data(); DATA_BLOB out{}; if(!CryptProtectData(&in,L"Poneglyph API key",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out)) return false; g_keyEnc=HexEnc(out.pbData,out.cbData); LocalFree(out.pbData); return true; }
+static bool KeyLoad(std::string& key){ std::vector<BYTE> v; if(g_keyEnc.empty()||!HexDec(g_keyEnc,v)||v.empty()) return false; DATA_BLOB in; in.cbData=(DWORD)v.size(); in.pbData=v.data(); DATA_BLOB out{}; if(!CryptUnprotectData(&in,nullptr,nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out)) return false; key.assign((const char*)out.pbData,out.cbData); LocalFree(out.pbData); return !key.empty(); }
+static std::wstring UrlEnc(const std::string& s0){ std::wstring o; for(unsigned char c:s0){ if((c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='-'||c=='_'||c=='.'||c=='~') o+=(wchar_t)c; else { wchar_t b[8]; swprintf(b,8,L"%%%02X",(unsigned)c); o+=b; } } return o; }
+static std::string JsonEsc(const std::string& s0){ std::string o; for(unsigned char c:s0){ if(c=='"') o+="\\\""; else if(c=='\\') o+="\\\\"; else if(c=='\n') o+="\\n"; else if(c=='\r') o+="\\r"; else if(c=='\t') o+="\\t"; else if(c<0x20){ char b[8]; snprintf(b,sizeof b,"\\u%04x",(unsigned)c); o+=b; } else o+=(char)c; } return o; }
+static void Utf8Add(std::string& o,unsigned cp){ if(cp<0x80) o+=(char)cp; else if(cp<0x800){ o+=(char)(0xC0|(cp>>6)); o+=(char)(0x80|(cp&63)); } else if(cp<0x10000){ o+=(char)(0xE0|(cp>>12)); o+=(char)(0x80|((cp>>6)&63)); o+=(char)(0x80|(cp&63)); } else { o+=(char)(0xF0|(cp>>18)); o+=(char)(0x80|((cp>>12)&63)); o+=(char)(0x80|((cp>>6)&63)); o+=(char)(0x80|(cp&63)); } }
+static bool JsonGet(const std::string& j,const char* key,std::string& out,size_t from=0){
+    std::string pat=std::string("\"")+key+"\""; size_t p=j.find(pat,from);
+    while(p!=std::string::npos){ size_t q=p+pat.size(); while(q<j.size()&&(j[q]==' '||j[q]==':')) q++;
+        if(q<j.size()&&j[q]=='"'){ out.clear(); for(size_t i=q+1;i<j.size();i++){ char c=j[i]; if(c=='"') return true; if(c!='\\'){ out+=c; continue; } if(++i>=j.size()) break; char d=j[i];
+                if(d=='n') out+='\n'; else if(d=='t') out+='\t'; else if(d=='r'){} else if(d=='b'||d=='f') out+=' '; else if(d=='u'&&i+4<j.size()){ unsigned cp=(unsigned)strtoul(j.substr(i+1,4).c_str(),nullptr,16); i+=4;
+                    if(cp>=0xD800&&cp<0xDC00&&i+6<j.size()&&j[i+1]=='\\'&&j[i+2]=='u'){ unsigned lo=(unsigned)strtoul(j.substr(i+3,4).c_str(),nullptr,16); if(lo>=0xDC00&&lo<0xE000){ cp=0x10000+((cp-0xD800)<<10)+(lo-0xDC00); i+=6; } } Utf8Add(out,cp); } else out+=d; } return false; }
+        p=j.find(pat,p+1); }
+    return false; }
+static bool HttpsCall(const wchar_t* host,const std::wstring& path,bool post,const std::wstring& headers,const std::string& body,std::string& resp,DWORD& status,std::string& err){
+    resp.clear(); status=0; HINTERNET s0=WinHttpOpen(L"Poneglyph/1.0",WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0); if(!s0){ err="Windows networking could not start."; return false; }
+    WinHttpSetTimeouts(s0,8000,8000,15000,45000); HINTERNET c=WinHttpConnect(s0,host,INTERNET_DEFAULT_HTTPS_PORT,0);
+    HINTERNET r=c?WinHttpOpenRequest(c,post?L"POST":L"GET",path.c_str(),nullptr,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,WINHTTP_FLAG_SECURE):nullptr; bool ok=false;
+    if(r){ BOOL sent=WinHttpSendRequest(r,headers.empty()?WINHTTP_NO_ADDITIONAL_HEADERS:headers.c_str(),headers.empty()?0:(DWORD)-1L,post?(LPVOID)body.data():WINHTTP_NO_REQUEST_DATA,post?(DWORD)body.size():0,post?(DWORD)body.size():0,0);
+        if(sent&&WinHttpReceiveResponse(r,nullptr)){ DWORD sz=sizeof status; WinHttpQueryHeaders(r,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,WINHTTP_HEADER_NAME_BY_INDEX,&status,&sz,WINHTTP_NO_HEADER_INDEX);
+            for(;;){ DWORD av=0; if(!WinHttpQueryDataAvailable(r,&av)||!av) break; std::string buf(av,'\0'); DWORD got=0; if(!WinHttpReadData(r,&buf[0],av,&got)||!got) break; resp.append(buf,0,got); if(resp.size()>400000) break; } ok=true; }
+        else err="Could not reach the internet (Windows error "+std::to_string((unsigned long)GetLastError())+"). Check your connection or firewall."; }
+    else err="Could not open the connection.";
+    if(r) WinHttpCloseHandle(r); if(c) WinHttpCloseHandle(c); WinHttpCloseHandle(s0); return ok; }
+static std::vector<std::string> NetNames(){ std::vector<std::string> v; for(const char* k:{"USERNAME","COMPUTERNAME"}){ char b[256]={0}; if(GetEnvironmentVariableA(k,b,255)&&b[0]) v.push_back(b); } return v; }
+static void NetAsk(const std::string& q,int who){
+    int mode=g_netMode; std::string key; if(mode==2&&!KeyLoad(key)){ LoungeAppend("The AI assistant needs your API key. Type:  setkey: <your key>  (it is stored encrypted and never shown again). Or choose Online: Web lookup.\n\n"); return; }
+    g_netBusy=true; SetStatus("Asking online...",true); g_onlineQ=pg::sanitizeText(q,NetNames()); g_onlineA.clear();
+    g_netLabel=std::string(who==1?"Sogeking":who==2?"Poneglyph and Sogeking":"Poneglyph")+(mode==2?" (online AI): ":" (online, Wikipedia): ");
+    std::string clean=g_onlineQ, model=g_netModel, game; if(haveExe()){ game=curGame()->displayName; } HWND hw=g_hwnd;
+    std::thread([mode,key,clean,model,game,who,hw]() mutable {
+        std::string reply, err, resp; DWORD st=0; bool ok=false;
+        if(mode==1){ std::wstring path=L"/w/api.php?action=query&format=json&prop=extracts&exintro=1&explaintext=1&exsentences=4&redirects=1&generator=search&gsrlimit=1&gsrsearch="+UrlEnc(clean);
+            if(HttpsCall(L"en.wikipedia.org",path,false,L"",std::string(),resp,st,err)){ std::string ex,title; if(st==200&&JsonGet(resp,"extract",ex)&&!ex.empty()){ JsonGet(resp,"title",title); reply=ex+"\n(Source: Wikipedia - "+title+")"; ok=true; } else err=st==200?"Wikipedia had nothing about that. Try different words, or teach me: teach: question => answer":"Wikipedia answered with error "+std::to_string((unsigned long)st)+"."; } }
+        else { std::string sys=std::string("You are the ")+(who==1?"Sogeking":"Poneglyph")+" voice inside Poneglyph, a Windows mod loader for the PC versions of FINAL FANTASY XIII, XIII-2 and LIGHTNING RETURNS. "+(who==1?"Sogeking is a read-only helper: he observes and suggests, and never changes anything. ":"Poneglyph is the manager that installs the engine, add-ons, the 4 GB flag and backups. ")+"Answer in plain words, in about 150 words or fewer, without tables. You cannot see the user's PC or files; say so if asked. Never ask for passwords or keys. If you are not sure, say so."+(game.empty()?std::string():std::string(" The user has chosen the game: ")+game+".");
+            std::string body="{\"model\":\""+JsonEsc(model)+"\",\"max_tokens\":700,\"system\":\""+JsonEsc(sys)+"\",\"messages\":[{\"role\":\"user\",\"content\":\""+JsonEsc(clean)+"\"}]}";
+            std::wstring hd=L"content-type: application/json\r\nanthropic-version: 2023-06-01\r\nx-api-key: "+std::wstring(key.begin(),key.end())+L"\r\n";
+            if(HttpsCall(L"api.anthropic.com",L"/v1/messages",true,hd,body,resp,st,err)){ std::string t; if(st==200&&JsonGet(resp,"text",t,resp.find("\"content\""))&&!t.empty()){ reply=t; ok=true; }
+                else { std::string em; JsonGet(resp,"message",em); err=st==401||st==403?"The service rejected the API key. Type  setkey: <key>  to replace it.":st==429?"The service says too many requests or no credit left. Try again later.":"The service answered with error "+std::to_string((unsigned long)st)+(em.empty()?std::string("."):": "+em); } } }
+        std::fill(key.begin(),key.end(),'\0');
+        PostMessageW(hw,WM_APP_NET,ok?1:0,(LPARAM)new std::string(ok?reply:err)); }).detach();
+}
 static std::string LoungeContext(bool scanFresh){
     std::string c; if(haveExe()){ auto pp=curPaths(); c="game="; c+=curGame()->displayName; c+="\nexe="+pathToUtf8(g_prof[g_cur].exe)+"\nconfig="+pathToUtf8(pp.config)+"\ngamedir="+pathToUtf8(pp.gameDir)+"\n"; }
     if(scanFresh) c+="scanfresh=1\n"; if(!g_lastScan.empty()) c+="---SCAN---\n"+g_lastScan; return c; }
@@ -392,15 +449,25 @@ static void LoungeAsk(const std::string& q,int who,bool scanFresh){
     g_askBusy=true; g_pendingQ=q; g_pendingWho=who; SetStatus("Thinking...");
     std::string ctx=LoungeContext(scanFresh), dir=pathToUtf8(appDataDir()/"Brain"); int learn=g_loungeLearn?1:0; HWND hw=g_hwnd;
     std::thread([q,who,ctx,dir,learn,hw](){ std::vector<char> out(32768); int ns=0; int n=pgbrain_chat(q.c_str(),who,ctx.c_str(),dir.c_str(),learn,out.data(),(int)out.size(),&ns);
-        std::string* r=new std::string(n>0?std::string(out.data(),(size_t)n):std::string()); PostMessageW(hw,WM_APP_ANS,(WPARAM)(ns?1:0),(LPARAM)r); }).detach();
+        std::string* r=new std::string(n>0?std::string(out.data(),(size_t)n):std::string()); PostMessageW(hw,WM_APP_ANS,(WPARAM)ns,(LPARAM)r); }).detach();
 }
 static void LoungeSend(){
-    if(!g_loungeEdit) return; if(g_askBusy){ SetStatus("Still answering your last question..."); return; }
+    if(!g_loungeEdit) return; if(g_askBusy||g_netBusy){ SetStatus("Still answering your last question..."); return; }
     wchar_t wb[2048]={0}; GetWindowTextW(g_loungeEdit,wb,2047); std::string q=U(std::wstring(wb));
     while(!q.empty()&&(q.back()==' '||q.back()=='\r'||q.back()=='\n')) q.pop_back(); size_t a=q.find_first_not_of(' '); if(a==std::string::npos) return; q=q.substr(a);
-    SetWindowTextW(g_loungeEdit,L""); static const char* who[3]={"Poneglyph","Sogeking","Poneglyph and Sogeking"};
-    LoungeAppend(std::string("You (to ")+who[std::clamp(g_loungeWho,0,2)]+"): "+q+"\n");
-    LoungeAsk(q,std::clamp(g_loungeWho,0,2),false);
+    SetWindowTextW(g_loungeEdit,L""); static const char* who[3]={"Poneglyph","Sogeking","Poneglyph and Sogeking"}; int w=std::clamp(g_loungeWho,0,2); std::string low=pg::toLower(q);
+    // API key commands: the key is never written into the chat
+    for(const char* pre:{"setkey:","set key:","setkey ","set key "}) if(low.compare(0,strlen(pre),pre)==0){ std::string k=q.substr(strlen(pre)); size_t f=k.find_first_not_of(" \t"); k=f==std::string::npos?std::string():k.substr(f); while(!k.empty()&&(k.back()==' '||k.back()=='\r'||k.back()=='\n')) k.pop_back();
+        bool okc=k.size()>=20&&k.size()<=300; for(char c:k) if(!((c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='-'||c=='_')) okc=false;
+        LoungeAppend("You: setkey: (hidden)\n"); if(!okc){ LoungeAppend("That does not look like an API key (letters, digits, - and _ only, 20 to 300 characters). Nothing was saved.\n\n"); return; }
+        if(KeyStore(k)){ SaveManagerSettings(); LoungeAppend("API key saved, encrypted for this Windows account. I will never show it again. Choose Online: AI assistant to use it. Type  clear key  to delete it.\n\n"); } else LoungeAppend("Windows could not encrypt the key, so nothing was saved.\n\n");
+        std::fill(k.begin(),k.end(),'\0'); return; }
+    if(low=="clear key"||low=="remove key"||low=="forget key"||low=="delete key"){ g_keyEnc.clear(); if(g_netMode==2) g_netMode=0; SaveManagerSettings(); RefreshLoungeButtons(); LoungeAppend("You: "+q+"\nThe API key was deleted.\n\n"); return; }
+    LoungeAppend(std::string("You (to ")+who[w]+"): "+q+"\n");
+    if(low=="keep that"||low=="save that"||low=="keep this"||low=="remember that answer"){ if(g_onlineA.empty()){ LoungeAppend("There is no online answer to keep right now.\n\n"); return; } std::string a2=g_onlineA; if(a2.size()>1200) a2.resize(1200); std::string tq=g_onlineQ; g_onlineA.clear(); LoungeAsk("teach: "+tq+" => "+a2,w,false); return; }
+    if(low.compare(0,7,"online:")==0){ std::string oq=q.substr(7); size_t f=oq.find_first_not_of(' '); oq=f==std::string::npos?std::string():oq.substr(f); if(oq.empty()) { LoungeAppend("Write your question after  online:\n\n"); return; }
+        if(g_netMode==0){ LoungeAppend("The online helper is Off. Press the Online button to turn it on (Web lookup or AI assistant).\n\n"); return; } NetAsk(oq,w); return; }
+    LoungeAsk(q,w,false);
 }
 static void LoungeTrain(){
     if(g_brainBusy){ Msg("Training is already running","Please wait until it finishes."); return; }
@@ -416,7 +483,9 @@ static void LoungeTrain(){
         PostMessageW(hw,WM_APP_BRAIN,0,(LPARAM)new std::string(m)); }).detach();
 }
 static LRESULT CALLBACK LoungeEditProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
-    if(m==WM_CHAR&&w==VK_RETURN){ PostMessageW(g_hwnd,WM_COMMAND,MAKEWPARAM(B_LOUNGE_SEND,BN_CLICKED),0); return 0; }
+    if(m==WM_GETDLGCODE){ LRESULT r=DefSubclassProc(h,m,w,l); MSG* ms=(MSG*)l; if(ms&&(ms->message==WM_KEYDOWN||ms->message==WM_CHAR||ms->message==WM_KEYUP)&&ms->wParam==VK_RETURN) r|=DLGC_WANTMESSAGE; return r; }   // without this the dialog manager eats Enter before the box sees it
+    if(m==WM_KEYDOWN&&w==VK_RETURN){ if(!(GetKeyState(VK_SHIFT)&0x8000)) PostMessageW(g_hwnd,WM_COMMAND,MAKEWPARAM(B_LOUNGE_SEND,BN_CLICKED),0); return 0; }
+    if((m==WM_CHAR||m==WM_KEYUP)&&w==VK_RETURN) return 0;
     return DefSubclassProc(h,m,w,l);
 }
 static void SaveGraphicsTweaks(){
@@ -961,6 +1030,7 @@ static void OpenDropdown(int id){
     case O_MAPSIZE: d.items={L"Game default",L"Adjustable (coming soon)"}; d.sel=0; break;
     case O_LOUNGE_WHO: d.items={L"Poneglyph",L"Sogeking",L"Both"}; d.sel=g_loungeWho; break;
     case O_LOUNGE_LEARN: d.items={L"Off",L"On (I confirm)"}; d.sel=g_loungeLearn?1:0; break;
+    case O_LOUNGE_NET: d.items={L"Off",L"Web lookup (Wikipedia)",L"AI assistant (my API key)"}; d.sel=g_netMode; break;
     case O_PLAYHZ: { d.items.push_back(L"Game default (no change)"); g_hzList.clear(); DEVMODEW cur{}; cur.dmSize=sizeof cur;
             if(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&cur)){ DEVMODEW dm{}; dm.dmSize=sizeof dm;
                 for(DWORD mi=0;EnumDisplaySettingsW(nullptr,mi,&dm);mi++){ if(dm.dmPelsWidth!=cur.dmPelsWidth||dm.dmPelsHeight!=cur.dmPelsHeight||dm.dmBitsPerPel!=cur.dmBitsPerPel||dm.dmDisplayFrequency<24) continue; int f=(int)dm.dmDisplayFrequency; if(std::find(g_hzList.begin(),g_hzList.end(),f)==g_hzList.end()) g_hzList.push_back(f); } }
@@ -996,6 +1066,8 @@ static void OnDropdownPick(int id,int i){
         else { if(id==O_ANISO) g_anisoIdx=i; else if(id==O_MIPBIAS) g_mipIdx=i; else if(id==O_VSYNC) g_vsyncIdx=i; else g_capIdx=i; SaveGraphicsTweaks(); }
         RefreshOptionButtons(); ShowOptionsText(); SetStatus("Saved. It applies the next time you press Play."); break;
     case O_LOUNGE_WHO: g_loungeWho=std::clamp(i,0,2); SaveManagerSettings(); RefreshLoungeButtons(); break;
+    case O_LOUNGE_NET: g_netMode=std::clamp(i,0,2); SaveManagerSettings(); RefreshLoungeButtons();
+        LoungeAppend(g_netMode==0?"Online helper: Off. Nothing is sent over the internet.\n\n":g_netMode==1?"Online helper: Web lookup is ON. When I do not know something, I send only your question (names, drive paths, IP addresses, e-mails and secrets removed) to Wikipedia and show what it says. You can also type  online: <question>  to ask it directly. Turn it Off any time.\n\n":std::string("Online helper: AI assistant is ON. When I do not know something, I send only your question (private details removed) to the AI service using your own API key; usage is billed to your account. ")+(g_keyEnc.empty()?"You have not saved a key yet. Type  setkey: <your key>  (it is stored encrypted and never shown again).\n\n":"Your saved key will be used. Type  clear key  to delete it.\n\n")); break;
     case O_LOUNGE_LEARN: g_loungeLearn=(i==1); SaveManagerSettings(); RefreshLoungeButtons(); LoungeAppend(g_loungeLearn?"Learning is ON: verified questions and answers are kept (with names, paths and secrets removed) so the Brain can learn from them. Nothing is sent anywhere.\n\n":"Learning is OFF: nothing from this chat is kept.\n\n"); break;
     case O_PLAYHZ: if(!haveExe()){ Msg("Choose the game first","Select this game first (Home, Find My Game)."); break; } g_playHz=(i>=1&&i<=(int)g_hzList.size())?g_hzList[(size_t)i-1]:0; SaveDisplayTweaks(); RefreshOptionButtons(); ShowOptionsText(); SetStatus(g_playHz?("Saved. While you play, Poneglyph switches your screen to "+std::to_string(g_playHz)+" Hz and puts it back when the game closes."):"Saved. Your screen refresh rate is left alone."); break;
     case O_MAPSIZE: if(i==1) Msg("Map size (coming soon)","An adjustable map size for Final Fantasy XIII and Final Fantasy XIII-2 is planned. It is not active yet."); break;
@@ -1068,6 +1140,7 @@ static void PaintCaption(HDC dc,const RECT& rc){
 }
 // ---- hover tracking for every custom button (nav items, tabs, buttons): the text lights up in the theme colour
 static LRESULT CALLBACK BtnProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
+    if(m==WM_ERASEBKGND) return 1;   // the button paints its whole face itself: never let Windows flash its own background first
     if(m==WM_MOUSEMOVE){ int id=GetDlgCtrlID(h); if(g_hover!=id){ int old=g_hover; g_hover=id; FadeKick(old,id); TRACKMOUSEEVENT t{sizeof t,TME_LEAVE,h,0}; TrackMouseEvent(&t); InvalidateRect(h,nullptr,FALSE); { RECT cr; GetClientRect(g_hwnd,&cr); RECT ib={S(10),cr.bottom-S(134),S(206),cr.bottom-S(10)}; InvalidateRect(g_hwnd,&ib,FALSE); } if(old){ if(HWND oh=GetDlgItem(g_hwnd,old)) InvalidateRect(oh,nullptr,FALSE); } } }
     else if(m==WM_MOUSELEAVE){ int id=GetDlgCtrlID(h); if(g_hover==id){ g_hover=0; FadeKick(id,0); } InvalidateRect(h,nullptr,FALSE); { RECT cr; GetClientRect(g_hwnd,&cr); RECT ib={S(10),cr.bottom-S(134),S(206),cr.bottom-S(10)}; InvalidateRect(g_hwnd,&ib,FALSE); } }
     else if(m==WM_NCDESTROY) RemoveWindowSubclass(h,BtnProc,2);
@@ -1076,7 +1149,7 @@ static LRESULT CALLBACK BtnProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_P
 static bool IsDropdownId(int id){
     switch(id){ case C_RENDERER: case C_RES: case C_MSAA: case C_SHADOW: case C_SUMMARY: case C_LOGLEVEL: case C_THEME: case C_FONT: case C_FSIZE:
     case O_FULLSCREEN: case O_VOICEJP: case O_DECIDE: case O_FPS: case O_ANISO: case O_VSYNC: case O_FPSCAP: case O_MAPSIZE: case O_DISPMODE: case O_MONITOR: case O_REFRESH: case O_TRIPLE: case O_MIPBIAS: case O_PLAYHZ:
-    case T_ENABLED: case T_LOADADDONS: case T_FRAMESTATS: case T_BOLD: case T_WELCOME: case T_TRAY: case T_EXPLAIN: case H_VOICE: case O_LOUNGE_WHO: case O_LOUNGE_LEARN: return true; }
+    case T_ENABLED: case T_LOADADDONS: case T_FRAMESTATS: case T_BOLD: case T_WELCOME: case T_TRAY: case T_EXPLAIN: case H_VOICE: case O_LOUNGE_WHO: case O_LOUNGE_LEARN: case O_LOUNGE_NET: return true; }
     return false; }
 static void DrawOwner(DRAWITEMSTRUCT* d){
     int id=(int)d->CtlID; HDC dc=d->hDC; RECT r=d->rcItem; if(id==ID_MEMCARD){ DrawMemCard(d); return; } if(id==ID_HERO){ DrawHero(d); return; }
@@ -1216,13 +1289,15 @@ static void ApplyTheme(){
 }
 static void ShowPage(int p){
     if(g_page==PG_LOUNGE&&p!=PG_LOUNGE) BrainUnload();
+    bool wasVis=IsWindowVisible(g_hwnd)!=0; if(wasVis) SendMessageW(g_hwnd,WM_SETREDRAW,FALSE,0);   // change everything while drawing is paused, then show the finished page in one go (no white flashes)
     g_page=p; if(g_loungeEdit) ShowWindow(g_loungeEdit,p==PG_LOUNGE?SW_SHOW:SW_HIDE); if(g_loungeSend) ShowWindow(g_loungeSend,p==PG_LOUNGE?SW_SHOW:SW_HIDE); for(int i=0;i<PG_COUNT;i++){ int sh=i==p?SW_SHOW:SW_HIDE; for(HWND b:g_pages[i].buttons) ShowWindow(b,sh); if(g_pages[i].main) ShowWindow(g_pages[i].main,sh); if(g_pages[i].second) ShowWindow(g_pages[i].second,sh); if(g_pages[i].card) ShowWindow(g_pages[i].card,sh); }
     switch(p){ case PG_HOME: LoadOptionsFromProfile(); RefreshHome(); break; case PG_ADDONS: if(haveExe()&&g_scan.empty()) DoScan(); else FillAddonList(); UpdateAddonDetails(); break;
       case PG_PERF: if(!g_mon.on) SetMain(PG_PERF,"PERFORMANCE\n\nThis page watches how hard the game works your computer. It does this from OUTSIDE the game, once per second, and never touches the game.\n\n  Start Monitoring - begin watching (then play).\n  View Report - a summary you can send to whoever is helping you.\n  Export CSV - saves the numbers to a file.\n"); break;
       case PG_MEM: LaaCheck(); break; case PG_OPTIONS: LoadOptionsFromProfile(); ShowOptionsText(); break; case PG_BACKUPS: FillBackups(); break;
       case PG_SETTINGS: LoadSettingsFromProfile(); SetMain(PG_SETTINGS,"SETTINGS\n\nLook settings (theme, font, size, bold, welcome note) are for Poneglyph itself. The other settings are stored for each game in that game's .Poneglyph folder and apply the next time the game starts.\n\n  Poneglyph engine OFF - Poneglyph only passes the game's graphics straight to Windows. Nothing else runs.\n  Load add-ons OFF - no mods (.asi/.dll) are loaded.\n  Frame statistics - a tiny recorder writes one summary line every few seconds. OFF by default; there is no per-frame logging.\n  Hide in tray while playing - after you press Play, Poneglyph hides in the tray and uses no CPU, then shows itself again when the game ends. OFF by default.\n  Explain how the game ended - after the game closes, Poneglyph says in plain words how it ended and what Windows recorded. It never polls or samples while you play.\n\nPress Save Settings to keep your changes."); break;
-      case PG_HELP: SetMain(PG_HELP,kHelpText); break; case PG_SOGEKING: SetMain(PG_SOGEKING,SogekingHome()); break; case PG_LOUNGE: RefreshLoungeButtons(); SetMain(PG_LOUNGE,LoungeIntro()+g_loungeText); if(g_loungeEdit) SetFocus(g_loungeEdit); break; default: break; }
-    for(int i=0;i<PG_COUNT;i++) if(HWND n=GetDlgItem(g_hwnd,ID_NAV+i)) InvalidateRect(n,nullptr,TRUE); InvalidateRect(g_hwnd,nullptr,FALSE);
+      case PG_HELP: SetMain(PG_HELP,kHelpText); break; case PG_SOGEKING: SetMain(PG_SOGEKING,SogekingHome()); break; case PG_LOUNGE: RefreshLoungeButtons(); SetMain(PG_LOUNGE,LoungeIntro()+g_loungeText); LoungeScrollEnd(); if(g_loungeEdit) SetFocus(g_loungeEdit); break; default: break; }
+    if(wasVis) SendMessageW(g_hwnd,WM_SETREDRAW,TRUE,0);
+    for(int i=0;i<PG_COUNT;i++) if(HWND n=GetDlgItem(g_hwnd,ID_NAV+i)) InvalidateRect(n,nullptr,FALSE); RedrawWindow(g_hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_NOERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
 }
 static void Layout(){
     if(!g_hwnd) return; RECT rc; GetClientRect(g_hwnd,&rc); int tb=TB(), sw=S(216), sh=S(30), pad=S(18), tabBar=S(62);
@@ -1231,9 +1306,9 @@ static void Layout(){
     int tabsX=sw+pad, gapT=S(10), tabW=(rc.right-tabsX-pad-2*gapT)/3, tabH=S(40); for(int i=0;i<3;i++) SetWindowPos(GetDlgItem(g_hwnd,ID_PROFILE+i),nullptr,tabsX+i*(tabW+gapT),tb+(tabBar-tabH)/2,tabW,tabH,SWP_NOZORDER);
     SetWindowPos(g_status,nullptr,sw+pad,rc.bottom-sh,rc.right-sw-pad-S(190),sh,SWP_NOZORDER); SetWindowPos(g_progress,nullptr,rc.right-S(180),rc.bottom-sh+S(8),S(164),S(14),SWP_NOZORDER);
     RECT c={sw+pad,tb+tabBar+pad,rc.right-pad,rc.bottom-sh-S(6)}; int gap=S(10), bh=S(40);
-    for(int i=0;i<PG_COUNT;i++){ auto& pg=g_pages[i]; bool cols3=(i==PG_HOME||i==PG_OPTIONS||i==PG_SETTINGS); int bw=cols3?(c.right-c.left-2*gap)/3:S(236); int x=c.left,yy=c.top,col=0; int bh2=(i==PG_OPTIONS)?S(32):bh, gap2=(i==PG_OPTIONS)?S(6):gap;
+    for(int i=0;i<PG_COUNT;i++){ auto& pg=g_pages[i]; bool cols3=(i==PG_HOME||i==PG_OPTIONS||i==PG_SETTINGS); bool cols4=(i==PG_LOUNGE); int bw=cols3?(c.right-c.left-2*gap)/3:cols4?(c.right-c.left-3*gap)/4:S(236); int x=c.left,yy=c.top,col=0; int bh2=(i==PG_OPTIONS)?S(32):bh, gap2=(i==PG_OPTIONS)?S(6):gap;
         if(i==PG_HOME&&pg.card){ int hh=S(104); SetWindowPos(pg.card,nullptr,c.left,c.top,c.right-c.left,hh,SWP_NOZORDER); yy=c.top+hh+S(12); }
-        for(HWND b:pg.buttons){ int bid2=GetDlgCtrlID(b); if(bid2>=H_SEC1&&bid2<=H_SEC4){ if(col>0) yy+=bh2+gap2; x=c.left; col=0; SetWindowPos(b,nullptr,c.left,yy,c.right-c.left,S(22),SWP_NOZORDER); yy+=S(22)+S(4); continue; } if(cols3?(col==3):(x+bw>c.right&&x>c.left)){ x=c.left; yy+=bh2+gap2; col=0; } SetWindowPos(b,nullptr,x,yy,bw,bh2,SWP_NOZORDER); x+=bw+gap; col++; }
+        for(HWND b:pg.buttons){ int bid2=GetDlgCtrlID(b); if(bid2>=H_SEC1&&bid2<=H_SEC4){ if(col>0) yy+=bh2+gap2; x=c.left; col=0; SetWindowPos(b,nullptr,c.left,yy,c.right-c.left,S(22),SWP_NOZORDER); yy+=S(22)+S(4); continue; } if(cols3?(col==3):cols4?(col==4):(x+bw>c.right&&x>c.left)){ x=c.left; yy+=bh2+gap2; col=0; } SetWindowPos(b,nullptr,x,yy,bw,bh2,SWP_NOZORDER); x+=bw+gap; col++; }
         int top=yy+(pg.buttons.empty()?0:bh2+S(14)); int bottom=c.bottom;
         int inset=(i==PG_HOME)?0:S(4);
         if(i!=PG_HOME&&pg.card){ int ch=S(150); SetWindowPos(pg.card,nullptr,c.left+inset,top+inset,c.right-c.left-2*inset,ch-2*inset,SWP_NOZORDER); top+=ch+S(12); }
@@ -1263,7 +1338,7 @@ static void BuildUi(){
     MakeBtn(PG_SETTINGS,T_ENABLED,L"Poneglyph engine ON"); MakeBtn(PG_SETTINGS,T_LOADADDONS,L"Load add-ons"); MakeBtn(PG_SETTINGS,T_FRAMESTATS,L"Frame statistics (light)"); MakeBtn(PG_SETTINGS,T_BOLD,L"Bold text"); MakeBtn(PG_SETTINGS,T_WELCOME,L"Show welcome note"); MakeBtn(PG_SETTINGS,T_TRAY,L"Hide in tray while playing"); MakeBtn(PG_SETTINGS,T_EXPLAIN,L"Explain how the game ended");
     MakeBtn(PG_SETTINGS,C_THEME,L"Theme"); MakeBtn(PG_SETTINGS,C_FONT,L"Font"); MakeBtn(PG_SETTINGS,C_FSIZE,L"Text size"); MakeBtn(PG_SETTINGS,C_SUMMARY,L"Summary every 10 s"); MakeBtn(PG_SETTINGS,C_LOGLEVEL,L"Log detail: Normal"); MakeBtn(PG_SETTINGS,B_SAVE_SETTINGS,L"Save Settings"); g_pages[PG_SETTINGS].main=MakeRich(ID_EDIT+5);
     MakeBtn(PG_HELP,B_README,L"Open Read_Me"); MakeBtn(PG_HELP,B_OPEN_LOGS,L"Open Logs Folder"); MakeBtn(PG_HELP,B_SUPPORT,L"Create Support Report"); g_pages[PG_HELP].main=MakeRich(ID_EDIT+6); MakeBtn(PG_SOGEKING,B_SOG_SCAN,L"Run Sogeking scan"); g_pages[PG_SOGEKING].main=MakeRich(ID_EDIT+8);
-    MakeBtn(PG_LOUNGE,O_LOUNGE_WHO,L"Talk to: Poneglyph"); MakeBtn(PG_LOUNGE,O_LOUNGE_LEARN,L"Learning from my chats: Off"); MakeBtn(PG_LOUNGE,B_LOUNGE_TRAIN,L"Train Brain Now"); g_pages[PG_LOUNGE].main=MakeRich(ID_EDIT+9);
+    MakeBtn(PG_LOUNGE,O_LOUNGE_WHO,L"Talk to: Poneglyph"); MakeBtn(PG_LOUNGE,O_LOUNGE_LEARN,L"Learning: Off"); MakeBtn(PG_LOUNGE,O_LOUNGE_NET,L"Online: Off"); MakeBtn(PG_LOUNGE,B_LOUNGE_TRAIN,L"Train Brain Now"); g_pages[PG_LOUNGE].main=MakeRich(ID_EDIT+9);
     g_loungeEdit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_TABSTOP|ES_AUTOHSCROLL,0,0,10,10,g_hwnd,(HMENU)(INT_PTR)(ID_EDIT+10),g_inst,nullptr); SendMessageW(g_loungeEdit,WM_SETFONT,(WPARAM)g_fBody,TRUE); SetWindowSubclass(g_loungeEdit,LoungeEditProc,3,0);
     g_loungeSend=CreateWindowExW(0,L"BUTTON",L"Send",WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,0,0,10,10,g_hwnd,(HMENU)(INT_PTR)B_LOUNGE_SEND,g_inst,nullptr); SetWindowSubclass(g_loungeSend,BtnProc,2,0);
     for(int i=0;i<PG_COUNT;i++){ for(HWND b:g_pages[i].buttons) ShowWindow(b,SW_HIDE); if(g_pages[i].main) ShowWindow(g_pages[i].main,SW_HIDE); if(g_pages[i].second) ShowWindow(g_pages[i].second,SW_HIDE); if(g_pages[i].card) ShowWindow(g_pages[i].card,SW_HIDE); }
@@ -1391,7 +1466,12 @@ static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_APP_BRAIN: { g_brainBusy=false; std::string* r=(std::string*)l; std::string m=r?*r:std::string("Training stopped."); delete r; LoungeAppend(m+"\n\n"); if(g_page!=PG_LOUNGE) BrainUnload(); return 0; }
     case WM_APP_ANS: { std::string* r=(std::string*)l; std::string t=r?*r:std::string(); delete r; g_askBusy=false; SetStatus("Ready");
         if(w==1){ LoungeAppend("Sogeking is looking over your PC (read-only)...\n"); g_lastScan=SogekingReport(); LoungeAsk(g_pendingQ,g_pendingWho,true); return 0; }
+        if(w==2&&g_netMode>0){ LoungeAppend("(I do not know that offline, so I am asking online...)\n"); NetAsk(g_pendingQ,g_pendingWho); return 0; }
+        if(w==2) t+="\n(Tip: the Online button can let me look things up on the internet. It is Off now.)";
         LoungeAppend((t.empty()?std::string("I have no answer for that."):t)+"\n\n"); return 0; }
+    case WM_APP_NET: { std::string* r=(std::string*)l; std::string t=r?*r:std::string(); delete r; g_netBusy=false; SetStatus("Ready");
+        if(w==1){ g_onlineA=t; LoungeAppend(g_netLabel+t+"\n(This answer came from the internet and may be wrong. Say \"keep that\" if you want me to remember it.)\n\n"); }
+        else LoungeAppend("The online lookup did not work: "+t+"\n\n"); return 0; }
     case WM_APP_GAMEEXIT: OnGameExit(); return 0;
     case WM_APP_TRAY: if(l==WM_LBUTTONUP||l==WM_RBUTTONUP||l==WM_LBUTTONDBLCLK) TrayShow(); return 0;
     case WM_APP_DONE: { auto* d=(std::function<void()>*)l; g_busy=false; SetStatus("Ready"); if(*d) (*d)(); delete d; return 0; }
@@ -1410,7 +1490,7 @@ int WINAPI wWinMain(HINSTANCE hi,HINSTANCE,LPWSTR,int show){
     WNDCLASSEXW hv{sizeof hv}; hv.lpfnWndProc=HomeViewProc; hv.hInstance=hi; hv.hCursor=LoadCursorW(nullptr,IDC_ARROW); hv.lpszClassName=L"PGHomeView"; RegisterClassExW(&hv);
     WNDCLASSEXW dd{sizeof dd}; dd.lpfnWndProc=DDProc; dd.hInstance=hi; dd.hCursor=LoadCursorW(nullptr,IDC_HAND); dd.lpszClassName=L"PGDropdown"; dd.style=CS_DROPSHADOW; RegisterClassExW(&dd);
     WNDCLASSEXW wl{sizeof wl}; wl.lpfnWndProc=WelcomeProc; wl.hInstance=hi; wl.hCursor=LoadCursorW(nullptr,IDC_ARROW); wl.lpszClassName=L"PGWelcome"; RegisterClassExW(&wl);
-    HWND h=CreateWindowExW(0,wc.lpszClassName,L"Poneglyph Mod Loader",WS_OVERLAPPED|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,1320,820,nullptr,nullptr,hi,nullptr); if(!h) return 1;
+    HWND h=CreateWindowExW(WS_EX_COMPOSITED,wc.lpszClassName,L"Poneglyph Mod Loader",WS_OVERLAPPED|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,1320,820,nullptr,nullptr,hi,nullptr); if(!h) return 1;
     MARGINS mg{1,1,1,1}; DwmExtendFrameIntoClientArea(h,&mg); SetWindowPos(h,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER);
     ShowWindow(h,show); UpdateWindow(h); if(g_welcome) ShowWelcome();
     MSG m; while(GetMessageW(&m,nullptr,0,0)>0){ if(!IsDialogMessageW(h,&m)){ TranslateMessage(&m); DispatchMessageW(&m); } } return (int)m.wParam;

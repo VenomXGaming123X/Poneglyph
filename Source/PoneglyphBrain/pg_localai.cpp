@@ -27,6 +27,7 @@ std::string localRequest(const ChatRequest& rq){
     if(!game.empty()) sys+=" The user has chosen the game: "+game+".";
     auto ps=retrieve(rq,4); std::string notes,support; int i=1; for(auto& p:ps){ notes+="["+std::to_string(i++)+"] "+p.title+": "+p.text+"\n"; support+=p.title+" "+p.text+"\n"; }
     if(who!=0&&!scan.empty()){ std::string sc=scan.size()>1500?scan.substr(0,1500)+"...":scan; notes+="["+std::to_string(i++)+"] Latest Sogeking scan of this PC: "+sc+"\n"; support+=sc+"\n"; }
+    { std::string pc=ctxGet(rq.context,"pc"); if(!pc.empty()){ notes+="["+std::to_string(i++)+"] This PC (scanned by the owner): "+pc+"\n"; support+=pc+"\n"; } }
     if(notes.empty()) notes="(no matching notes)\n";
     { std::lock_guard<std::mutex> lk(g_lm); g_support=support+" "+rq.prompt; }
     std::string msgs="{\"role\":\"system\",\"content\":\""+jesc(sys)+"\"}";

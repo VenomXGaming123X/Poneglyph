@@ -374,30 +374,46 @@ typedef int (*PFN_BrainTrain)(const char*,const char*,int,int,int,int,int,double
 enum { WM_APP_BRAIN=WM_APP+5 };
 static bool BrainLoad(){ return true; }     // the Brain is part of this program: nothing to find, nothing to load
 static void BrainUnload(){}
-static std::string LoungeIntro(){ return "DEVELOPERS LOUNGE\n\nAsk Poneglyph or Sogeking for exact, verified facts. Examples:\n  sha256 of \"C:\\Games\\Game\\game.exe\"\n  is \"C:\\Games\\Game\\game.exe\" 4gb large address aware?\n  ini value Renderer.Mode in \"C:\\Games\\Game\\.Poneglyph\\poneglyph.ini\"\n\nThe Brain is idle code inside Poneglyph: it uses no CPU and no memory until you ask it something or press Train. Nothing is learned unless you turn Learning on.\n\n"; }
-static void LoungeAppend(const std::string& t){ g_loungeText+=t; SetMain(PG_LOUNGE,LoungeIntro()+g_loungeText); }
+static std::string LoungeIntro(){ return "DEVELOPERS LOUNGE\n\nPoneglyph and Sogeking answer from real checks on your files, what is built into them, your own documents, and what you teach them. They never guess: when they do not know, they say so.\n\nTry:\n  what is sogeking\n  sha256 of my game\n  is my game 4gb large address aware?\n  ini value Renderer.Mode in my config\n  scan          (Sogeking looks at your PC, read-only)\n  my game keeps stuttering\n\nTeach them:\n  teach: question => answer\n  remember that ...\n  say good or wrong after an answer\n  forget that: ...\n  what have you learned?\n\nTrain Brain Now studies the .txt and .md documents next to Poneglyph.exe and in your Brain\\Notes folder, tidies the memory and runs a practice session of the small network. Nothing leaves your PC. Nothing is recorded from your chats unless Learning is On (teaching and good/wrong always work).\n\n"; }
+static void LoungeAppend(const std::string& t){ g_loungeText+=t; if(g_loungeText.size()>60000){ size_t cut=g_loungeText.find("\n\n",g_loungeText.size()-40000); g_loungeText.erase(0,cut==std::string::npos?g_loungeText.size()-40000:cut+2); }   // keep the chat short enough to stay fast
+    SetMain(PG_LOUNGE,LoungeIntro()+g_loungeText); }
 static void RefreshLoungeButtons(){
     static const wchar_t* who[3]={L"Poneglyph",L"Sogeking",L"Both"};
     if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_WHO)){ SetWindowTextW(b,(std::wstring(L"Talk to: ")+who[std::clamp(g_loungeWho,0,2)]).c_str()); InvalidateRect(b,nullptr,TRUE); }
     if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_LEARN)){ SetWindowTextW(b,(std::wstring(L"Learning from my chats: ")+(g_loungeLearn?L"On":L"Off")).c_str()); InvalidateRect(b,nullptr,TRUE); }
 }
+enum { WM_APP_ANS=WM_APP+6 };
+static bool g_askBusy=false; static std::string g_lastScan, g_pendingQ; static int g_pendingWho=0;
+static std::string SogekingReport();
+static std::string LoungeContext(bool scanFresh){
+    std::string c; if(haveExe()){ auto pp=curPaths(); c="game="; c+=curGame()->displayName; c+="\nexe="+pathToUtf8(g_prof[g_cur].exe)+"\nconfig="+pathToUtf8(pp.config)+"\ngamedir="+pathToUtf8(pp.gameDir)+"\n"; }
+    if(scanFresh) c+="scanfresh=1\n"; if(!g_lastScan.empty()) c+="---SCAN---\n"+g_lastScan; return c; }
+static void LoungeAsk(const std::string& q,int who,bool scanFresh){
+    g_askBusy=true; g_pendingQ=q; g_pendingWho=who; SetStatus("Thinking...");
+    std::string ctx=LoungeContext(scanFresh), dir=pathToUtf8(appDataDir()/"Brain"); int learn=g_loungeLearn?1:0; HWND hw=g_hwnd;
+    std::thread([q,who,ctx,dir,learn,hw](){ std::vector<char> out(32768); int ns=0; int n=pgbrain_chat(q.c_str(),who,ctx.c_str(),dir.c_str(),learn,out.data(),(int)out.size(),&ns);
+        std::string* r=new std::string(n>0?std::string(out.data(),(size_t)n):std::string()); PostMessageW(hw,WM_APP_ANS,(WPARAM)(ns?1:0),(LPARAM)r); }).detach();
+}
 static void LoungeSend(){
-    if(!g_loungeEdit) return; wchar_t wb[1024]={0}; GetWindowTextW(g_loungeEdit,wb,1023); std::string q=U(std::wstring(wb));
+    if(!g_loungeEdit) return; if(g_askBusy){ SetStatus("Still answering your last question..."); return; }
+    wchar_t wb[2048]={0}; GetWindowTextW(g_loungeEdit,wb,2047); std::string q=U(std::wstring(wb));
     while(!q.empty()&&(q.back()==' '||q.back()=='\r'||q.back()=='\n')) q.pop_back(); size_t a=q.find_first_not_of(' '); if(a==std::string::npos) return; q=q.substr(a);
     SetWindowTextW(g_loungeEdit,L""); static const char* who[3]={"Poneglyph","Sogeking","Poneglyph and Sogeking"};
     LoungeAppend(std::string("You (to ")+who[std::clamp(g_loungeWho,0,2)]+"): "+q+"\n");
-    std::vector<char> out(4096); int n=pgbrain_ask(q.c_str(),out.data(),(int)out.size()); std::string ans=(n>0)?std::string(out.data(),(size_t)n):std::string();
-    if(ans.empty()) ans="I only answer from verified checks right now: a file's SHA-256, a PE header (4 GB flag, architecture) or an ini value. Give me the full path of the file. I will not guess.";
-    LoungeAppend(std::string(who[std::clamp(g_loungeWho,0,2)])+": "+ans+"\n\n");
-    if(g_loungeLearn&&n>0){ std::string dir=pathToUtf8(appDataDir()/"Brain"); pgbrain_submit(q.c_str(),ans.c_str(),ans.c_str(),1,1,dir.c_str()); }
+    LoungeAsk(q,std::clamp(g_loungeWho,0,2),false);
 }
 static void LoungeTrain(){
     if(g_brainBusy){ Msg("Training is already running","Please wait until it finishes."); return; }
     if(g_running||g_mon.on){ Msg("A game is running","Brain training never runs while a game is open. Close the game first."); return; }
-    g_brainBusy=true; LoungeAppend("Training started in the background at low priority. You can keep using Poneglyph.\n\n");
-    std::string brainDir=pathToUtf8(appDataDir()/"Brain"), corpus=pathToUtf8(exeDir()); PFN_BrainTrain fn=&pgbrain_train; HWND hw=g_hwnd;
-    std::thread([fn,brainDir,corpus,hw](){ SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL); double loss=0; int code=fn(brainDir.c_str(),corpus.c_str(),300,0,0,0,1,&loss);
-        PostMessageW(hw,WM_APP_BRAIN,(WPARAM)(code+10),(LPARAM)(loss*1000.0)); }).detach();
+    g_brainBusy=true; LoungeAppend("Study and training started in the background at low priority. You can keep using Poneglyph.\n\n");
+    std::error_code ec; fs::create_directories(appDataDir()/"Brain"/"Notes",ec);
+    std::string brainDir=pathToUtf8(appDataDir()/"Brain"), docs=pathToUtf8(exeDir())+"|"+pathToUtf8(exeDir()/"Documentation")+"|"+pathToUtf8(exeDir()/"Docs")+"|"+pathToUtf8(appDataDir()/"Brain"/"Notes"), corpus=pathToUtf8(appDataDir()/"Brain"/"corpus"); HWND hw=g_hwnd;
+    std::thread([brainDir,docs,corpus,hw](){ SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+        std::vector<char> rep(4096); pgbrain_study(brainDir.c_str(),docs.c_str(),rep.data(),(int)rep.size()); std::string m=rep.data(); double loss=0; int code=pgbrain_train(brainDir.c_str(),corpus.c_str(),300,0,0,0,1,&loss); char b[64]; std::snprintf(b,sizeof b,"%.3f",loss);
+        m+="\n\nPractice session of the small network: ";
+        m+=code==1?std::string("it improved and a new checkpoint was saved (validation loss ")+b+").":code==0?"no improvement this time, so the previous best was kept (rolled back).":code==-2?"skipped, not enough text yet.":code==-1?"not allowed right now.":"stopped because of an error.";
+        m+="\nWhat changed for you: the passages I studied and the things you taught me are used in my very next answers. The practice network does not write answers yet, so I will not make things up.";
+        PostMessageW(hw,WM_APP_BRAIN,0,(LPARAM)new std::string(m)); }).detach();
 }
 static LRESULT CALLBACK LoungeEditProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
     if(m==WM_CHAR&&w==VK_RETURN){ PostMessageW(g_hwnd,WM_COMMAND,MAKEWPARAM(B_LOUNGE_SEND,BN_CLICKED),0); return 0; }
@@ -409,9 +425,9 @@ static void SaveGraphicsTweaks(){
     WriteDxvkConf(); }
 static std::string SogekingHome(){
     return "SOGEKING - YOUR HELPER\n\nSogeking looks things over and tells you what it sees. It only reads: it never changes a file, a setting or the game. Poneglyph and you decide what to do. It sleeps until you press 'Run Sogeking scan' and uses no CPU while you play.\n\nPress 'Run Sogeking scan' to begin.\n"; }
-static void SogekingScan(){
+static std::string SogekingReport(){
     std::string r="SOGEKING REPORT (read-only: nothing was changed)\n\n"; std::vector<std::string> tips;
-    if(!haveExe()){ SetMain(PG_SOGEKING,r+"No game is chosen yet. Go to Home, press Find My Game, then run the scan again.\n"); return; }
+    if(!haveExe()){ return r+"No game is chosen yet. Go to Home, press Find My Game, then run the scan again.\n"; }
     auto pp=curPaths(); IniFile c; c.load(pp.config); auto onoff=[](bool b){ return std::string(b?"ON":"OFF"); };
     r+=std::string("GAME\n  ")+curGame()->displayName+"\n  "+pathToUtf8(g_prof[g_cur].exe)+"\n\n";
     auto k=classifyD3D9(pp.gameDir/"d3d9.dll"); r+="GRAPHICS FILE IN THE GAME FOLDER\n  d3d9.dll: "+std::string(proxyKindText(k))+"\n\n";
@@ -436,7 +452,8 @@ static void SogekingScan(){
     if(gp>0) tips.push_back("Windows reset the graphics driver in the last day. Update the graphics driver and check temperatures.");
     if(!g_exitText.empty()) r+="\nLAST GAME END (since Poneglyph opened)\n"+g_exitText;
     r+="\nWHAT SOGEKING SUGGESTS (it only proposes; you and Poneglyph decide)\n"; if(tips.empty()) r+="  Nothing. No problems were found by the checks that can be measured.\n"; else for(auto& t:tips) r+="  - "+t+"\n";
-    g_mlog.log(LogLevel::Info,"Sogeking scan run (read-only): %d suggestion(s)",(int)tips.size()); SetMain(PG_SOGEKING,r); }
+    g_mlog.log(LogLevel::Info,"Sogeking scan run (read-only): %d suggestion(s)",(int)tips.size()); return r; }
+static void SogekingScan(){ g_lastScan=SogekingReport(); SetMain(PG_SOGEKING,g_lastScan); }
 static void OnGameExit(){
     RestorePlayRefresh(); HANDLE h=g_watch.proc; if(!h) return; bool wasHidden=g_watch.hidden;
     if(g_mon.on||!g_explainOpt){ g_running=false; WatchStop(); if(wasHidden) TrayShow(); RefreshHome(); ShowOptionsText(); return; }   // the Performance monitor reports this exit, or the explanation is switched off
@@ -1371,9 +1388,10 @@ static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_NOTIFY: return OnNotify(l);
     case WM_DEVICECHANGE: if(w==DBT_DEVNODES_CHANGED||w==DBT_DEVICEARRIVAL||w==DBT_DEVICEREMOVECOMPLETE) SetTimer(h,2,1200,nullptr); return TRUE;
     case WM_TIMER: if(w==1) MonitorTick(); else if(w==88) FadeStep(); else if(w==2){ KillTimer(h,2); if(g_page==PG_HOME&&!g_busy) RefreshHome(); } else if(w==77){ KillTimer(h,77); UpdateRunInfo(); if(g_page==PG_HOME&&!g_busy) RefreshHome(); if(g_page==PG_OPTIONS) ShowOptionsText(); } return 0;
-    case WM_APP_BRAIN: { g_brainBusy=false; int code=(int)w-10; char b[160]; std::snprintf(b,sizeof b,"%.3f",(double)l/1000.0); std::string v=b;
-        std::string m=code==1?"Training finished: a better checkpoint was saved (validation loss "+v+").":code==0?"Training finished: the new result was worse, so the previous best was kept (rolled back).":code==-2?"Not enough text to learn from yet. Turn Learning on and chat, or add text files next to Poneglyph.exe.":code==-1?"Training is not allowed right now.":"Training stopped because of an error.";
-        LoungeAppend(m+"\n\n"); if(g_page!=PG_LOUNGE) BrainUnload(); return 0; }
+    case WM_APP_BRAIN: { g_brainBusy=false; std::string* r=(std::string*)l; std::string m=r?*r:std::string("Training stopped."); delete r; LoungeAppend(m+"\n\n"); if(g_page!=PG_LOUNGE) BrainUnload(); return 0; }
+    case WM_APP_ANS: { std::string* r=(std::string*)l; std::string t=r?*r:std::string(); delete r; g_askBusy=false; SetStatus("Ready");
+        if(w==1){ LoungeAppend("Sogeking is looking over your PC (read-only)...\n"); g_lastScan=SogekingReport(); LoungeAsk(g_pendingQ,g_pendingWho,true); return 0; }
+        LoungeAppend((t.empty()?std::string("I have no answer for that."):t)+"\n\n"); return 0; }
     case WM_APP_GAMEEXIT: OnGameExit(); return 0;
     case WM_APP_TRAY: if(l==WM_LBUTTONUP||l==WM_RBUTTONUP||l==WM_LBUTTONDBLCLK) TrayShow(); return 0;
     case WM_APP_DONE: { auto* d=(std::function<void()>*)l; g_busy=false; SetStatus("Ready"); if(*d) (*d)(); delete d; return 0; }

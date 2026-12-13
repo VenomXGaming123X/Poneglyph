@@ -35,7 +35,10 @@ TrainOutcome trainBrain(const fs::path& brainDir,const fs::path& corpusDir,const
     std::vector<int> toks=tk.encode(corpus); r.tokens=(int)toks.size(); if(toks.size()<(size_t)cfg.ctx+2){ r.code=-2; r.message="not enough text to learn from yet"; return r; }
     Config mc; mc.vocab=tk.vocabSize(); mc.dModel=cfg.dModel; mc.layers=cfg.layers; mc.heads=cfg.heads; mc.ctx=cfg.ctx; GPT<float> model(mc); model.init(cfg.seed);
     CheckpointStore store(brainDir/"checkpoints"); std::string blob; if(store.loadBest(blob)) { std::string e2; if(!deserializeModel(model,blob,&e2)) model.init(cfg.seed); }
-    auto all=windowsFromTokens(toks,cfg.ctx,cfg.ctx/2); std::vector<std::vector<int>> train,val; for(size_t i=0;i<all.size();i++) (i%10==9?val:train).push_back(all[i]); if(val.empty()) val=train;
+    // Validation text is the last 10% of the corpus and never overlaps the training text, so the loss it reports is honest and comparable between runs.
+    size_t cut=toks.size()*9/10, gap=(size_t)cfg.ctx; std::vector<int> ta(toks.begin(),toks.begin()+(long)(cut>gap?cut-gap:0)), tb(toks.begin()+(long)cut,toks.end());
+    auto train=windowsFromTokens(ta,cfg.ctx,cfg.ctx/2); auto val=windowsFromTokens(tb,cfg.ctx,cfg.ctx);
+    if(train.empty()||val.empty()){ train=windowsFromTokens(toks,cfg.ctx,cfg.ctx/2); val=train; }
     Adam opt; TrainOptions to; to.steps=cfg.steps; to.batch=cfg.batch; to.lr=cfg.lr; to.seed=cfg.seed; TrainReport rep=trainModel(model,opt,train,val,to); r.valLoss=rep.valLoss;
     CommitResult cr=store.commit(serializeModel(model),rep.valLoss); r.version=cr.version; r.message=cr.message; r.code=cr.saved?1:(cr.message.find("rolled back")!=std::string::npos?0:-3);
     return r;

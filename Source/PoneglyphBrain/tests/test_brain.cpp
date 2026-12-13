@@ -1,4 +1,5 @@
 // PoneglyphBrain tests: tokenizer, privacy, governance, tools, learner, checkpoints (plus the Core upgrades they rely on).
+#include "pg_assistant.h"
 #include "pg_governance.h"
 #include "pg_learner.h"
 #include "pg_symbolic.h"
@@ -90,6 +91,29 @@ int main(){
     CHECK(pg::writeFileAtomicRetry(T/"w"/"ok.txt","hello",3)); CHECK(slurp(T/"w"/"ok.txt")=="hello");
     { std::ofstream o(T/"blocker"); o<<"x"; } CHECK(!pg::writeFileAtomicRetry(T/"blocker"/"child.txt","x",2));
     CHECK(pg::writeFileAtomic(T/"w"/"ok.txt","again")); CHECK(slurp(T/"w"/"ok.txt")=="again");
+    // ---------------- Lounge assistant: paths with spaces, my game / my config, personas, teaching, feedback, forgetting
+    { fs::path G=T/"My Games (x86)"/"Final Fantasy"; fs::create_directories(G/".Poneglyph"); { std::ofstream o(G/"game.exe",std::ios::binary); o<<"abc"; } { std::ofstream o(G/".Poneglyph"/"poneglyph.ini"); o<<"[Renderer]\nMode = dxvk\n"; }
+      auto ask=[&](int who,const std::string& q,const std::string& extra=std::string(),bool learn=false){ pgbrain::ChatRequest rq; rq.prompt=q; rq.persona=who; rq.brainDir=(T/"chatbrain").string(); rq.learning=learn; rq.context="exe="+(G/"game.exe").string()+"\nconfig="+(G/".Poneglyph"/"poneglyph.ini").string()+"\n"+extra; return pgbrain::chat(rq); };
+      const char* abc="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+      CHECK(has(ask(0,"what is the sha256 of "+(G/"game.exe").string()).text,abc));                       // unquoted path with spaces
+      CHECK(has(ask(0,"sha256 of my game").text,abc)); CHECK(has(ask(0,"and its sha256?").text,abc));
+      CHECK(has(ask(0,"ini value Renderer.Mode in my config").text,"Mode = dxvk"));
+      CHECK(has(ask(0,"sha256 of "+(G/".Poneglyph"/"poneglyph.ini").string()+" setting").text,"SHA-256"));  // a hash request is not hijacked by the ini words
+      auto pa=ask(0,"what is sogeking"), sa=ask(1,"what is sogeking"); CHECK(has(pa.text,"Poneglyph:")); CHECK(has(sa.text,"Sogeking:"));
+      CHECK(has(ask(2,"who are you").text,"Sogeking:")&&has(ask(2,"who are you").text,"Poneglyph:"));
+      CHECK(ask(1,"scan").code==1); CHECK(has(ask(1,"scan","---SCAN---\nSOGEKING REPORT test").text,"SOGEKING REPORT test"));
+      CHECK(has(ask(0,"how do I fix the zorblax glitch").text,"do not know"));                                // honest, not invented
+      CHECK(has(ask(0,"teach: where are my saves => Saves live in Documents\\My Games").text,"I learned"));
+      CHECK(has(ask(0,"where are my saves").text,"Documents\\My Games"));
+      CHECK(has(ask(0,"what have you learned?").text,"Things you taught me: 1"));
+      CHECK(has(ask(0,"forget that: where are my saves").text,"Forgotten")); CHECK(!has(ask(0,"where are my saves").text,"Documents\\My Games"));
+      CHECK(has(ask(0,"teach: how to reset the password => use the owner key").text,"quarantine"));         // locked domains wait for the Owner
+      CHECK(has(ask(0,"teach: my pass => password = hunter2hunter2").text,"") );
+      ask(0,"how do I install poneglyph"); CHECK(has(ask(0,"good").text,"prefer"));
+      ask(0,"what are mods"); ask(0,"wrong"); auto uq=ask(0,"zorblax frobnicate quux",std::string(),true); CHECK(has(uq.text,"list of things to learn")); CHECK(has(ask(0,"what don't you know",std::string(),true).text,"zorblax"));
+      int chunks=0; { fs::create_directories(T/"docs"); std::ofstream o(T/"docs"/"Notes.txt"); o<<"Paradox mods\n\nThe Paradox 255 mod raises the paradigm shift limit and should be loaded after the other add-ons so it is not overridden by them.\n"; }
+      std::string rep=pgbrain::study((T/"chatbrain").string(),{(T/"docs").string()},&chunks); CHECK(chunks>=1); CHECK(has(rep,"Studied 1 document"));
+      CHECK(has(ask(0,"what does the paradox 255 mod do").text,"paradigm shift limit")); }
     fs::remove_all(T,ec);
     std::printf("%d checks passed, %d failed\n",g_ok,g_bad); return g_bad==0?0:1;
 }

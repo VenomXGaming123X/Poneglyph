@@ -15,6 +15,11 @@ PG_BRAIN_API const char* pgbrain_version(void);
 // Answers from verified tools first. Returns the number of bytes written to out (0 when the brain has nothing verified to say).
 PG_BRAIN_API int pgbrain_ask(const char* prompt,char* out,int capacity);
 // Learns a vocabulary from every text file under corpusDir and saves it (SHA-256 protected). Returns the vocabulary size, or 0 on failure.
+// The Lounge chat. persona: 0 Poneglyph, 1 Sogeking, 2 both. context: key=value lines (game, exe, config, gamedir) then optionally "---SCAN---" and the last Sogeking report.
+// Returns the answer length (text in out), or -1 on error. Sets *needScan to 1 when Sogeking must run a fresh scan first (then out is empty).
+PG_BRAIN_API int pgbrain_chat(const char* prompt,int persona,const char* context,const char* brainDir,int learningOn,char* out,int capacity,int* needScan);
+// Studies .txt/.md documents in the folders (separated by '|'), tidies the memory, writes a plain-words report into out. Returns the number of passages kept.
+PG_BRAIN_API int pgbrain_study(const char* brainDir,const char* docDirs,char* out,int capacity);
 PG_BRAIN_API int pgbrain_train_tokenizer(const char* corpusDir,const char* outFile,int vocabSize);
 // Offers one verified question/answer pair to the governed learning buffer. Returns a Gate code (0 accepted, 1 quarantined, 2 secret, 3 empty, 4 not allowed, 5 write failed).
 PG_BRAIN_API int pgbrain_submit(const char* prompt,const char* toolResult,const char* answer,int userEnabled,int brainConfirmed,const char* brainDir);

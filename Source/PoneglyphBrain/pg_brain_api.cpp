@@ -1,4 +1,5 @@
 #include "pg_brain_api.h"
+#include "pg_assistant.h"
 #include "pg_learner.h"
 #include "pg_symbolic.h"
 #include "pg_tokenizer.h"
@@ -17,6 +18,17 @@ PG_BRAIN_API const char* pgbrain_version(void){ return "PoneglyphBrain 0.1 (toke
 PG_BRAIN_API int pgbrain_ask(const char* prompt,char* out,int capacity){
     if(!prompt||!out||capacity<=1) return 0; pgbrain::ToolResult r=pgbrain::runSymbolic(prompt); if(!r.handled) { out[0]=0; return 0; }
     int n=(int)r.text.size(); if(n>capacity-1) n=capacity-1; std::memcpy(out,r.text.data(),(size_t)n); out[n]=0; return n;
+}
+static int copyOut(const std::string& t,char* out,int cap){ int n=(int)t.size(); if(n>cap-1) n=cap-1; if(n<0) n=0; std::memcpy(out,t.data(),(size_t)n); out[n]=0; return n; }
+PG_BRAIN_API int pgbrain_chat(const char* prompt,int persona,const char* context,const char* brainDir,int learningOn,char* out,int capacity,int* needScan){
+    if(needScan) *needScan=0; if(!prompt||!out||capacity<=1) return -1; out[0]=0;
+    try{ pgbrain::ChatRequest rq; rq.prompt=prompt; rq.persona=persona<0?0:persona>2?2:persona; rq.context=context?context:""; rq.brainDir=brainDir?brainDir:""; rq.learning=learningOn!=0;
+        pgbrain::ChatReply r=pgbrain::chat(rq); if(needScan) *needScan=r.code==1?1:0; return copyOut(r.text,out,capacity); }
+    catch(...){ return copyOut("Something went wrong inside the Brain while answering. Nothing was changed.",out,capacity); }
+}
+PG_BRAIN_API int pgbrain_study(const char* brainDir,const char* docDirs,char* out,int capacity){
+    if(!brainDir||!out||capacity<=1) return -1; out[0]=0; std::vector<std::string> dirs; std::string cur; for(const char* p=docDirs?docDirs:"";;p++){ if(*p=='|'||!*p){ if(!cur.empty()) dirs.push_back(cur); cur.clear(); if(!*p) break; } else cur.push_back(*p); }
+    try{ int n=0; std::string rep=pgbrain::study(brainDir,dirs,&n); copyOut(rep,out,capacity); return n; } catch(...){ copyOut("Studying stopped because of an error. Nothing was changed.",out,capacity); return -1; }
 }
 PG_BRAIN_API int pgbrain_train_tokenizer(const char* corpusDir,const char* outFile,int vocabSize){
     if(!corpusDir||!outFile) return 0; std::string corpus; std::error_code ec;

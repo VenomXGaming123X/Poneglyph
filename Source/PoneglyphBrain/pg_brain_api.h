@@ -20,6 +20,13 @@ PG_BRAIN_API int pgbrain_ask(const char* prompt,char* out,int capacity);
 PG_BRAIN_API int pgbrain_chat(const char* prompt,int persona,const char* context,const char* brainDir,int learningOn,char* out,int capacity,int* needScan);
 // Studies .txt/.md documents in the folders (separated by '|'), tidies the memory, writes a plain-words report into out. Returns the number of passages kept.
 PG_BRAIN_API int pgbrain_study(const char* brainDir,const char* docDirs,char* out,int capacity);
+// Local language model helpers (the app runs the llama.cpp server and does the HTTP; these only build and check the text).
+// pgbrain_local_request: builds the JSON body for /v1/chat/completions from the question, the best matching notes and the recent chat. Returns its length.
+PG_BRAIN_API int pgbrain_local_request(const char* question,int persona,const char* context,const char* brainDir,char* out,int capacity);
+// pgbrain_local_finish: reads the server's JSON reply, rejects replies that claim actions, cuts length, checks support in the notes (*grounded) and remembers it so "good" can keep it. Returns text length, or -1 if unusable.
+PG_BRAIN_API int pgbrain_local_finish(const char* question,const char* responseJson,char* out,int capacity,int* grounded);
+// pgbrain_note_turn: tells the Brain what was just said so the local model can follow the conversation.
+PG_BRAIN_API void pgbrain_note_turn(const char* question,const char* answer);
 PG_BRAIN_API int pgbrain_train_tokenizer(const char* corpusDir,const char* outFile,int vocabSize);
 // Offers one verified question/answer pair to the governed learning buffer. Returns a Gate code (0 accepted, 1 quarantined, 2 secret, 3 empty, 4 not allowed, 5 write failed).
 PG_BRAIN_API int pgbrain_submit(const char* prompt,const char* toolResult,const char* answer,int userEnabled,int brainConfirmed,const char* brainDir);

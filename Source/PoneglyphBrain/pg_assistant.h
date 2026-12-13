@@ -2,6 +2,7 @@
 // Written from scratch for this project. No outside model, no network.
 #pragma once
 #include <string>
+#include <utility>
 #include <vector>
 namespace pgbrain {
 struct ChatRequest {
@@ -16,4 +17,16 @@ ChatReply chat(const ChatRequest& req);
 // Studies the owner's own .txt/.md documents in the given folders (top level only), keeps useful passages for answering,
 // tidies the teaching memory and writes a plain-text corpus for the practice network. Returns a plain-words report.
 std::string study(const std::string& brainDir,const std::vector<std::string>& docDirs,int* chunksOut=nullptr);
+struct Passage { std::string title,text; };
+// Best matching notes for the local language model (built-in knowledge, taught facts, studied documents). minConf is lower than for direct answers.
+std::vector<Passage> retrieve(const ChatRequest& req,int n,double minConf=0.12);
+// Short memory of the conversation (for the local model) and of the last answer (so "good" / "wrong" know what they refer to).
+void noteTurn(const std::string& question,const std::string& answer);
+std::vector<std::pair<std::string,std::string>> recentTurns(int n);
+void noteLocalAnswer(const std::string& question,const std::string& answer);
+// Share of the reply's meaningful words that also appear in the supporting text (0..1).
+double supportCoverage(const std::string& reply,const std::string& support);
+// The local language model (llama.cpp server running on this PC). These only build and check text: the app does the HTTP.
+std::string localRequest(const ChatRequest& req);
+bool localFinish(const std::string& question,const std::string& responseJson,std::string& text,bool& grounded);
 }

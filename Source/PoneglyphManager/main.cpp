@@ -131,7 +131,7 @@ static void RunAsync(const std::string& msg,std::function<void()> work,std::func
 }
 // ------------------------------------------------------------------ settings persistence
 static void LoadManagerSettings(){
-    IniFile i; i.load(appDataDir()/"manager.ini"); g_theme=std::clamp(i.getInt("UI","Theme",0),0,kThemeCount-1); g_cur=std::clamp(i.getInt("UI","Profile",0),0,2); g_fontIdx=std::clamp(i.getInt("UI","Font",0),0,kFontCount-1); g_sizeIdx=std::clamp(i.getInt("UI","Size",1),0,3); g_bold=i.getBool("UI","Bold",false); g_welcome=i.getBool("UI","Welcome",true); g_trayOpt=i.getBool("UI","TrayWhilePlaying",false); g_loungeWho=std::clamp(i.getInt("Lounge","Who",0),0,2); g_loungeLearn=i.getBool("Lounge","Learn",false); g_netMode=std::clamp(i.getInt("Lounge","Online",0),0,2); g_keyEnc=i.get("Lounge","KeyEnc",""); g_netModel=i.get("Lounge","Model","claude-haiku-5-5"); if(g_netModel.empty()) g_netModel="claude-haiku-5-5"; g_explainOpt=i.getBool("UI","ExplainExit",true);
+    IniFile i; i.load(appDataDir()/"manager.ini"); g_theme=std::clamp(i.getInt("UI","Theme",0),0,kThemeCount-1); g_cur=std::clamp(i.getInt("UI","Profile",0),0,2); g_fontIdx=std::clamp(i.getInt("UI","Font",0),0,kFontCount-1); g_sizeIdx=std::clamp(i.getInt("UI","Size",1),0,3); g_bold=i.getBool("UI","Bold",false); g_welcome=i.getBool("UI","Welcome",true); g_trayOpt=i.getBool("UI","TrayWhilePlaying",false); g_loungeWho=std::clamp(i.getInt("Lounge","Who",0),0,2); g_loungeLearn=i.getBool("Lounge","Learn",false); g_netMode=std::clamp(i.getInt("Lounge","Online",0),0,3); g_keyEnc=i.get("Lounge","KeyEnc",""); g_netModel=i.get("Lounge","Model","claude-haiku-5-5"); if(g_netModel.empty()) g_netModel="claude-haiku-5-5"; g_explainOpt=i.getBool("UI","ExplainExit",true);
     for(auto& p:g_prof){ auto gi=gameInfo(p.id); auto e=i.get(std::string("Game.")+gi->key,"Exe"); if(!e.empty()) p.exe=pathFromUtf8(e); }
 }
 static void SaveManagerSettings(){
@@ -390,7 +390,7 @@ static void RefreshLoungeButtons(){
     static const wchar_t* who[3]={L"Poneglyph",L"Sogeking",L"Both"};
     if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_WHO)){ SetWindowTextW(b,(std::wstring(L"Talk to: ")+who[std::clamp(g_loungeWho,0,2)]).c_str()); InvalidateRect(b,nullptr,TRUE); }
     if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_LEARN)){ SetWindowTextW(b,(std::wstring(L"Learning: ")+(g_loungeLearn?L"On":L"Off")).c_str()); InvalidateRect(b,nullptr,TRUE); }
-    if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_NET)){ static const wchar_t* nm[3]={L"Off",L"Web lookup",L"AI assistant"}; SetWindowTextW(b,(std::wstring(L"Online: ")+nm[std::clamp(g_netMode,0,2)]).c_str()); InvalidateRect(b,nullptr,TRUE); }
+    if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_NET)){ static const wchar_t* nm[4]={L"Off",L"Local AI",L"Web lookup",L"AI service"}; SetWindowTextW(b,(std::wstring(L"Helper: ")+nm[std::clamp(g_netMode,0,3)]).c_str()); InvalidateRect(b,nullptr,TRUE); }
 }
 enum { WM_APP_ANS=WM_APP+6 };
 static bool g_askBusy=false; static std::string g_lastScan, g_pendingQ; static int g_pendingWho=0;
@@ -427,13 +427,13 @@ static bool HttpsCall(const wchar_t* host,const std::wstring& path,bool post,con
     if(r) WinHttpCloseHandle(r); if(c) WinHttpCloseHandle(c); WinHttpCloseHandle(s0); return ok; }
 static std::vector<std::string> NetNames(){ std::vector<std::string> v; for(const char* k:{"USERNAME","COMPUTERNAME"}){ char b[256]={0}; if(GetEnvironmentVariableA(k,b,255)&&b[0]) v.push_back(b); } return v; }
 static void NetAsk(const std::string& q,int who){
-    int mode=g_netMode; std::string key; if(mode==2&&!KeyLoad(key)){ LoungeAppend("No API key is saved yet, so the AI assistant cannot answer. Type  setkey: <your key>  (stored encrypted, never shown again), or pick Online: Web lookup (free) or Off.\n\n"); return; }
+    int mode=g_netMode; std::string key; if(mode==3&&!KeyLoad(key)){ LoungeAppend("No API key is saved yet, so the AI service cannot answer. Type  setkey: <your key>  (stored encrypted, never shown again), or pick Helper: Local AI (free, on this PC) or Off.\n\n"); return; }
     g_netBusy=true; SetStatus("Asking online...",true); g_onlineQ=pg::sanitizeText(q,NetNames()); g_onlineA.clear();
-    g_netLabel=std::string(who==1?"Sogeking":who==2?"Poneglyph and Sogeking":"Poneglyph")+(mode==2?" (online AI): ":" (online, Wikipedia): ");
+    g_netLabel=std::string(who==1?"Sogeking":who==2?"Poneglyph and Sogeking":"Poneglyph")+(mode==3?" (AI service): ":" (online, Wikipedia): ");
     std::string clean=g_onlineQ, model=g_netModel, game; if(haveExe()){ game=curGame()->displayName; } HWND hw=g_hwnd;
     std::thread([mode,key,clean,model,game,who,hw]() mutable {
         std::string reply, err, resp; DWORD st=0; bool ok=false;
-        if(mode==1){ std::wstring path=L"/w/api.php?action=query&format=json&prop=extracts&exintro=1&explaintext=1&exsentences=4&redirects=1&generator=search&gsrlimit=1&gsrsearch="+UrlEnc(clean);
+        if(mode==2){ std::wstring path=L"/w/api.php?action=query&format=json&prop=extracts&exintro=1&explaintext=1&exsentences=4&redirects=1&generator=search&gsrlimit=1&gsrsearch="+UrlEnc(clean);
             if(HttpsCall(L"en.wikipedia.org",path,false,L"",std::string(),resp,st,err)){ std::string ex,title; if(st==200&&JsonGet(resp,"extract",ex)&&!ex.empty()){ JsonGet(resp,"title",title); reply=ex+"\n(Source: Wikipedia - "+title+")"; ok=true; } else err=st==200?"Wikipedia had nothing about that. Try different words, or teach me: teach: question => answer":"Wikipedia answered with error "+std::to_string((unsigned long)st)+"."; } }
         else { std::string sys=std::string("You are the ")+(who==1?"Sogeking":"Poneglyph")+" voice inside Poneglyph, a Windows mod loader for the PC versions of FINAL FANTASY XIII, XIII-2 and LIGHTNING RETURNS. "+(who==1?"Sogeking is a read-only helper: he observes and suggests, and never changes anything. ":"Poneglyph is the manager that installs the engine, add-ons, the 4 GB flag and backups. ")+"Answer in plain words, in about 150 words or fewer, without tables. You cannot see the user's PC or files; say so if asked. Never ask for passwords or keys. If you are not sure, say so."+(game.empty()?std::string():std::string(" The user has chosen the game: ")+game+".");
             std::string body="{\"model\":\""+JsonEsc(model)+"\",\"max_tokens\":700,\"system\":\""+JsonEsc(sys)+"\",\"messages\":[{\"role\":\"user\",\"content\":\""+JsonEsc(clean)+"\"}]}";
@@ -452,6 +452,71 @@ static void LoungeAsk(const std::string& q,int who,bool scanFresh){
     std::thread([q,who,ctx,dir,learn,hw](){ std::vector<char> out(32768); int ns=0; int n=pgbrain_chat(q.c_str(),who,ctx.c_str(),dir.c_str(),learn,out.data(),(int)out.size(),&ns);
         std::string* r=new std::string(n>0?std::string(out.data(),(size_t)n):std::string()); PostMessageW(hw,WM_APP_ANS,(WPARAM)ns,(LPARAM)r); }).detach();
 }
+
+// ---------------------------------------------------------------- Local AI: llama.cpp's own server runs on this PC (127.0.0.1 only), started and stopped by Poneglyph
+// Nothing is downloaded by Poneglyph. The owner puts llama-server.exe and a .gguf model in %APPDATA%\Poneglyph\Brain\LocalAI. The Brain builds the prompt (question + its own notes) and checks the reply.
+enum { WM_APP_LOCAL=WM_APP+8 };
+static HANDLE g_srvProc=nullptr, g_srvJob=nullptr; static int g_srvPort=0; static DWORD g_srvLastUse=0; static std::mutex g_srvMx; static std::string g_localFallback; static bool g_localHinted=false;
+static fs::path LocalAiDir(){ return appDataDir()/"Brain"/"LocalAI"; }
+static fs::path FindFileIn(const fs::path& root,const wchar_t* name,int depth){
+    std::error_code ec; if(!fs::is_directory(root,ec)) return fs::path();
+    for(fs::directory_iterator it(root,ec),end; !ec&&it!=end; it.increment(ec)){ std::error_code e2; if(it->is_regular_file(e2)&&_wcsicmp(it->path().filename().c_str(),name)==0) return it->path(); }
+    if(depth>0) for(fs::directory_iterator it(root,ec),end; !ec&&it!=end; it.increment(ec)){ std::error_code e2; if(it->is_directory(e2)){ fs::path r=FindFileIn(it->path(),name,depth-1); if(!r.empty()) return r; } }
+    return fs::path(); }
+static fs::path FindModelFile(){
+    std::error_code ec; fs::path best; for(const fs::path& d:{LocalAiDir()/"Models",LocalAiDir()}){ if(!fs::is_directory(d,ec)) continue;
+        for(fs::directory_iterator it(d,ec),end; !ec&&it!=end; it.increment(ec)){ std::error_code e2; if(!it->is_regular_file(e2)) continue; std::wstring ext=it->path().extension().wstring(); std::wstring nm=it->path().filename().wstring(); if(_wcsicmp(ext.c_str(),L".gguf")!=0||nm.find(L"mmproj")!=std::wstring::npos) continue; if(best.empty()||it->path().filename()<best.filename()) best=it->path(); }
+        if(!best.empty()) break; }
+    return best; }
+static std::string LocalSetupText(){
+    std::error_code ec; fs::create_directories(LocalAiDir()/"Models",ec); fs::path exe=FindFileIn(LocalAiDir(),L"llama-server.exe",2), model=FindModelFile();
+    std::string t="Helper: Local AI is ON. A language model runs on this PC only (127.0.0.1): no account, no internet, nothing leaves your computer. It starts the first time it is needed and stops when a game runs, after 10 idle minutes, or when you quit.\n";
+    if(!exe.empty()&&!model.empty()) return t+"Found: "+pathToUtf8(exe.filename())+" and model "+pathToUtf8(model.filename())+". Ready.\n\n";
+    t+="Setup (one time):\n  1. Get the Windows CPU build of llama.cpp (a zip with llama-server.exe) from https://github.com/ggml-org/llama.cpp/releases and unzip it into:\n     "+pathToUtf8(LocalAiDir())+"\n  2. Put one .gguf model file (a 3B to 4B instruct model, 4-bit, is a good size for your PC) into:\n     "+pathToUtf8(LocalAiDir()/"Models")+"\n  Check the model's licence yourself before you use or share it.\n";
+    t+=std::string(exe.empty()?"  Missing now: llama-server.exe\n":"")+(model.empty()?"  Missing now: a .gguf model file\n":"")+"Type  localai folder  to open that folder.\n\n"; return t; }
+static bool LocalAlive(){ return g_srvProc&&WaitForSingleObject(g_srvProc,0)==WAIT_TIMEOUT; }
+static void LocalStop(){ std::lock_guard<std::mutex> lk(g_srvMx); if(g_srvProc){ if(WaitForSingleObject(g_srvProc,0)==WAIT_TIMEOUT){ TerminateProcess(g_srvProc,0); WaitForSingleObject(g_srvProc,3000); } CloseHandle(g_srvProc); g_srvProc=nullptr; } if(g_hwnd) KillTimer(g_hwnd,89); }
+static bool LocalStart(std::string& err){
+    std::lock_guard<std::mutex> lk(g_srvMx); if(LocalAlive()) return true; if(g_srvProc){ CloseHandle(g_srvProc); g_srvProc=nullptr; }
+    fs::path exe=FindFileIn(LocalAiDir(),L"llama-server.exe",2), model=FindModelFile();
+    if(exe.empty()||model.empty()){ err=std::string("Local AI is not set up yet: ")+(exe.empty()?"llama-server.exe is missing":"no .gguf model file found")+". Type  localai folder  to open the folder, or pick Helper: Off."; return false; }
+    g_srvPort=20000+(int)(GetTickCount()%9000); unsigned thr=std::max(2u,std::thread::hardware_concurrency()/2);
+    std::wstring cmd=L"\""+exe.wstring()+L"\" -m \""+model.wstring()+L"\" --host 127.0.0.1 --port "+std::to_wstring(g_srvPort)+L" -c 4096 -np 1 -t "+std::to_wstring(thr);
+    std::vector<wchar_t> buf(cmd.begin(),cmd.end()); buf.push_back(0); STARTUPINFOW si{}; si.cb=sizeof si; PROCESS_INFORMATION pi{}; std::wstring wd=exe.parent_path().wstring();
+    if(!CreateProcessW(nullptr,buf.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW|BELOW_NORMAL_PRIORITY_CLASS,nullptr,wd.c_str(),&si,&pi)){ err="Windows could not start llama-server.exe (error "+std::to_string((unsigned long)GetLastError())+")."; return false; }
+    CloseHandle(pi.hThread); g_srvProc=pi.hProcess;
+    if(!g_srvJob){ g_srvJob=CreateJobObjectW(nullptr,nullptr); if(g_srvJob){ JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl{}; jl.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; SetInformationJobObject(g_srvJob,JobObjectExtendedLimitInformation,&jl,sizeof jl); } }
+    if(g_srvJob) AssignProcessToJobObject(g_srvJob,g_srvProc);   // if Poneglyph ever dies, Windows closes the model too
+    return true; }
+static void LocalIdleCheck(){ if(!LocalAlive()){ LocalStop(); return; } if(g_running||g_mon.on||(GetTickCount()-g_srvLastUse)>10u*60u*1000u) LocalStop(); }
+static bool HttpLocal(int port,const wchar_t* path,bool post,const std::string& body,std::string& resp,DWORD& status,std::string& err,DWORD recvMs){
+    resp.clear(); status=0; HINTERNET s0=WinHttpOpen(L"Poneglyph/1.0",WINHTTP_ACCESS_TYPE_NO_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0); if(!s0){ err="Windows networking could not start."; return false; }
+    WinHttpSetTimeouts(s0,2000,2000,10000,(int)recvMs); HINTERNET c=WinHttpConnect(s0,L"127.0.0.1",(INTERNET_PORT)port,0); HINTERNET r=c?WinHttpOpenRequest(c,post?L"POST":L"GET",path,nullptr,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,0):nullptr; bool ok=false;
+    if(r){ const wchar_t* hd=post?L"content-type: application/json\r\n":WINHTTP_NO_ADDITIONAL_HEADERS; BOOL sent=WinHttpSendRequest(r,hd,post?(DWORD)-1L:0,post?(LPVOID)body.data():WINHTTP_NO_REQUEST_DATA,post?(DWORD)body.size():0,post?(DWORD)body.size():0,0);
+        if(sent&&WinHttpReceiveResponse(r,nullptr)){ DWORD sz=sizeof status; WinHttpQueryHeaders(r,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,WINHTTP_HEADER_NAME_BY_INDEX,&status,&sz,WINHTTP_NO_HEADER_INDEX);
+            for(;;){ DWORD av=0; if(!WinHttpQueryDataAvailable(r,&av)||!av) break; std::string buf(av,'\0'); DWORD got=0; if(!WinHttpReadData(r,&buf[0],av,&got)||!got) break; resp.append(buf,0,got); if(resp.size()>2000000) break; } ok=true; }
+        else err="The local model is not answering yet."; }
+    else err="Could not open the local connection.";
+    if(r) WinHttpCloseHandle(r); if(c) WinHttpCloseHandle(c); WinHttpCloseHandle(s0); return ok; }
+static void LocalAsk(const std::string& q,int who,const std::string& fallback){
+    g_localFallback=fallback;
+    if(g_running||g_mon.on){ LoungeAppend(fallback+"\n\n(Local AI is paused while a game is running, so the game keeps all the CPU.)\n\n"); return; }
+    std::string err; if(!LocalStart(err)){ LoungeAppend(fallback+"\n\n("+err+")\n\n"); return; }
+    g_netBusy=true; g_srvLastUse=GetTickCount(); SetTimer(g_hwnd,89,60000,nullptr);
+    g_netLabel=std::string(who==1?"Sogeking":who==2?"Poneglyph and Sogeking":"Poneglyph")+" (local AI): "; bool cold=false; (void)cold;
+    SetStatus("Local AI is thinking (the first answer waits for the model to load)...",true);
+    int port=g_srvPort; HANDLE proc=g_srvProc; std::string ctx=LoungeContext(false), dir=pathToUtf8(appDataDir()/"Brain"); HWND hw=g_hwnd;
+    std::thread([q,who,port,proc,ctx,dir,hw](){
+        std::string resp,err; DWORD st=0; bool ready=false; DWORD t0=GetTickCount();
+        for(;;){ if(WaitForSingleObject(proc,0)!=WAIT_TIMEOUT){ err="the model could not be loaded (the file may be damaged, or it is not a GGUF model)"; break; }
+            if(HttpLocal(port,L"/health",false,std::string(),resp,st,err,3000)&&st==200){ ready=true; break; } if(GetTickCount()-t0>240000){ err="the model took too long to load"; break; } Sleep(1000); }
+        std::string text; int code=0;
+        if(ready){ std::vector<char> rb(65536); int n=pgbrain_local_request(q.c_str(),who,ctx.c_str(),dir.c_str(),rb.data(),(int)rb.size());
+            if(n>0){ err.clear(); if(HttpLocal(port,L"/v1/chat/completions",true,std::string(rb.data(),(size_t)n),resp,st,err,240000)&&st==200){ std::vector<char> ob(16384); int g=0; int m=pgbrain_local_finish(q.c_str(),resp.c_str(),ob.data(),(int)ob.size(),&g); if(m>0){ text.assign(ob.data(),(size_t)m); code=g?2:1; } else err="the model gave no usable answer (or tried to claim it changed something)"; }
+                else if(err.empty()) err="the model answered with error "+std::to_string((unsigned long)st); }
+            else err="the question could not be prepared"; }
+        PostMessageW(hw,WM_APP_LOCAL,(WPARAM)code,(LPARAM)new std::string(code?text:err)); }).detach();
+}
 static void LoungeSend(){
     if(!g_loungeEdit) return; if(g_askBusy||g_netBusy){ SetStatus("Still answering your last question..."); return; }
     wchar_t wb[2048]={0}; GetWindowTextW(g_loungeEdit,wb,2047); std::string q=U(std::wstring(wb));
@@ -461,13 +526,14 @@ static void LoungeSend(){
     for(const char* pre:{"setkey:","set key:","setkey ","set key "}) if(low.compare(0,strlen(pre),pre)==0){ std::string k=q.substr(strlen(pre)); size_t f=k.find_first_not_of(" \t"); k=f==std::string::npos?std::string():k.substr(f); while(!k.empty()&&(k.back()==' '||k.back()=='\r'||k.back()=='\n')) k.pop_back();
         bool okc=k.size()>=20&&k.size()<=300; for(char c:k) if(!((c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='-'||c=='_')) okc=false;
         LoungeAppend("You: setkey: (hidden)\n"); if(!okc){ LoungeAppend("That does not look like an API key (letters, digits, - and _ only, 20 to 300 characters). Nothing was saved.\n\n"); return; }
-        if(KeyStore(k)){ SaveManagerSettings(); LoungeAppend("API key saved, encrypted for this Windows account. I will never show it again. Choose Online: AI assistant to use it. Type  clear key  to delete it.\n\n"); } else LoungeAppend("Windows could not encrypt the key, so nothing was saved.\n\n");
+        if(KeyStore(k)){ SaveManagerSettings(); LoungeAppend("API key saved, encrypted for this Windows account. I will never show it again. Choose Helper: AI service to use it. Type  clear key  to delete it.\n\n"); } else LoungeAppend("Windows could not encrypt the key, so nothing was saved.\n\n");
         std::fill(k.begin(),k.end(),'\0'); return; }
-    if(low=="clear key"||low=="remove key"||low=="forget key"||low=="delete key"){ g_keyEnc.clear(); if(g_netMode==2) g_netMode=0; SaveManagerSettings(); RefreshLoungeButtons(); LoungeAppend("You: "+q+"\nThe API key was deleted.\n\n"); return; }
+    if(low=="clear key"||low=="remove key"||low=="forget key"||low=="delete key"){ g_keyEnc.clear(); if(g_netMode==3) g_netMode=0; SaveManagerSettings(); RefreshLoungeButtons(); LoungeAppend("You: "+q+"\nThe API key was deleted.\n\n"); return; }
     LoungeAppend(std::string("You (to ")+who[w]+"): "+q+"\n");
+    if(low=="localai folder"||low=="open localai folder"||low=="localai"){ std::error_code ec; fs::create_directories(LocalAiDir()/"Models",ec); ShellExecuteW(nullptr,L"open",LocalAiDir().wstring().c_str(),nullptr,nullptr,SW_SHOWNORMAL); LoungeAppend(LocalSetupText()); return; }
     if(low=="keep that"||low=="save that"||low=="keep this"||low=="remember that answer"){ if(g_onlineA.empty()){ LoungeAppend("There is no online answer to keep right now.\n\n"); return; } std::string a2=g_onlineA; if(a2.size()>1200) a2.resize(1200); std::string tq=g_onlineQ; g_onlineA.clear(); LoungeAsk("teach: "+tq+" => "+a2,w,false); return; }
     if(low.compare(0,7,"online:")==0){ std::string oq=q.substr(7); size_t f=oq.find_first_not_of(' '); oq=f==std::string::npos?std::string():oq.substr(f); if(oq.empty()) { LoungeAppend("Write your question after  online:\n\n"); return; }
-        if(g_netMode==0){ LoungeAppend("The online helper is Off. Press the Online button to turn it on (Web lookup or AI assistant).\n\n"); return; } NetAsk(oq,w); return; }
+        if(g_netMode==0){ LoungeAppend("The helper is Off. Press the Helper button to turn on Web lookup or the AI service.\n\n"); return; } NetAsk(oq,w); return; }
     LoungeAsk(q,w,false);
 }
 static void LoungeTrain(){
@@ -1031,7 +1097,7 @@ static void OpenDropdown(int id){
     case O_MAPSIZE: d.items={L"Game default",L"Adjustable (coming soon)"}; d.sel=0; break;
     case O_LOUNGE_WHO: d.items={L"Poneglyph",L"Sogeking",L"Both"}; d.sel=g_loungeWho; break;
     case O_LOUNGE_LEARN: d.items={L"Off",L"On (I confirm)"}; d.sel=g_loungeLearn?1:0; break;
-    case O_LOUNGE_NET: d.items={L"Off",L"Web lookup (Wikipedia)",L"AI assistant (my API key)"}; d.sel=g_netMode; break;
+    case O_LOUNGE_NET: d.items={L"Off",L"Local AI (on this PC, free)",L"Web lookup (Wikipedia, on request)",L"AI service (my API key)"}; d.sel=g_netMode; break;
     case O_PLAYHZ: { d.items.push_back(L"Game default (no change)"); g_hzList.clear(); DEVMODEW cur{}; cur.dmSize=sizeof cur;
             if(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&cur)){ DEVMODEW dm{}; dm.dmSize=sizeof dm;
                 for(DWORD mi=0;EnumDisplaySettingsW(nullptr,mi,&dm);mi++){ if(dm.dmPelsWidth!=cur.dmPelsWidth||dm.dmPelsHeight!=cur.dmPelsHeight||dm.dmBitsPerPel!=cur.dmBitsPerPel||dm.dmDisplayFrequency<24) continue; int f=(int)dm.dmDisplayFrequency; if(std::find(g_hzList.begin(),g_hzList.end(),f)==g_hzList.end()) g_hzList.push_back(f); } }
@@ -1067,8 +1133,9 @@ static void OnDropdownPick(int id,int i){
         else { if(id==O_ANISO) g_anisoIdx=i; else if(id==O_MIPBIAS) g_mipIdx=i; else if(id==O_VSYNC) g_vsyncIdx=i; else g_capIdx=i; SaveGraphicsTweaks(); }
         RefreshOptionButtons(); ShowOptionsText(); SetStatus("Saved. It applies the next time you press Play."); break;
     case O_LOUNGE_WHO: g_loungeWho=std::clamp(i,0,2); SaveManagerSettings(); RefreshLoungeButtons(); break;
-    case O_LOUNGE_NET: g_netMode=std::clamp(i,0,2); SaveManagerSettings(); RefreshLoungeButtons();
-        LoungeAppend(g_netMode==0?"Online helper: Off. Nothing is sent over the internet.\n\n":g_netMode==1?"Online helper: Web lookup is ON. Only when you type  online: <question>  I send that question (names, drive paths, IP addresses, e-mails and secrets removed) to Wikipedia and show what it says. Wikipedia is a keyword search, not an AI, so it suits facts like "what is DXVK", not chat. Turn it Off any time.\n\n":std::string("Online helper: AI assistant is ON. When I do not know something, I send only your question (private details removed) to the AI service using your own API key; usage is billed to your account. ")+(g_keyEnc.empty()?"You have not saved a key yet. Type  setkey: <your key>  (it is stored encrypted and never shown again).\n\n":"Your saved key will be used. Type  clear key  to delete it.\n\n")); break;
+    case O_LOUNGE_NET: g_netMode=std::clamp(i,0,3); SaveManagerSettings(); RefreshLoungeButtons();
+        if(g_netMode!=1) LocalStop();
+        LoungeAppend(g_netMode==0?std::string("Helper: Off. Nothing is sent over the internet and no model runs.\n\n"):g_netMode==1?LocalSetupText():g_netMode==2?std::string("Helper: Web lookup is ON. Only when you type  online: <question>  I send that question (names, drive paths, IP addresses, e-mails and secrets removed) to Wikipedia and show what it says. Wikipedia is a keyword search, not an AI, so it suits facts like \"what is DXVK\", not chat. Turn it Off any time.\n\n"):std::string("Helper: AI service is ON. When I do not know something, I send only your question (private details removed) to the AI service using your own API key; usage is billed to your account. ")+(g_keyEnc.empty()?"You have not saved a key yet. Type  setkey: <your key>  (it is stored encrypted and never shown again).\n\n":"Your saved key will be used. Type  clear key  to delete it.\n\n")); break;
     case O_LOUNGE_LEARN: g_loungeLearn=(i==1); SaveManagerSettings(); RefreshLoungeButtons(); LoungeAppend(g_loungeLearn?"Learning is ON: verified questions and answers are kept (with names, paths and secrets removed) so the Brain can learn from them. Nothing is sent anywhere.\n\n":"Learning is OFF: nothing from this chat is kept.\n\n"); break;
     case O_PLAYHZ: if(!haveExe()){ Msg("Choose the game first","Select this game first (Home, Find My Game)."); break; } g_playHz=(i>=1&&i<=(int)g_hzList.size())?g_hzList[(size_t)i-1]:0; SaveDisplayTweaks(); RefreshOptionButtons(); ShowOptionsText(); SetStatus(g_playHz?("Saved. While you play, Poneglyph switches your screen to "+std::to_string(g_playHz)+" Hz and puts it back when the game closes."):"Saved. Your screen refresh rate is left alone."); break;
     case O_MAPSIZE: if(i==1) Msg("Map size (coming soon)","An adjustable map size for Final Fantasy XIII and Final Fantasy XIII-2 is planned. It is not active yet."); break;
@@ -1345,7 +1412,7 @@ static void BuildUi(){
     MakeBtn(PG_SETTINGS,T_ENABLED,L"Poneglyph engine ON"); MakeBtn(PG_SETTINGS,T_LOADADDONS,L"Load add-ons"); MakeBtn(PG_SETTINGS,T_FRAMESTATS,L"Frame statistics (light)"); MakeBtn(PG_SETTINGS,T_BOLD,L"Bold text"); MakeBtn(PG_SETTINGS,T_WELCOME,L"Show welcome note"); MakeBtn(PG_SETTINGS,T_TRAY,L"Hide in tray while playing"); MakeBtn(PG_SETTINGS,T_EXPLAIN,L"Explain how the game ended");
     MakeBtn(PG_SETTINGS,C_THEME,L"Theme"); MakeBtn(PG_SETTINGS,C_FONT,L"Font"); MakeBtn(PG_SETTINGS,C_FSIZE,L"Text size"); MakeBtn(PG_SETTINGS,C_SUMMARY,L"Summary every 10 s"); MakeBtn(PG_SETTINGS,C_LOGLEVEL,L"Log detail: Normal"); MakeBtn(PG_SETTINGS,B_SAVE_SETTINGS,L"Save Settings"); g_pages[PG_SETTINGS].main=MakeRich(ID_EDIT+5);
     MakeBtn(PG_HELP,B_README,L"Open Read_Me"); MakeBtn(PG_HELP,B_OPEN_LOGS,L"Open Logs Folder"); MakeBtn(PG_HELP,B_SUPPORT,L"Create Support Report"); g_pages[PG_HELP].main=MakeRich(ID_EDIT+6); MakeBtn(PG_SOGEKING,B_SOG_SCAN,L"Run Sogeking scan"); g_pages[PG_SOGEKING].main=MakeRich(ID_EDIT+8);
-    MakeBtn(PG_LOUNGE,O_LOUNGE_WHO,L"Talk to: Poneglyph"); MakeBtn(PG_LOUNGE,O_LOUNGE_LEARN,L"Learning: Off"); MakeBtn(PG_LOUNGE,O_LOUNGE_NET,L"Online: Off"); MakeBtn(PG_LOUNGE,B_LOUNGE_TRAIN,L"Train Brain Now"); g_pages[PG_LOUNGE].main=MakeRich(ID_EDIT+9);
+    MakeBtn(PG_LOUNGE,O_LOUNGE_WHO,L"Talk to: Poneglyph"); MakeBtn(PG_LOUNGE,O_LOUNGE_LEARN,L"Learning: Off"); MakeBtn(PG_LOUNGE,O_LOUNGE_NET,L"Helper: Off"); MakeBtn(PG_LOUNGE,B_LOUNGE_TRAIN,L"Train Brain Now"); g_pages[PG_LOUNGE].main=MakeRich(ID_EDIT+9);
     g_loungeEdit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_TABSTOP|ES_AUTOHSCROLL,0,0,10,10,g_hwnd,(HMENU)(INT_PTR)(ID_EDIT+10),g_inst,nullptr); SendMessageW(g_loungeEdit,WM_SETFONT,(WPARAM)g_fBody,TRUE); SetWindowSubclass(g_loungeEdit,LoungeEditProc,3,0);
     g_loungeSend=CreateWindowExW(0,L"BUTTON",L"Send",WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,0,0,10,10,g_hwnd,(HMENU)(INT_PTR)B_LOUNGE_SEND,g_inst,nullptr); SetWindowSubclass(g_loungeSend,BtnProc,2,0);
     for(int i=0;i<PG_COUNT;i++){ for(HWND b:g_pages[i].buttons) ShowWindow(b,SW_HIDE); if(g_pages[i].main) ShowWindow(g_pages[i].main,SW_HIDE); if(g_pages[i].second) ShowWindow(g_pages[i].second,SW_HIDE); if(g_pages[i].card) ShowWindow(g_pages[i].card,SW_HIDE); }
@@ -1469,22 +1536,26 @@ static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_APP_DD: OnDropdownPick((int)w,(int)l); return 0;
     case WM_NOTIFY: return OnNotify(l);
     case WM_DEVICECHANGE: if(w==DBT_DEVNODES_CHANGED||w==DBT_DEVICEARRIVAL||w==DBT_DEVICEREMOVECOMPLETE) SetTimer(h,2,1200,nullptr); return TRUE;
-    case WM_TIMER: if(w==1) MonitorTick(); else if(w==88) FadeStep(); else if(w==2){ KillTimer(h,2); if(g_page==PG_HOME&&!g_busy) RefreshHome(); } else if(w==77){ KillTimer(h,77); UpdateRunInfo(); if(g_page==PG_HOME&&!g_busy) RefreshHome(); if(g_page==PG_OPTIONS) ShowOptionsText(); } return 0;
+    case WM_TIMER: if(w==1) MonitorTick(); else if(w==88) FadeStep(); else if(w==2){ KillTimer(h,2); if(g_page==PG_HOME&&!g_busy) RefreshHome(); } else if(w==89){ LocalIdleCheck(); } else if(w==77){ KillTimer(h,77); UpdateRunInfo(); if(g_page==PG_HOME&&!g_busy) RefreshHome(); if(g_page==PG_OPTIONS) ShowOptionsText(); } return 0;
     case WM_APP_BRAIN: { g_brainBusy=false; std::string* r=(std::string*)l; std::string m=r?*r:std::string("Training stopped."); delete r; LoungeAppend(m+"\n\n"); if(g_page!=PG_LOUNGE) BrainUnload(); return 0; }
     case WM_APP_ANS: { std::string* r=(std::string*)l; std::string t=r?*r:std::string(); delete r; g_askBusy=false; SetStatus("Ready");
         if(w==1){ LoungeAppend("Sogeking is looking over your PC (read-only)...\n"); g_lastScan=SogekingReport(); LoungeAsk(g_pendingQ,g_pendingWho,true); return 0; }
-        if(w==2&&g_netMode==2&&g_keyEnc.empty()){ LoungeAppend(t+"\n\n(Online: AI assistant is selected, but no API key is saved, so I could not ask it. An API key is a private code from an AI company that lets Poneglyph use their AI, billed to your own account. If you have one, type  setkey: <your key>.  If not, pick Online: Web lookup (free) or Online: Off.)\n\n"); return 0; }
-        if(w==2&&g_netMode==1){ LoungeAppend(t+"\n\n(Web lookup is On, but it only runs when you ask for it: type  online: <your question>.  Wikipedia is a keyword search, not an AI, so I do not send ordinary chat to it.)\n\n"); return 0; }
-        if(w==2&&g_netMode>0){ LoungeAppend("(I do not know that offline, so I am asking online...)\n"); NetAsk(g_pendingQ,g_pendingWho); return 0; }
-        if(w==2) t+="\n(Tip: the Online button can let me look things up on the internet. It is Off now.)";
-        LoungeAppend((t.empty()?std::string("I have no answer for that."):t)+"\n\n"); return 0; }
+        if((w==2||w==3)&&g_netMode==1){ LocalAsk(g_pendingQ,g_pendingWho,t); return 0; }
+        if(w==2&&g_netMode==3&&g_keyEnc.empty()){ LoungeAppend(t+"\n\n(Helper: AI service is selected, but no API key is saved, so I could not ask it. If you have one, type  setkey: <your key>.  Or pick Helper: Local AI (free, runs on this PC) or Off.)\n\n"); return 0; }
+        if(w==2&&g_netMode==2){ LoungeAppend(t+"\n\n(Web lookup is On, but it only runs when you ask for it: type  online: <your question>.  Wikipedia is a keyword search, not an AI, so I do not send ordinary chat to it.)\n\n"); return 0; }
+        if(w==2&&g_netMode==3){ LoungeAppend("(I do not know that offline, so I am asking the AI service...)\n"); NetAsk(g_pendingQ,g_pendingWho); return 0; }
+        if(w==2) t+="\n(Tip: the Helper button can turn on Local AI, which runs on this PC and is free, so I can answer questions I have no notes for.)";
+        std::string shown=t.empty()?std::string("I have no answer for that."):t; pgbrain_note_turn(g_pendingQ.c_str(),shown.c_str()); LoungeAppend(shown+"\n\n"); return 0; }
+    case WM_APP_LOCAL: { std::string* r=(std::string*)l; std::string t=r?*r:std::string(); delete r; g_netBusy=false; SetStatus("Ready");
+        if(w>=1){ LoungeAppend(g_netLabel+t+std::string(w==2?"\n(Local AI on this PC, from my notes. Say good to keep this answer in my memory, or wrong if it is not right.)\n\n":"\n(Local AI on this PC, general knowledge: NOT checked against my notes, so it may be wrong. Say good to keep it, or wrong if it is not right.)\n\n")); }
+        else LoungeAppend(g_localFallback+"\n\n(Local AI: "+t+")\n\n"); return 0; }
     case WM_APP_NET: { std::string* r=(std::string*)l; std::string t=r?*r:std::string(); delete r; g_netBusy=false; SetStatus("Ready");
         if(w==1){ g_onlineA=t; LoungeAppend(g_netLabel+t+"\n(This answer came from the internet and may be wrong. Say \"keep that\" if you want me to remember it.)\n\n"); }
         else LoungeAppend("The online lookup did not work: "+t+"\n\n"); return 0; }
     case WM_APP_GAMEEXIT: OnGameExit(); return 0;
     case WM_APP_TRAY: if(l==WM_LBUTTONUP||l==WM_RBUTTONUP||l==WM_LBUTTONDBLCLK) TrayShow(); return 0;
     case WM_APP_DONE: { auto* d=(std::function<void()>*)l; g_busy=false; SetStatus("Ready"); if(*d) (*d)(); delete d; return 0; }
-    case WM_CLOSE: if(g_busy&&!Ask("Operation running","An operation is still running. Closing now could interrupt it. Close anyway?")) return 0; MonitorStop(); SaveManagerSettings(); DestroyWindow(h); return 0;
+    case WM_CLOSE: if(g_busy&&!Ask("Operation running","An operation is still running. Closing now could interrupt it. Close anyway?")) return 0; MonitorStop(); LocalStop(); SaveManagerSettings(); DestroyWindow(h); return 0;
     case WM_DESTROY: if(g_logo){ DestroyIcon(g_logo); g_logo=nullptr; } if(g_fBrand){ DeleteObject(g_fBrand); g_fBrand=nullptr; } BrainUnload(); RestorePlayRefresh(); WatchStop(); TrayRemove(); g_mlog.log(LogLevel::Info,"manager closed"); PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(h,m,w,l);

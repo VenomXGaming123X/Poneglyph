@@ -1,0 +1,43 @@
+#include "pg_assistant.h"
+#include "poneglyph/util.hpp"
+#include <algorithm>
+#include <mutex>
+#include <set>
+namespace pgbrain {
+namespace {
+std::mutex g_lm; std::string g_support;
+std::string jesc(const std::string& s){ std::string o; for(unsigned char c:s){ if(c=='"') o+="\\\""; else if(c=='\\') o+="\\\\"; else if(c=='\n') o+="\\n"; else if(c=='\r') o+="\\r"; else if(c=='\t') o+="\\t"; else if(c<0x20){ char b[8]; std::snprintf(b,sizeof b,"\\u%04x",(unsigned)c); o+=b; } else o+=(char)c; } return o; }
+void utf8(std::string& o,unsigned cp){ if(cp<0x80) o+=(char)cp; else if(cp<0x800){ o+=(char)(0xC0|(cp>>6)); o+=(char)(0x80|(cp&63)); } else if(cp<0x10000){ o+=(char)(0xE0|(cp>>12)); o+=(char)(0x80|((cp>>6)&63)); o+=(char)(0x80|(cp&63)); } else { o+=(char)(0xF0|(cp>>18)); o+=(char)(0x80|((cp>>12)&63)); o+=(char)(0x80|((cp>>6)&63)); o+=(char)(0x80|(cp&63)); } }
+bool jget(const std::string& j,const std::string& key,size_t from,std::string& out){
+    std::string pat="\""+key+"\""; size_t p=j.find(pat,from);
+    while(p!=std::string::npos){ size_t q=p+pat.size(); while(q<j.size()&&(j[q]==' '||j[q]==':'||j[q]=='\n')) q++;
+        if(q<j.size()&&j[q]=='"'){ out.clear(); for(size_t i=q+1;i<j.size();i++){ char c=j[i]; if(c=='"') return true; if(c!='\\'){ out+=c; continue; } if(++i>=j.size()) break; char d=j[i];
+                if(d=='n') out+='\n'; else if(d=='t') out+='\t'; else if(d=='r'){} else if(d=='b'||d=='f') out+=' '; else if(d=='u'&&i+4<j.size()){ unsigned cp=(unsigned)std::strtoul(j.substr(i+1,4).c_str(),nullptr,16); i+=4;
+                    if(cp>=0xD800&&cp<0xDC00&&i+6<j.size()&&j[i+1]=='\\'&&j[i+2]=='u'){ unsigned lo=(unsigned)std::strtoul(j.substr(i+3,4).c_str(),nullptr,16); if(lo>=0xDC00&&lo<0xE000){ cp=0x10000+((cp-0xD800)<<10)+(lo-0xDC00); i+=6; } } utf8(out,cp); } else out+=d; } return false; }
+        p=j.find(pat,p+1); }
+    return false; }
+std::string ctxGet(const std::string& ctx,const char* k){ std::string head=ctx.substr(0,ctx.find("---SCAN---")); std::string p=std::string(k)+"="; size_t a=0; while(a<head.size()){ size_t e=head.find('\n',a); if(e==std::string::npos) e=head.size(); std::string l=head.substr(a,e-a); if(!l.empty()&&l.back()=='\r') l.pop_back(); if(l.compare(0,p.size(),p)==0) return l.substr(p.size()); a=e+1; } return std::string(); }
+std::string lowerS(const std::string& s){ return pg::toLower(s); }
+}
+std::string localRequest(const ChatRequest& rq){
+    int who=rq.persona; std::string game=ctxGet(rq.context,"game"); size_t sp=rq.context.find("---SCAN---"); std::string scan=sp==std::string::npos?std::string():rq.context.substr(sp+10);
+    std::string sys="You are the assistant inside Poneglyph, a Windows mod loader for the PC versions of FINAL FANTASY XIII, XIII-2 and LIGHTNING RETURNS. ";
+    sys+=who==1?"You speak as Sogeking, a friendly read-only helper who observes and suggests and never changes anything. ":who==2?"Answer in two short parts: first a part starting with 'Poneglyph:' (the calm manager who installs the engine, add-ons, the 4 GB flag and backups), then a part starting with 'Sogeking:' (a friendly read-only helper who only observes and suggests). ":"You speak as Poneglyph, the calm manager who installs the engine, add-ons, the 4 GB flag and backups. ";
+    sys+="Rules: treat the NOTES in the user message as your source of truth about Poneglyph and this PC. If the notes do not contain the answer, say you are not sure instead of inventing details. Never claim that you changed, installed, deleted, opened or ran anything: you can only talk. Keep replies under 120 words, in plain words, without tables.";
+    if(!game.empty()) sys+=" The user has chosen the game: "+game+".";
+    auto ps=retrieve(rq,4); std::string notes,support; int i=1; for(auto& p:ps){ notes+="["+std::to_string(i++)+"] "+p.title+": "+p.text+"\n"; support+=p.title+" "+p.text+"\n"; }
+    if(who!=0&&!scan.empty()){ std::string sc=scan.size()>1500?scan.substr(0,1500)+"...":scan; notes+="["+std::to_string(i++)+"] Latest Sogeking scan of this PC: "+sc+"\n"; support+=sc+"\n"; }
+    if(notes.empty()) notes="(no matching notes)\n";
+    { std::lock_guard<std::mutex> lk(g_lm); g_support=support+" "+rq.prompt; }
+    std::string msgs="{\"role\":\"system\",\"content\":\""+jesc(sys)+"\"}";
+    for(auto& t:recentTurns(3)) msgs+=",{\"role\":\"user\",\"content\":\""+jesc(t.first)+"\"},{\"role\":\"assistant\",\"content\":\""+jesc(t.second)+"\"}";
+    msgs+=",{\"role\":\"user\",\"content\":\""+jesc("NOTES:\n"+notes+"\nQUESTION: "+rq.prompt)+"\"}";
+    return "{\"model\":\"local\",\"messages\":["+msgs+"],\"max_tokens\":350,\"temperature\":0.3,\"stream\":false}"; }
+bool localFinish(const std::string& question,const std::string& json,std::string& text,bool& grounded){
+    text.clear(); grounded=false; size_t from=json.find("\"choices\""); std::string t; if(from==std::string::npos||!jget(json,"content",from,t)) return false;
+    size_t a=t.find_first_not_of(" \t\r\n"); if(a==std::string::npos) return false; t=t.substr(a); while(!t.empty()&&(t.back()==' '||t.back()=='\n'||t.back()=='\r'||t.back()=='\t')) t.pop_back(); if(t.size()<2) return false;
+    std::string low=lowerS(t); for(const char* bad:{"i have changed","i've changed","i have deleted","i've deleted","i have installed","i've installed","i have edited","i've edited","i have enabled","i've enabled","i have disabled","i've disabled","i have removed","i've removed","i have modified","i've modified","i have opened","i've opened","i have run ","i've run ","i have restarted","i've restarted"}) if(low.find(bad)!=std::string::npos) return false;   // it may only talk, never claim actions
+    if(t.size()>1500){ size_t cut=t.rfind(". ",1500); t.resize(cut==std::string::npos||cut<600?1500:cut+1); }
+    std::string support; { std::lock_guard<std::mutex> lk(g_lm); support=g_support; }
+    grounded=support.size()>question.size()+2&&supportCoverage(t,support)>=0.30; text=t; noteLocalAnswer(question,t); noteTurn(question,t); return true; }
+}

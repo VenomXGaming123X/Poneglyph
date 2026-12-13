@@ -30,6 +30,15 @@ PG_BRAIN_API int pgbrain_study(const char* brainDir,const char* docDirs,char* ou
     if(!brainDir||!out||capacity<=1) return -1; out[0]=0; std::vector<std::string> dirs; std::string cur; for(const char* p=docDirs?docDirs:"";;p++){ if(*p=='|'||!*p){ if(!cur.empty()) dirs.push_back(cur); cur.clear(); if(!*p) break; } else cur.push_back(*p); }
     try{ int n=0; std::string rep=pgbrain::study(brainDir,dirs,&n); copyOut(rep,out,capacity); return n; } catch(...){ copyOut("Studying stopped because of an error. Nothing was changed.",out,capacity); return -1; }
 }
+PG_BRAIN_API int pgbrain_local_request(const char* question,int persona,const char* context,const char* brainDir,char* out,int capacity){
+    if(!question||!out||capacity<=1) return -1; out[0]=0;
+    try{ pgbrain::ChatRequest rq; rq.prompt=question; rq.persona=persona<0?0:persona>2?2:persona; rq.context=context?context:""; rq.brainDir=brainDir?brainDir:""; std::string b=pgbrain::localRequest(rq); if((int)b.size()>=capacity) return -1; return copyOut(b,out,capacity); } catch(...){ return -1; }
+}
+PG_BRAIN_API int pgbrain_local_finish(const char* question,const char* responseJson,char* out,int capacity,int* grounded){
+    if(grounded) *grounded=0; if(!question||!responseJson||!out||capacity<=1) return -1; out[0]=0;
+    try{ std::string t; bool g=false; if(!pgbrain::localFinish(question,responseJson,t,g)) return -1; if(grounded) *grounded=g?1:0; return copyOut(t,out,capacity); } catch(...){ return -1; }
+}
+PG_BRAIN_API void pgbrain_note_turn(const char* question,const char* answer){ try{ if(question&&answer) pgbrain::noteTurn(question,answer); } catch(...){} }
 PG_BRAIN_API int pgbrain_train_tokenizer(const char* corpusDir,const char* outFile,int vocabSize){
     if(!corpusDir||!outFile) return 0; std::string corpus; std::error_code ec;
     for(fs::recursive_directory_iterator it(fs::u8path(corpusDir),ec),end; !ec&&it!=end; it.increment(ec)){

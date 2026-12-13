@@ -1,5 +1,5 @@
 # PoneglyphBrain - standalone module. PoneglyphEngine (d3d9.dll) never links or loads it, so it costs a running game nothing.
-add_library(PoneglyphBrainLib STATIC pg_tokenizer.cpp pg_governance.cpp pg_symbolic.cpp pg_assistant.cpp pg_learner.cpp pg_transformer.cpp pg_trainer.cpp pg_brain_api.cpp)
+add_library(PoneglyphBrainLib STATIC pg_tokenizer.cpp pg_governance.cpp pg_symbolic.cpp pg_assistant.cpp pg_localai.cpp pg_learner.cpp pg_transformer.cpp pg_trainer.cpp pg_brain_api.cpp)
 target_include_directories(PoneglyphBrainLib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(PoneglyphBrainLib PUBLIC PoneglyphCore)
 target_compile_definitions(PoneglyphBrainLib PUBLIC PG_BRAIN_STATIC)

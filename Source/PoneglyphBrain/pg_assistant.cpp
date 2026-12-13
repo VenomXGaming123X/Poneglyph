@@ -119,7 +119,8 @@ ChatReply chat(const ChatRequest& rq){
     // 2. feedback on the last answer
     bool good=isOneOf(t,{"good","correct","right","yes","thanks","thank you","great","perfect","that's right","thats right","that is right","nice","awesome","exactly","good answer","thx","ty","helpful","that helped","that worked"});
     bool bad=isOneOf(t,{"bad","wrong","incorrect","no","nope","that's wrong","thats wrong","that is wrong","not right","not correct","wrong answer","bad answer","that's not right","thats not right","not what i asked","no that's wrong"});
-    if(good||bad){ if(!g_last.key.empty()&&g_last.key.compare(0,5,"tool:")!=0&&g_last.key!="none"){ addAssoc(dir,g_last.key,g_last.q,good?1:-1); }
+    if(good&&g_last.key.compare(0,2,"l:")==0&&!g_last.answer.empty()){ std::string a2=g_last.answer; if(a2.size()>1200) a2.resize(1200); std::string r2=teach(dir,g_last.q,a2); g_last.key=std::string(); speak("You approved that answer, so I keep it. "+r2); return R; }   // the owner's thumbs-up turns a local-model answer into permanent knowledge
+    if(good||bad){ if(!g_last.key.empty()&&g_last.key.compare(0,5,"tool:")!=0&&g_last.key.compare(0,2,"l:")!=0&&g_last.key!="none"){ addAssoc(dir,g_last.key,g_last.q,good?1:-1); }
         if(good){ if(rq.learning&&!g_last.q.empty()&&!g_last.answer.empty()){ std::string line="{\"prompt\":\""+esc(pg::sanitizeText(g_last.q,extraNames()))+"\",\"tool\":\"\",\"answer\":\""+esc(pg::sanitizeText(g_last.answer,extraNames()))+"\",\"domain\":\"None\"}"; if(!secretish(g_last.q)&&!secretish(g_last.answer)&&!classifyKnowledge(g_last.q+g_last.answer).tier2) appendLine(dir/"training_buffer.jsonl",line); }
             speak(g_last.key.empty()?"You're welcome!":g_last.key.compare(0,5,"tool:")==0?"Glad it was right. Exact checks are computed fresh every time, so there is nothing to memorise.":g_last.key=="none"?"Thanks! (That one was not an answer yet. Teach me with  teach: question => answer.)":"Thanks! I noted that answer fits that question, so I will prefer it next time."); }
         else speak((g_last.key.empty()||g_last.key=="none")?"Tell me what the right answer is with  teach: <your question> => <right answer>  and I will use it from now on.":g_last.key.compare(0,5,"tool:")==0?"Exact checks come straight from your files, so if that looks wrong please tell me what you expected (teach: <question> => <answer>) and check the path I used.":"Sorry about that, I will not use that answer for that question again. If you tell me the right one with  teach: <your question> => <right answer>  I will use it from now on."); return R; }
@@ -156,7 +157,7 @@ ChatReply chat(const ChatRequest& rq){
             std::string rel; int c=0; for(auto& x:all){ if(x.doc==h.doc||x.doc->studied||x.conf<h.conf*0.8) continue; rel+=(c?", ":"")+x.doc->title; if(++c>=2) break; } if(!rel.empty()) a+="\n(Related: "+rel+")"; answers[i]=a; } }
     if(!answers[0].empty()||!answers[1].empty()){ std::string key=!keys[0].empty()?keys[0]:keys[1]; g_last=Last{q,key,!answers[0].empty()?answers[0]:answers[1],g_last.path};
         if(P==2){ if(answers[0].empty()) R.text=voice(1,answers[1]); else if(answers[1].empty()) R.text=voice(0,answers[0]); else R.text=both(answers[0],answers[1]); } else speak(answers[0]);
-        R.text+="\n\n(Say \"good\" if that helped, or \"wrong\" if not: I learn from it.)"; return R; }
+        R.text+="\n\n(Say \"good\" if that helped, or \"wrong\" if not: I learn from it.)"; R.code=3; return R; }   // code 3: answered from notes
     // 8. honest "I don't know"
     g_last=Last{q,"none","",g_last.path};
     if(rq.learning){ auto un=readLines(dir/"unanswered.txt"); std::string sq=pg::sanitizeText(q,extraNames()); if(!secretish(sq)&&!classifyKnowledge(sq).tier2){ bool dup=false; for(auto& u:un) if(u==sq) dup=true; if(!dup){ un.push_back(sq); if(un.size()>200) un.erase(un.begin(),un.begin()+(long)(un.size()-200)); writeLines(dir/"unanswered.txt",un); } } }
@@ -182,4 +183,16 @@ std::string study(const std::string& brainDirS,const std::vector<std::string>& d
     fs::create_directories(dir/"corpus",ec); pg::writeFileAtomic(dir/"corpus"/"knowledge.txt",cp);
     if(chunksOut) *chunksOut=(int)rows.size();
     return "Studied "+std::to_string(docsRead)+" document(s) and kept "+std::to_string(rows.size())+" passage(s) I can now quote when you ask"+(skipped?(" ("+std::to_string(skipped)+" passage(s) skipped: private or locked topics)"):std::string())+".\nMy memory: "+num(facts.size())+" thing(s) you taught me, "+num(merged.size())+" answer vote(s). Built-in knowledge: "+num(sizeof(kKnow)/sizeof(kKnow[0]))+" topics."; }
+
+// ------------------------------------------------------------------ helpers for the local language model
+static std::vector<std::pair<std::string,std::string>> g_hist; static std::string g_passages;
+void noteTurn(const std::string& q,const std::string& a){ std::lock_guard<std::mutex> lk(g_m); std::string aa=a; if(aa.size()>500) aa.resize(500); g_hist.push_back({q.size()>400?q.substr(0,400):q,aa}); if(g_hist.size()>6) g_hist.erase(g_hist.begin()); }
+std::vector<std::pair<std::string,std::string>> recentTurns(int n){ std::lock_guard<std::mutex> lk(g_m); size_t from=g_hist.size()>(size_t)n?g_hist.size()-(size_t)n:0; return std::vector<std::pair<std::string,std::string>>(g_hist.begin()+(long)from,g_hist.end()); }
+void noteLocalAnswer(const std::string& q,const std::string& a){ std::lock_guard<std::mutex> lk(g_m); g_last=Last{q,"l:"+hash8(a),a,g_last.path}; }
+double supportCoverage(const std::string& reply,const std::string& support){ auto rt=terms(reply); auto st=terms(support); std::set<std::string> S(st.begin(),st.end()),R; size_t n=0,hit=0; for(auto& w:rt){ if(w.size()<4||!R.insert(w).second) continue; n++; if(S.count(w)) hit++; } return n?(double)hit/(double)n:0.0; }
+std::vector<Passage> retrieve(const ChatRequest& rq,int n,double minConf){
+    std::vector<Passage> out; fs::path dir=fs::u8path(rq.brainDir.empty()?std::string("."):rq.brainDir); std::lock_guard<std::mutex> lk(g_m);
+    auto docs=buildIndex(dir,rq.persona,true); auto assoc=loadAssoc(dir); std::vector<Hit> all; best(docs,rq.prompt,assoc,&all); std::sort(all.begin(),all.end(),[](const Hit& a,const Hit& b){ return a.conf>b.conf; });
+    for(auto& h:all){ if((int)out.size()>=n||h.conf<minConf) break; std::string t=h.doc->text; if(t.size()>900) t=t.substr(0,900)+"..."; out.push_back(Passage{h.doc->title.empty()?h.doc->source:h.doc->title,t}); }
+    return out; }
 }

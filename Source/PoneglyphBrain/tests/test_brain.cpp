@@ -102,7 +102,7 @@ int main(){
       auto pa=ask(0,"what is sogeking"), sa=ask(1,"what is sogeking"); CHECK(has(pa.text,"Poneglyph:")); CHECK(has(sa.text,"Sogeking:"));
       CHECK(has(ask(2,"who are you").text,"Sogeking:")&&has(ask(2,"who are you").text,"Poneglyph:"));
       CHECK(ask(1,"scan").code==1); CHECK(has(ask(1,"scan","---SCAN---\nSOGEKING REPORT test").text,"SOGEKING REPORT test"));
-      CHECK(has(ask(0,"how do I fix the zorblax glitch").text,"do not know")); CHECK(ask(0,"how do I fix the zorblax glitch").code==2); CHECK(has(ask(2,"What do you need both for improvements ?").text,"teach:")); CHECK(ask(2,"What do you need both for improvements ?").code==0); CHECK(ask(0,"what is poneglyph").code==0);                                // honest, not invented
+      CHECK(has(ask(0,"how do I fix the zorblax glitch").text,"do not know")); CHECK(ask(0,"how do I fix the zorblax glitch").code==2); CHECK(has(ask(2,"What do you need both for improvements ?").text,"teach:")); CHECK(ask(2,"What do you need both for improvements ?").code==0); CHECK(ask(0,"what is poneglyph").code==3);                                // honest, not invented
       CHECK(has(ask(0,"teach: where are my saves => Saves live in Documents\\My Games").text,"I learned"));
       CHECK(has(ask(0,"where are my saves").text,"Documents\\My Games"));
       CHECK(has(ask(0,"what have you learned?").text,"Things you taught me: 1"));
@@ -111,6 +111,17 @@ int main(){
       CHECK(has(ask(0,"teach: my pass => password = hunter2hunter2").text,"") );
       ask(0,"how do I install poneglyph"); CHECK(has(ask(0,"good").text,"prefer"));
       ask(0,"what are mods"); ask(0,"wrong"); auto uq=ask(0,"zorblax frobnicate quux",std::string(),true); CHECK(has(uq.text,"list of things to learn")); CHECK(has(ask(0,"what don't you know",std::string(),true).text,"zorblax"));
+      // ---- local language model glue (no model needed: canned server replies)
+      { pgbrain::ChatRequest lr; lr.prompt="how do I turn on the 4gb flag"; lr.persona=0; lr.brainDir=(T/"chatbrain").string(); lr.context="game=FINAL FANTASY XIII-2\n";
+        std::string body=pgbrain::localRequest(lr); CHECK(has(body,"\"messages\"")); CHECK(has(body,"NOTES:")); CHECK(has(body,"Large Address Aware")); CHECK(has(body,"\"stream\":false")); CHECK(has(body,"FINAL FANTASY XIII-2")); CHECK(!has(body,"\n\n\n"));
+        std::string txt; bool gr=false;
+        CHECK(pgbrain::localFinish(lr.prompt,"{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"Open the Memory page and press Enable 4 GB Flag. A verified backup is made first, and Restore Original undoes it.\"}}]}",txt,gr)); CHECK(has(txt,"Enable 4 GB Flag")); CHECK(gr);
+        CHECK(!pgbrain::localFinish(lr.prompt,"{\"choices\":[{\"message\":{\"content\":\"Done! I have changed your game files for you.\"}}]}",txt,gr));      // may never claim actions
+        CHECK(!pgbrain::localFinish(lr.prompt,"{\"error\":{\"code\":500}}",txt,gr)); CHECK(!pgbrain::localFinish(lr.prompt,"{\"choices\":[{\"message\":{\"content\":\"   \"}}]}",txt,gr));
+        CHECK(pgbrain::localFinish("what is the weather","{\"choices\":[{\"message\":{\"content\":\"Sunny skies and warm temperatures expected tomorrow afternoon.\"}}]}",txt,gr)); CHECK(!gr);   // not backed by my notes: flagged
+        CHECK(pgbrain::localFinish("what is quuxfrob","{\"choices\":[{\"message\":{\"content\":\"Quuxfrob is a small tool \\u00e9.\"}}]}",txt,gr)); CHECK(has(txt,"Quuxfrob is a small tool"));
+        CHECK(has(ask(0,"good").text,"You approved that answer"));                                    // the owner's thumbs-up keeps a local-model answer
+        CHECK(has(ask(0,"what is quuxfrob").text,"small tool")); }
       int chunks=0; { fs::create_directories(T/"docs"); std::ofstream o(T/"docs"/"Notes.txt"); o<<"Paradox mods\n\nThe Paradox 255 mod raises the paradigm shift limit and should be loaded after the other add-ons so it is not overridden by them.\n"; }
       std::string rep=pgbrain::study((T/"chatbrain").string(),{(T/"docs").string()},&chunks); CHECK(chunks>=1); CHECK(has(rep,"Studied 1 document"));
       CHECK(has(ask(0,"what does the paradox 255 mod do").text,"paradigm shift limit")); }

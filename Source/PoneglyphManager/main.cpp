@@ -472,14 +472,14 @@ static std::string LocalSetupText(){
     std::error_code ec; fs::create_directories(LocalAiDir()/"Models",ec); fs::path exe=FindFileIn(LocalAiDir(),L"llama-server.exe",2), model=FindModelFile();
     std::string t="Helper: Local AI is ON. A language model runs on this PC only (127.0.0.1): no account, no internet, nothing leaves your computer. It starts the first time it is needed and stops when a game runs, after 10 idle minutes, or when you quit.\n";
     if(!exe.empty()&&!model.empty()) return t+"Found: "+pathToUtf8(exe.filename())+" and model "+pathToUtf8(model.filename())+". Ready.\n\n";
-    t+="Setup (one time):\n  1. Get the Windows CPU build of llama.cpp (a zip with llama-server.exe) from https://github.com/ggml-org/llama.cpp/releases and unzip it into:\n     "+pathToUtf8(LocalAiDir())+"\n  2. Put one .gguf model file (a 3B to 4B instruct model, 4-bit, is a good size for your PC) into:\n     "+pathToUtf8(LocalAiDir()/"Models")+"\n  Check the model's licence yourself before you use or share it.\n";
-    t+=std::string(exe.empty()?"  Missing now: llama-server.exe\n":"")+(model.empty()?"  Missing now: a .gguf model file\n":"")+"Type  localai folder  to open that folder.\n\n"; return t; }
+    t+="Setup (one time, easiest): type  localai install  and I will download both pieces for you: llama.cpp (about 25 MB, from GitHub, checked against its published checksum) and Microsoft's Phi-3-mini model (about 2.4 GB, MIT licence, from Hugging Face). Nothing downloads until you type that.\nOr by hand: put the llama.cpp Windows CPU zip contents in "+pathToUtf8(LocalAiDir())+" and one .gguf model in "+pathToUtf8(LocalAiDir()/"Models")+".\n";
+    t+=std::string(exe.empty()?"  Missing now: llama-server.exe\n":"")+(model.empty()?"  Missing now: a .gguf model file\n":"")+"Type  localai folder  to open the folder.\n\n"; return t; }
 static bool LocalAlive(){ return g_srvProc&&WaitForSingleObject(g_srvProc,0)==WAIT_TIMEOUT; }
 static void LocalStop(){ std::lock_guard<std::mutex> lk(g_srvMx); if(g_srvProc){ if(WaitForSingleObject(g_srvProc,0)==WAIT_TIMEOUT){ TerminateProcess(g_srvProc,0); WaitForSingleObject(g_srvProc,3000); } CloseHandle(g_srvProc); g_srvProc=nullptr; } if(g_hwnd) KillTimer(g_hwnd,89); }
 static bool LocalStart(std::string& err){
     std::lock_guard<std::mutex> lk(g_srvMx); if(LocalAlive()) return true; if(g_srvProc){ CloseHandle(g_srvProc); g_srvProc=nullptr; }
     fs::path exe=FindFileIn(LocalAiDir(),L"llama-server.exe",2), model=FindModelFile();
-    if(exe.empty()||model.empty()){ err=std::string("Local AI is not set up yet: ")+(exe.empty()?"llama-server.exe is missing":"no .gguf model file found")+". Type  localai folder  to open the folder, or pick Helper: Off."; return false; }
+    if(exe.empty()||model.empty()){ err=std::string("Local AI is not set up yet: ")+(exe.empty()?"llama-server.exe is missing":"no .gguf model file found")+". Type  localai install  and I will download it for you, or pick Helper: Off."; return false; }
     g_srvPort=20000+(int)(GetTickCount()%9000); unsigned thr=std::max(2u,std::thread::hardware_concurrency()/2);
     std::wstring cmd=L"\""+exe.wstring()+L"\" -m \""+model.wstring()+L"\" --host 127.0.0.1 --port "+std::to_wstring(g_srvPort)+L" -c 4096 -np 1 -t "+std::to_wstring(thr);
     std::vector<wchar_t> buf(cmd.begin(),cmd.end()); buf.push_back(0); STARTUPINFOW si{}; si.cb=sizeof si; PROCESS_INFORMATION pi{}; std::wstring wd=exe.parent_path().wstring();
@@ -517,6 +517,71 @@ static void LocalAsk(const std::string& q,int who,const std::string& fallback){
             else err="the question could not be prepared"; }
         PostMessageW(hw,WM_APP_LOCAL,(WPARAM)code,(LPARAM)new std::string(code?text:err)); }).detach();
 }
+// ---------------------------------------------------------------- Local AI installer: downloads the two things Local AI needs, only when the owner types "localai install"
+// 1) llama.cpp release b13171, Windows CPU x64 zip (from GitHub), checked against its published SHA-256 before it is unpacked.
+// 2) Microsoft's Phi-3-mini-4k-instruct 4-bit GGUF (MIT licence, about 2.4 GB, from Hugging Face), checked for size and the GGUF header.
+enum { WM_APP_DL=WM_APP+9 };
+static bool g_dlBusy=false;
+static const wchar_t* kLlamaUrl=L"https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-win-cpu-x64.zip";
+static const char* kLlamaSha="5d91f747a77f5418ba825ec7f6b7a51c31fdbada720a51ad6ba3c3982525fbef";
+static const wchar_t* kModelUrl=L"https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/resolve/main/Phi-3-mini-4k-instruct-q4.gguf";
+static const wchar_t* kModelName=L"Phi-3-mini-4k-instruct-q4.gguf";
+static bool Sha256File(const fs::path& f,std::string& hex){
+    HCRYPTPROV pv=0; HCRYPTHASH h=0; bool ok=false;
+    if(!CryptAcquireContextW(&pv,nullptr,nullptr,PROV_RSA_AES,CRYPT_VERIFYCONTEXT)) return false;
+    if(CryptCreateHash(pv,CALG_SHA_256,0,0,&h)){
+        FILE* fp=_wfopen(f.c_str(),L"rb");
+        if(fp){ std::vector<BYTE> b(1<<20); size_t n; ok=true; while((n=fread(b.data(),1,b.size(),fp))>0){ if(!CryptHashData(h,b.data(),(DWORD)n,0)){ ok=false; break; } } fclose(fp);
+            if(ok){ BYTE d[32]; DWORD dl=32; if(CryptGetHashParam(h,HP_HASHVAL,d,&dl,0)&&dl==32){ static const char* hx="0123456789abcdef"; hex.clear(); for(int i=0;i<32;i++){ hex+=hx[d[i]>>4]; hex+=hx[d[i]&15]; } } else ok=false; } }
+        CryptDestroyHash(h); }
+    CryptReleaseContext(pv,0); return ok; }
+static bool DownloadFile(const std::wstring& url,const fs::path& dest,const std::string& label,HWND hw,std::string& err){
+    URL_COMPONENTSW uc{}; uc.dwStructSize=sizeof uc; wchar_t host[256]={0}, path[2048]={0}; uc.lpszHostName=host; uc.dwHostNameLength=256; uc.lpszUrlPath=path; uc.dwUrlPathLength=2048;
+    if(!WinHttpCrackUrl(url.c_str(),0,0,&uc)){ err="the download address is not valid"; return false; }
+    HINTERNET s0=WinHttpOpen(L"Poneglyph/1.0",WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0); if(!s0){ err="Windows networking could not start"; return false; }
+    WinHttpSetTimeouts(s0,15000,15000,30000,60000);
+    HINTERNET c=WinHttpConnect(s0,host,uc.nPort,0); HINTERNET r=c?WinHttpOpenRequest(c,L"GET",path,nullptr,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,WINHTTP_FLAG_SECURE):nullptr; bool ok=false;
+    fs::path part=dest; part+=L".part";
+    if(r&&WinHttpSendRequest(r,WINHTTP_NO_ADDITIONAL_HEADERS,0,WINHTTP_NO_REQUEST_DATA,0,0,0)&&WinHttpReceiveResponse(r,nullptr)){
+        DWORD st=0,sz=sizeof st; WinHttpQueryHeaders(r,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,WINHTTP_HEADER_NAME_BY_INDEX,&st,&sz,WINHTTP_NO_HEADER_INDEX);
+        DWORD cl=0; sz=sizeof cl; if(!WinHttpQueryHeaders(r,WINHTTP_QUERY_CONTENT_LENGTH|WINHTTP_QUERY_FLAG_NUMBER,WINHTTP_HEADER_NAME_BY_INDEX,&cl,&sz,WINHTTP_NO_HEADER_INDEX)) cl=0;
+        if(st!=200) err="the server answered with error "+std::to_string((unsigned long)st);
+        else { FILE* fp=_wfopen(part.c_str(),L"wb"); if(!fp) err="could not write to "+pathToUtf8(part);
+            else { unsigned long long got=0; DWORD tick=GetTickCount(); std::vector<char> b(256*1024); bool good=true;
+                for(;;){ DWORD av=0; if(!WinHttpQueryDataAvailable(r,&av)){ good=false; err="the connection was lost"; break; } if(!av) break; DWORD rd=0; if(av>b.size()) av=(DWORD)b.size();
+                    if(!WinHttpReadData(r,b.data(),av,&rd)){ good=false; err="the connection was lost"; break; } if(!rd) break;
+                    if(fwrite(b.data(),1,rd,fp)!=rd){ good=false; err="the disk is full or not writable"; break; } got+=rd;
+                    if(GetTickCount()-tick>700){ tick=GetTickCount(); std::string m="Downloading "+label+": "+std::to_string(got/1048576)+" MB"+(cl?" of "+std::to_string((unsigned long long)cl/1048576)+" MB ("+std::to_string(got*100/cl)+"%)":std::string()); PostMessageW(hw,WM_APP_DL,0,(LPARAM)new std::string(m)); } }
+                fclose(fp); if(good&&cl&&got!=cl){ good=false; err="the download ended early"; } if(good&&!got){ good=false; err="the server sent nothing"; }
+                if(good){ std::error_code ec; fs::remove(dest,ec); fs::rename(part,dest,ec); if(ec){ good=false; err="could not finish the file"; } else ok=true; }
+                if(!good){ std::error_code ec; fs::remove(part,ec); } } } }
+    else err="could not reach "+std::string(url.begin(),url.end()).substr(0,60)+" (check your internet connection)";
+    if(r) WinHttpCloseHandle(r); if(c) WinHttpCloseHandle(c); WinHttpCloseHandle(s0); return ok; }
+static void LocalInstall(){
+    if(g_dlBusy){ LoungeAppend("The Local AI download is already running. Progress is shown in the status bar.\n\n"); return; }
+    if(g_running||g_mon.on){ LoungeAppend("A game is running, so I will not start a big download now. Try again after the game closes.\n\n"); return; }
+    LocalStop(); g_dlBusy=true; HWND hw=g_hwnd; fs::path dir=LocalAiDir();
+    LoungeAppend("Local AI install started. Nothing is changed outside "+pathToUtf8(dir)+". You can keep chatting; progress shows in the status bar.\n\n");
+    std::thread([hw,dir](){
+        std::string err,done; bool ok=true; std::error_code ec; fs::create_directories(dir/"Models",ec);
+        bool needExe=FindFileIn(dir,L"llama-server.exe",2).empty(), needModel=FindModelFile().empty();
+        ULARGE_INTEGER fr{}; GetDiskFreeSpaceExW(dir.c_str(),&fr,nullptr,nullptr);
+        if(needModel&&fr.QuadPart<4ull*1024*1024*1024){ ok=false; err="Not enough free disk space: the model needs about 2.4 GB and I want 4 GB free on the drive that holds "+pathToUtf8(dir)+"."; }
+        if(ok&&needExe){ fs::path zip=dir/"llama-cpp-b13171-win-cpu-x64.zip";
+            if(!DownloadFile(kLlamaUrl,zip,"llama.cpp",hw,err)){ ok=false; err="llama.cpp download failed: "+err; }
+            else { std::string hex; if(!Sha256File(zip,hex)||hex!=kLlamaSha){ ok=false; err="The llama.cpp file did not match its published checksum, so I deleted it and did NOT use it."; fs::remove(zip,ec); }
+                else { PostMessageW(hw,WM_APP_DL,0,(LPARAM)new std::string("Unpacking llama.cpp...")); wchar_t sysd[MAX_PATH]={0}; GetSystemDirectoryW(sysd,MAX_PATH);
+                    fs::path out=dir/"llama.cpp"; fs::create_directories(out,ec); std::wstring cmd=L"\""+std::wstring(sysd)+L"\\tar.exe\" -xf \""+zip.wstring()+L"\" -C \""+out.wstring()+L"\"";
+                    std::vector<wchar_t> cb(cmd.begin(),cmd.end()); cb.push_back(0); STARTUPINFOW si{}; si.cb=sizeof si; PROCESS_INFORMATION pi{};
+                    if(CreateProcessW(nullptr,cb.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi)){ WaitForSingleObject(pi.hProcess,120000); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); }
+                    fs::remove(zip,ec); if(FindFileIn(dir,L"llama-server.exe",2).empty()){ ok=false; err="I downloaded llama.cpp but could not unpack it (Windows tar.exe is needed). Unzip the file yourself into "+pathToUtf8(dir)+"."; } else done+="llama.cpp installed (checksum verified). "; } } }
+        if(ok&&needModel){ fs::path mp=dir/"Models"/kModelName;
+            if(!DownloadFile(kModelUrl,mp,"model Phi-3-mini (about 2.4 GB)",hw,err)){ ok=false; err="model download failed: "+err; }
+            else { std::error_code e2; auto sz=fs::file_size(mp,e2); char mg[4]={0}; FILE* fp=_wfopen(mp.c_str(),L"rb"); if(fp){ fread(mg,1,4,fp); fclose(fp); }
+                if(e2||sz<1500ull*1024*1024||memcmp(mg,"GGUF",4)!=0){ ok=false; err="The model file looks wrong (too small or not a GGUF file), so I deleted it."; fs::remove(mp,ec); } else done+="Model installed (Microsoft Phi-3-mini, MIT licence). "; } }
+        std::string msg=ok?("Local AI install finished. "+done+"Nothing else was changed. Choose Helper: Local AI and ask me something I have no notes for. The first answer is slow while the model loads."):("Local AI install stopped: "+err+" Whatever was already installed is kept. Type  localai install  to try again.");
+        PostMessageW(hw,WM_APP_DL,ok?1:2,(LPARAM)new std::string(msg)); }).detach(); }
+
 static void LoungeSend(){
     if(!g_loungeEdit) return; if(g_askBusy||g_netBusy){ SetStatus("Still answering your last question..."); return; }
     wchar_t wb[2048]={0}; GetWindowTextW(g_loungeEdit,wb,2047); std::string q=U(std::wstring(wb));
@@ -530,6 +595,7 @@ static void LoungeSend(){
         std::fill(k.begin(),k.end(),'\0'); return; }
     if(low=="clear key"||low=="remove key"||low=="forget key"||low=="delete key"){ g_keyEnc.clear(); if(g_netMode==3) g_netMode=0; SaveManagerSettings(); RefreshLoungeButtons(); LoungeAppend("You: "+q+"\nThe API key was deleted.\n\n"); return; }
     LoungeAppend(std::string("You (to ")+who[w]+"): "+q+"\n");
+    if(low=="localai install"||low=="install localai"||low=="install local ai"||low=="download local ai"){ LocalInstall(); return; }
     if(low=="localai folder"||low=="open localai folder"||low=="localai"){ std::error_code ec; fs::create_directories(LocalAiDir()/"Models",ec); ShellExecuteW(nullptr,L"open",LocalAiDir().wstring().c_str(),nullptr,nullptr,SW_SHOWNORMAL); LoungeAppend(LocalSetupText()); return; }
     if(low=="keep that"||low=="save that"||low=="keep this"||low=="remember that answer"){ if(g_onlineA.empty()){ LoungeAppend("There is no online answer to keep right now.\n\n"); return; } std::string a2=g_onlineA; if(a2.size()>1200) a2.resize(1200); std::string tq=g_onlineQ; g_onlineA.clear(); LoungeAsk("teach: "+tq+" => "+a2,w,false); return; }
     if(low.compare(0,7,"online:")==0){ std::string oq=q.substr(7); size_t f=oq.find_first_not_of(' '); oq=f==std::string::npos?std::string():oq.substr(f); if(oq.empty()) { LoungeAppend("Write your question after  online:\n\n"); return; }
@@ -1546,6 +1612,7 @@ static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l){
         if(w==2&&g_netMode==3){ LoungeAppend("(I do not know that offline, so I am asking the AI service...)\n"); NetAsk(g_pendingQ,g_pendingWho); return 0; }
         if(w==2) t+="\n(Tip: the Helper button can turn on Local AI, which runs on this PC and is free, so I can answer questions I have no notes for.)";
         std::string shown=t.empty()?std::string("I have no answer for that."):t; pgbrain_note_turn(g_pendingQ.c_str(),shown.c_str()); LoungeAppend(shown+"\n\n"); return 0; }
+    case WM_APP_DL: { std::string* r=(std::string*)l; std::string t=r?*r:std::string(); delete r; if(w==0){ SetStatus(t,true); return 0; } g_dlBusy=false; SetStatus("Ready"); LoungeAppend(t+"\n\n"); return 0; }
     case WM_APP_LOCAL: { std::string* r=(std::string*)l; std::string t=r?*r:std::string(); delete r; g_netBusy=false; SetStatus("Ready");
         if(w>=1){ LoungeAppend(g_netLabel+t+std::string(w==2?"\n(Local AI on this PC, from my notes. Say good to keep this answer in my memory, or wrong if it is not right.)\n\n":"\n(Local AI on this PC, general knowledge: NOT checked against my notes, so it may be wrong. Say good to keep it, or wrong if it is not right.)\n\n")); }
         else LoungeAppend(g_localFallback+"\n\n(Local AI: "+t+")\n\n"); return 0; }

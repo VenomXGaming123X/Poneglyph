@@ -25,6 +25,9 @@ set(PG_FONTS
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Fonts/Cinzel-Bold.ttf")
   configure_file("${CMAKE_CURRENT_SOURCE_DIR}/Fonts/Cinzel-Bold.ttf" "${PG_FONT_DIR}/cinzel.ttf" COPYONLY)
 endif()
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Fonts/Cinzel-Regular.ttf")
+  configure_file("${CMAKE_CURRENT_SOURCE_DIR}/Fonts/Cinzel-Regular.ttf" "${PG_FONT_DIR}/cinzel-regular.ttf" COPYONLY)
+endif()
 set(PG_FONT_RC "")
 foreach(entry ${PG_FONTS})
   string(REPLACE "|" ";" parts "${entry}")
@@ -48,6 +51,10 @@ foreach(entry ${PG_FONTS})
     endif()
   endif()
 endforeach()
+# Cinzel Regular (id 207) completes the Cinzel family for normal-weight text; it comes only from the bundled file
+if(EXISTS "${PG_FONT_DIR}/cinzel-regular.ttf")
+  string(APPEND PG_FONT_RC "207 RCDATA \"${PG_FONT_DIR}/cinzel-regular.ttf\"\n")
+endif()
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/pg_fonts.rc" "${PG_FONT_RC}")
 
 

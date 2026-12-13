@@ -74,7 +74,7 @@ struct Page { std::vector<HWND> buttons; HWND main=nullptr, second=nullptr, card
 static HINSTANCE g_inst; static HWND g_hwnd, g_status, g_progress; static Page g_pages[PG_COUNT];
 static int g_page=PG_HOME, g_theme=0, g_cur=0, g_dpi=96; static HFONT g_fBody,g_fBold,g_fTitle,g_fSmall,g_fText,g_fMono,g_fHead,g_fBrand=nullptr; static int g_nextStep=0; static wchar_t g_faceBody[LF_FACESIZE]=L"Segoe UI",g_faceMono[LF_FACESIZE]=L"Consolas",g_faceHead[LF_FACESIZE]=L"Segoe UI";
 static int g_laaState=-1; static LaunchOptions g_opt; static std::vector<ControllerInfo> g_ctl;
-static const wchar_t* kFontNames[5]={L"Inter",L"Exo 2",L"Rajdhani",L"Chakra Petch",L"Nunito"};
+static const int kFontCount=6; static const wchar_t* kFontNames[kFontCount]={L"Inter",L"Exo 2",L"Rajdhani",L"Chakra Petch",L"Nunito",L"Cinzel"};
 static const wchar_t* kSizeNames[4]={L"Small",L"Medium",L"Large",L"Extra large"}; static const int kSizeTenths[4]={90,100,110,130};
 static int g_fontIdx=0,g_sizeIdx=1,g_hover=0,g_capHover=0,g_homeScroll=0; static bool g_bold=false,g_welcome=true,g_helpOpen=false; static RECT g_helpRect{}; static int g_renderMode=0; static std::string g_exitText; static bool g_trayOpt=false,g_explainOpt=true; static bool g_running=false, g_fpsOverlay=false; static int g_playHz=0; static bool g_hzChanged=false; static std::vector<int> g_hzList; static HWND g_loungeEdit=nullptr,g_loungeSend=nullptr; static int g_loungeWho=0; static bool g_loungeLearn=false; static std::string g_loungeText; static std::atomic<bool> g_brainBusy(false); static HMODULE g_brainDll=nullptr; static int g_mipIdx=0,g_anisoIdx=0,g_vsyncIdx=0,g_capIdx=0,g_dispModeIdx=0,g_monitorIdx=0,g_refreshIdx=0; static bool g_triple=false; static const int kRefresh[8]={0,60,75,100,120,144,165,240}; static const int kAniso[5]={0,2,4,8,16}, kCap[15]={0,30,40,45,50,60,72,75,90,100,120,144,165,180,240}; static const char* kVsyncKey[3]={"default","off","on"}; static const char* kMipKey[4]={"default","-0.5","-1","0.5"}; static std::string g_runInfo,g_runName,g_runSince,g_runStamp; static HangTracker g_hang; static uint64_t g_lastWS=0,g_lastPriv=0;
 static HBRUSH g_brBg,g_brSide,g_brEdit; static std::map<int,bool> g_toggle; static int g_summarySecs=10, g_logLevel=2;
@@ -125,7 +125,7 @@ static void RunAsync(const std::string& msg,std::function<void()> work,std::func
 }
 // ------------------------------------------------------------------ settings persistence
 static void LoadManagerSettings(){
-    IniFile i; i.load(appDataDir()/"manager.ini"); g_theme=std::clamp(i.getInt("UI","Theme",0),0,kThemeCount-1); g_cur=std::clamp(i.getInt("UI","Profile",0),0,2); g_fontIdx=std::clamp(i.getInt("UI","Font",0),0,4); g_sizeIdx=std::clamp(i.getInt("UI","Size",1),0,3); g_bold=i.getBool("UI","Bold",false); g_welcome=i.getBool("UI","Welcome",true); g_trayOpt=i.getBool("UI","TrayWhilePlaying",false); g_loungeWho=std::clamp(i.getInt("Lounge","Who",0),0,2); g_loungeLearn=i.getBool("Lounge","Learn",false); g_explainOpt=i.getBool("UI","ExplainExit",true);
+    IniFile i; i.load(appDataDir()/"manager.ini"); g_theme=std::clamp(i.getInt("UI","Theme",0),0,kThemeCount-1); g_cur=std::clamp(i.getInt("UI","Profile",0),0,2); g_fontIdx=std::clamp(i.getInt("UI","Font",0),0,kFontCount-1); g_sizeIdx=std::clamp(i.getInt("UI","Size",1),0,3); g_bold=i.getBool("UI","Bold",false); g_welcome=i.getBool("UI","Welcome",true); g_trayOpt=i.getBool("UI","TrayWhilePlaying",false); g_loungeWho=std::clamp(i.getInt("Lounge","Who",0),0,2); g_loungeLearn=i.getBool("Lounge","Learn",false); g_explainOpt=i.getBool("UI","ExplainExit",true);
     for(auto& p:g_prof){ auto gi=gameInfo(p.id); auto e=i.get(std::string("Game.")+gi->key,"Exe"); if(!e.empty()) p.exe=pathFromUtf8(e); }
 }
 static void SaveManagerSettings(){
@@ -926,7 +926,7 @@ static void OpenDropdown(int id){
     case C_SUMMARY: d.items={L"Every 5 seconds",L"Every 10 seconds",L"Every 30 seconds",L"Every 60 seconds"}; for(int k=0;k<4;k++) if(kSummary[k]==g_summarySecs) d.sel=k; break;
     case C_LOGLEVEL: for(int k=0;k<4;k++) d.items.push_back(W(kLogNames[k])); d.sel=g_logLevel; break;
     case C_THEME: for(int k=0;k<kThemeCount;k++) d.items.push_back(kThemes[k].name); d.sel=g_theme; break;
-    case C_FONT: for(int k=0;k<5;k++) d.items.push_back(std::wstring(kFontNames[k])+(FontExists(kFontNames[k])?L"":L"   (not installed)")); d.sel=g_fontIdx; break;
+    case C_FONT: for(int k=0;k<kFontCount;k++) d.items.push_back(std::wstring(kFontNames[k])+(FontExists(kFontNames[k])?L"":L"   (not installed)")); d.sel=g_fontIdx; break;
     case C_RENDERER: d.items={L"Windows Direct3D 9 (default)",L"DXVK (Vulkan)"}; d.sel=g_renderMode; break;
     case C_FSIZE: for(int k=0;k<4;k++) d.items.push_back(kSizeNames[k]); d.sel=g_sizeIdx; break;
     case O_FULLSCREEN: d.items={L"Off",L"On"}; d.sel=g_opt.fullscreen?1:0; break;
@@ -965,7 +965,7 @@ static void OnDropdownPick(int id,int i){
     case C_SUMMARY: if(i>=0&&i<4) g_summarySecs=kSummary[i]; RefreshSettingButtons(); break;
     case C_LOGLEVEL: if(i>=0&&i<4) g_logLevel=i; RefreshSettingButtons(); break;
     case C_THEME: if(i>=0&&i<kThemeCount){ g_theme=i; SaveManagerSettings(); ApplyTheme(); } break;
-    case C_FONT: if(i>=0&&i<5){ g_fontIdx=i; SaveManagerSettings(); ApplyFonts(); RefreshSettingButtons(); ShowPage(g_page); RedrawWindow(g_hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN); } break;
+    case C_FONT: if(i>=0&&i<kFontCount){ g_fontIdx=i; SaveManagerSettings(); ApplyFonts(); RefreshSettingButtons(); ShowPage(g_page); RedrawWindow(g_hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN); } break;
     case C_RENDERER: if(i>=0&&i<2) ApplyRenderer(i); break;
     case C_FSIZE: if(i>=0&&i<4){ g_sizeIdx=i; SaveManagerSettings(); ApplyFonts(); RefreshSettingButtons(); ShowPage(g_page); RedrawWindow(g_hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN); } break;
     case O_FULLSCREEN: g_opt.fullscreen=(i==1); RefreshOptionButtons(); break;
@@ -1147,34 +1147,25 @@ static bool FontExists(const wchar_t* face){
 }
 static void PickFace(wchar_t* out,std::initializer_list<const wchar_t*> c,const wchar_t* fallback){ for(auto f:c) if(FontExists(f)){ lstrcpyW(out,f); return; } lstrcpyW(out,fallback); }
 static void LoadBundledFonts(){   // Google Fonts embedded in Poneglyph.exe (SIL Open Font License), or a Fonts folder next to it - loaded for this program only
-    fs::path cache=appDataDir()/"Fonts"; static const char* kFiles[5]={"inter.ttf","exo2.ttf","rajdhani.ttf","chakrapetch.ttf","nunito.ttf"};
-    for(int id=201;id<=205;id++){ int k=id-201;
+    fs::path cache=appDataDir()/"Fonts"; static const char* kFiles[7]={"inter.ttf","exo2.ttf","rajdhani.ttf","chakrapetch.ttf","nunito.ttf","cinzel.ttf","cinzel-regular.ttf"};   // 206 = Cinzel Bold, 207 = Cinzel Regular (same family name)
+    for(int id=201;id<=207;id++){ int k=id-201, ni=std::min(k,kFontCount-1);
         HRSRC r=FindResourceW(nullptr,MAKEINTRESOURCEW(id),RT_RCDATA); if(!r){ g_mlog.log(LogLevel::Info,"font %s: not inside this build",kFiles[k]); continue; }
         HGLOBAL g=LoadResource(nullptr,r); void* data=g?LockResource(g):nullptr; DWORD sz=SizeofResource(nullptr,r);
         if(!data||!sz){ g_mlog.log(LogLevel::Warn,"font %s: embedded data could not be read",kFiles[k]); continue; }
-        DWORD n=0; SetLastError(0); HANDLE h=AddFontMemResourceEx(data,sz,nullptr,&n); DWORD err=h?0:GetLastError(); bool seen=h&&FontExists(kFontNames[k]); int viaFile=0;
+        DWORD n=0; SetLastError(0); HANDLE h=AddFontMemResourceEx(data,sz,nullptr,&n); DWORD err=h?0:GetLastError(); bool seen=h&&FontExists(kFontNames[ni]); int viaFile=0;
         if(!seen){ fs::path fp=cache/kFiles[k]; if(writeFileAtomic(fp,std::string((const char*)data,sz))) viaFile=AddFontResourceExW(fp.c_str(),FR_PRIVATE,nullptr); }   // fallback: register a private copy from a file
-        g_mlog.log(LogLevel::Info,"font %s: memory=%s (fonts %lu, error %lu), visible=%s, file fallback=%d",kFiles[k],h?"added":"refused",(unsigned long)n,(unsigned long)err,FontExists(kFontNames[k])?"yes":"no",viaFile); }
-    {   // Cinzel (id 206): used only for the "PONEGLYPH" name beside the sidebar logo; it is not one of the Settings font choices
-        HRSRC r=FindResourceW(nullptr,MAKEINTRESOURCEW(206),RT_RCDATA);
-        if(!r) g_mlog.log(LogLevel::Info,"font cinzel.ttf: not inside this build");
-        else { HGLOBAL g=LoadResource(nullptr,r); void* data=g?LockResource(g):nullptr; DWORD sz=SizeofResource(nullptr,r);
-            if(!data||!sz) g_mlog.log(LogLevel::Warn,"font cinzel.ttf: embedded data could not be read");
-            else { DWORD n=0; HANDLE h=AddFontMemResourceEx(data,sz,nullptr,&n); int viaFile=0;
-                if(!(h&&FontExists(L"Cinzel"))){ fs::path fp=cache/"cinzel.ttf"; if(writeFileAtomic(fp,std::string((const char*)data,sz))) viaFile=AddFontResourceExW(fp.c_str(),FR_PRIVATE,nullptr); }
-                g_mlog.log(LogLevel::Info,"font cinzel.ttf: memory=%s, visible=%s, file fallback=%d",h?"added":"refused",FontExists(L"Cinzel")?"yes":"no",viaFile); } }
-    }
+        g_mlog.log(LogLevel::Info,"font %s: memory=%s (fonts %lu, error %lu), visible=%s, file fallback=%d",kFiles[k],h?"added":"refused",(unsigned long)n,(unsigned long)err,FontExists(kFontNames[ni])?"yes":"no",viaFile); }
     std::error_code ec; fs::path d=exeDir()/"Fonts"; if(!fs::is_directory(d,ec)) return;
     for(auto& e:fs::directory_iterator(d,ec)){ auto ext=toLower(pathToUtf8(e.path().extension())); if(ext==".ttf"||ext==".otf") AddFontResourceExW(e.path().c_str(),FR_PRIVATE,nullptr); }
 }
-static void LogFontStatus(){ std::string t; for(int k=0;k<5;k++) t+=U(kFontNames[k])+(FontExists(kFontNames[k])?"=available ":"=NOT AVAILABLE "); g_mlog.log(LogLevel::Info,"fonts: %s",t.c_str()); }
-// true if this font really paints visible letters (guards the sidebar name against a font that loads but draws nothing)
+static void LogFontStatus(){ std::string t; for(int k=0;k<kFontCount;k++) t+=U(kFontNames[k])+(FontExists(kFontNames[k])?"=available ":"=NOT AVAILABLE "); g_mlog.log(LogLevel::Info,"fonts: %s",t.c_str()); }
 // first installed font family whose name starts with `prefix` (variable fonts can be listed under a slightly different family name)
 static bool FindFamilyStartingWith(const wchar_t* prefix,wchar_t* out){
     struct Ctx{ const wchar_t* p; wchar_t* o; bool found; } cx{prefix,out,false}; LOGFONTW lf{}; lf.lfCharSet=DEFAULT_CHARSET; HDC dc=GetDC(nullptr);
     EnumFontFamiliesExW(dc,&lf,[](const LOGFONTW* l,const TEXTMETRICW*,DWORD,LPARAM p)->int{ Ctx* c=(Ctx*)p; if(!c->found&&_wcsnicmp(l->lfFaceName,c->p,wcslen(c->p))==0){ lstrcpynW(c->o,l->lfFaceName,LF_FACESIZE); c->found=true; } return 1; },(LPARAM)&cx,0);
     ReleaseDC(nullptr,dc); return cx.found;
 }
+// true if this font really paints visible letters (guards the sidebar name against a font that loads but draws nothing)
 static bool FontDrawsInk(HFONT f,const wchar_t* t){
     HDC sd=GetDC(nullptr); HDC m=CreateCompatibleDC(sd); HBITMAP bm=CreateCompatibleBitmap(sd,300,70); HGDIOBJ ob=SelectObject(m,bm);
     RECT r={0,0,300,70}; FillRect(m,&r,(HBRUSH)GetStockObject(BLACK_BRUSH)); HGDIOBJ of=SelectObject(m,f); SetBkMode(m,TRANSPARENT); SetTextColor(m,RGB(255,255,255));

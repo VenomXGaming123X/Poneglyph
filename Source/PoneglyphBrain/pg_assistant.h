@@ -29,4 +29,6 @@ double supportCoverage(const std::string& reply,const std::string& support);
 // The local language model (llama.cpp server running on this PC). These only build and check text: the app does the HTTP.
 std::string localRequest(const ChatRequest& req);
 bool localFinish(const std::string& question,const std::string& responseJson,std::string& text,bool& grounded);
+// Evolve Brain: merge and de-duplicate what was learned and write pg_knowledge_evolved.inc (+ README) into outDir. Returns false (and says why in report) on failure.
+bool evolve(const std::string& brainDir,const std::string& outDir,std::string& report);
 }

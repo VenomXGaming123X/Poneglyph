@@ -19,6 +19,8 @@ PG_BRAIN_API int pgbrain_ask(const char* prompt,char* out,int capacity);
 // Returns the answer length (text in out), or -1 on error. Sets *needScan to 1 when Sogeking must run a fresh scan first (then out is empty), or to 2 when nothing local could answer (out holds the honest "I do not know" text).
 PG_BRAIN_API int pgbrain_chat(const char* prompt,int persona,const char* context,const char* brainDir,int learningOn,char* out,int capacity,int* needScan);
 // Studies .txt/.md documents in the folders (separated by '|'), tidies the memory, writes a plain-words report into out. Returns the number of passages kept.
+// pgbrain_evolve: writes pg_knowledge_evolved.inc + EVOLVED_README.txt into outDir from everything learned. Returns 1 on success, 0 on failure; the plain-words report goes to out.
+PG_BRAIN_API int pgbrain_evolve(const char* brainDir,const char* outDir,char* out,int capacity);
 PG_BRAIN_API int pgbrain_study(const char* brainDir,const char* docDirs,char* out,int capacity);
 // Local language model helpers (the app runs the llama.cpp server and does the HTTP; these only build and check the text).
 // pgbrain_local_request: builds the JSON body for /v1/chat/completions from the question, the best matching notes and the recent chat. Returns its length.

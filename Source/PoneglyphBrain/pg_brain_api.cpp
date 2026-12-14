@@ -26,6 +26,10 @@ PG_BRAIN_API int pgbrain_chat(const char* prompt,int persona,const char* context
         pgbrain::ChatReply r=pgbrain::chat(rq); if(needScan) *needScan=r.code; return copyOut(r.text,out,capacity); }
     catch(...){ return copyOut("Something went wrong inside the Brain while answering. Nothing was changed.",out,capacity); }
 }
+PG_BRAIN_API int pgbrain_evolve(const char* brainDir,const char* outDir,char* out,int capacity){
+    if(!brainDir||!outDir||!out||capacity<=1) return 0; out[0]=0;
+    try{ std::string rep; bool ok=pgbrain::evolve(brainDir,outDir,rep); copyOut(rep,out,capacity); return ok?1:0; } catch(...){ copyOut("Evolve Brain stopped because of an error. Nothing was changed.",out,capacity); return 0; }
+}
 PG_BRAIN_API int pgbrain_study(const char* brainDir,const char* docDirs,char* out,int capacity){
     if(!brainDir||!out||capacity<=1) return -1; out[0]=0; std::vector<std::string> dirs; std::string cur; for(const char* p=docDirs?docDirs:"";;p++){ if(*p=='|'||!*p){ if(!cur.empty()) dirs.push_back(cur); cur.clear(); if(!*p) break; } else cur.push_back(*p); }
     try{ int n=0; std::string rep=pgbrain::study(brainDir,dirs,&n); copyOut(rep,out,capacity); return n; } catch(...){ copyOut("Studying stopped because of an error. Nothing was changed.",out,capacity); return -1; }

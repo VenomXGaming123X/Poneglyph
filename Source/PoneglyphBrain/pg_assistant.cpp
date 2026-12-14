@@ -22,6 +22,11 @@
 namespace pgbrain {
 namespace fs=std::filesystem;
 #include "pg_knowledge.inc"
+#if __has_include("pg_knowledge_evolved.inc")
+#include "pg_knowledge_evolved.inc"       // written by Evolve Brain
+#else
+static const Know kEvolved[]={{"none",0,"","",""}};
+#endif
 // ------------------------------------------------------------------ small helpers
 static std::string lower(const std::string& s){ return pg::toLower(s); }
 static std::string trim(std::string s){ size_t a=s.find_first_not_of(" \t\r\n"); if(a==std::string::npos) return std::string(); size_t b=s.find_last_not_of(" \t\r\n"); return s.substr(a,b-a+1); }
@@ -62,6 +67,7 @@ static std::string scanOf(const std::string& ctx){ size_t p=ctx.find("---SCAN---
 static std::vector<Doc> buildIndex(const fs::path& dir,int persona,bool includeStudied){
     std::vector<Doc> docs; int want=persona==0?1:persona==1?2:3;
     for(const Know& k:kKnow){ if(!(k.mask&want)) continue; Doc d; d.key=std::string("b:")+k.id; d.title=k.title; d.text=k.body; d.mask=k.mask; d.source="built-in knowledge"; addTerms(d,k.title,3); addTerms(d,k.keys,3); addTerms(d,k.body,1); docs.push_back(std::move(d)); }
+    for(const Know& k:kEvolved){ if(!(k.mask&want)) continue; Doc d; d.key=std::string("e:")+k.id; d.title=k.title; d.text=k.body; d.mask=k.mask; d.source="evolved from my own learning"; addTerms(d,k.title,3); addTerms(d,k.keys,3); addTerms(d,k.body,1); docs.push_back(std::move(d)); }
     for(const Fact& f:loadFacts(dir)){ Doc d; d.key="f:"+f.key; d.title=f.q; d.text=f.a; d.source="taught by you"; addTerms(d,f.q,5); addTerms(d,f.a,1); docs.push_back(std::move(d)); }
     if(includeStudied) for(auto& l:readLines(dir/"studied.tsv")){ auto c=splitTab(l); if(c.size()<3) continue; Doc d; d.key="s:"+c[0]; d.source=c[1]; d.text=unesc(c[2]); d.studied=true; addTerms(d,d.text,1); addTerms(d,c[1],1); docs.push_back(std::move(d)); }
     for(const Assoc& a:loadAssoc(dir)) if(a.w>0) for(Doc& d:docs) if(d.key==a.key) addTerms(d,a.q,3);
@@ -195,4 +201,29 @@ std::vector<Passage> retrieve(const ChatRequest& rq,int n,double minConf){
     auto docs=buildIndex(dir,rq.persona,true); auto assoc=loadAssoc(dir); std::vector<Hit> all; best(docs,rq.prompt,assoc,&all); std::sort(all.begin(),all.end(),[](const Hit& a,const Hit& b){ return a.conf>b.conf; });
     for(auto& h:all){ if((int)out.size()>=n||h.conf<minConf) break; std::string t=h.doc->text; if(t.size()>900) t=t.substr(0,900)+"..."; out.push_back(Passage{h.doc->title.empty()?h.doc->source:h.doc->title,t}); }
     return out; }
+// ------------------------------------------------------------------ Evolve Brain: gather, de-duplicate and export what the Brain has learned as ready-to-build C++ source
+static std::string cLit(const std::string& s){ std::string o="\""; for(unsigned char c:s){ if(c=='"') o+="\\\""; else if(c=='\\') o+="\\\\"; else if(c=='\n') o+="\\n"; else if(c=='\r'||c=='\t') o+=' '; else if(c<32||c>126){ char b[8]; std::snprintf(b,sizeof b,"\\%03o",(unsigned)c); o+=b; } else o+=(char)c; } return o+"\""; }
+static std::string normKey(const std::string& s){ std::string o; for(char c:s) if(std::isalnum((unsigned char)c)) o+=(char)std::tolower((unsigned char)c); return o; }
+static std::string jfield(const std::string& line,const char* key){ std::string p=std::string("\"")+key+"\":\""; size_t a=line.find(p); if(a==std::string::npos) return std::string(); a+=p.size(); std::string o; for(size_t i=a;i<line.size();i++){ char c=line[i]; if(c=='\\'&&i+1<line.size()){ o+=c; o+=line[++i]; continue; } if(c=='"') break; o+=c; } return unesc(o); }
+static std::string keysOf(const std::string& q){ std::string out,w; std::set<std::string> seen; int n=0; for(char c:lower(q)+" "){ if(std::isalnum((unsigned char)c)) w+=c; else { if(w.size()>=4&&seen.insert(w).second&&n<12){ if(!out.empty()) out+=' '; out+=w; n++; } w.clear(); } } return out; }
+bool evolve(const std::string& brainDir,const std::string& outDir,std::string& report){
+    fs::path dir=brainDir, out=outDir; struct E{ std::string id,title,keys,body; };
+    std::vector<E> es; std::set<std::string> seen; size_t dup=0,skipped=0,nFacts=0,nChats=0,nDocs=0;
+    for(const Know& k:kKnow) seen.insert(normKey(k.body));
+    auto add=[&](std::string title,std::string body,size_t& counter){ auto trim=[](std::string& s){ size_t a=s.find_first_not_of(" \t\r\n"); if(a==std::string::npos){ s.clear(); return; } s=s.substr(a); while(!s.empty()&&(s.back()==' '||s.back()=='\n'||s.back()=='\r'||s.back()=='\t')) s.pop_back(); };
+        trim(title); trim(body); if(title.size()<3||body.size()<8){ skipped++; return; } if(secretish(title)||secretish(body)||classifyKnowledge(title+" "+body).tier2){ skipped++; return; }
+        title=pg::sanitizeText(title,extraNames()); body=pg::sanitizeText(body,extraNames()); if(title.size()>160) title.resize(160); if(body.size()>1500){ size_t cut=body.rfind(". ",1500); body.resize(cut==std::string::npos||cut<600?1500:cut+1); }
+        if(!seen.insert(normKey(body)).second){ dup++; return; } if(es.size()>=400){ skipped++; return; }
+        E e; e.id="ev_"+hash8(lower(title)+normKey(body)); e.title=title; e.keys=keysOf(title+" "+body.substr(0,200)); e.body=body; es.push_back(std::move(e)); counter++; };
+    for(const Fact& f:loadFacts(dir)) add(f.q,f.a,nFacts);
+    for(auto& l:readLines(dir/"training_buffer.jsonl")){ std::string q=jfield(l,"prompt"), a=jfield(l,"answer"); if(!q.empty()&&!a.empty()) add(q,a,nChats); }
+    for(auto& l:readLines(dir/"studied.tsv")){ auto c=splitTab(l); if(c.size()<3) continue; std::string src=c[1], tx=unesc(c[2]); size_t sl=src.find_last_of("/\\"); if(sl!=std::string::npos) src=src.substr(sl+1); add("From my documents ("+src+")",tx,nDocs); }
+    std::error_code ec; fs::create_directories(out,ec);
+    std::string stamp; { std::time_t t=std::time(nullptr); char b[32]; std::strftime(b,sizeof b,"%Y-%m-%d %H:%M",std::localtime(&t)); stamp=b; }
+    std::string inc="// Generated by Poneglyph \"Evolve Brain\" on "+stamp+". Do not edit by hand: press Evolve Brain again to regenerate.\n// To apply: copy this file next to pg_assistant.cpp (Source/PoneglyphBrain) and rebuild. pg_assistant.cpp picks it up automatically.\n// "+std::to_string(es.size())+" entr"+(es.size()==1?"y":"ies")+": "+std::to_string(nFacts)+" taught/approved fact(s), "+std::to_string(nChats)+" verified chat(s), "+std::to_string(nDocs)+" studied passage(s). Private, locked and secret-looking topics are excluded; duplicates were merged.\n";
+    inc+="static const Know kEvolved[]={\n"; for(auto& e:es) inc+="{"+cLit(e.id)+",3,"+cLit(e.title)+","+cLit(e.keys)+",\n "+cLit(e.body)+"},\n"; inc+="{\"none\",0,\"\",\"\",\"\"}   // end marker (mask 0 is ignored)\n};\n";
+    { std::ofstream f(out/"pg_knowledge_evolved.inc",std::ios::binary); if(!f){ report="I could not write to "+out.string()+". Choose another folder with  evolve folder  or check that it is writable."; return false; } f<<inc; if(!f){ report="Writing to "+out.string()+" failed (disk full?)."; return false; } }
+    { std::ofstream r(out/"EVOLVED_README.txt",std::ios::binary); r<<"Poneglyph Evolve Brain - generated "<<stamp<<"\n\nWhat this is: pg_knowledge_evolved.inc holds "<<es.size()<<" knowledge entries your Poneglyph gathered (facts you taught, answers you approved, passages from documents you had it study). It is plain C++ data in the same format as the built-in knowledge.\n\nTo apply (for the project owner / GitHub):\n  1. Copy pg_knowledge_evolved.inc into Source/PoneglyphBrain/ next to pg_assistant.cpp.\n  2. Rebuild. Nothing else needs changing: pg_assistant.cpp includes the file automatically when it exists.\n  3. Commit it, for example:  git add Source/PoneglyphBrain/pg_knowledge_evolved.inc && git commit -m \"Brain: evolved knowledge ("<<es.size()<<" entries)\"\n\nWhat it does NOT do: it adds knowledge Poneglyph can quote in answers. It does not write new program code or new commands by itself.\nPrivacy: private, locked and secret-looking items are left out and personal names/paths are masked, but read the file before you publish it.\n"; }
+    report="Evolve Brain finished. Gathered "+std::to_string(nFacts)+" taught fact(s), "+std::to_string(nChats)+" verified chat(s) and "+std::to_string(nDocs)+" studied passage(s); merged "+std::to_string(dup)+" duplicate(s) and left out "+std::to_string(skipped)+" private, secret-looking or too-short item(s).\nWrote "+std::to_string(es.size())+" entries to:\n  "+(out/"pg_knowledge_evolved.inc").string()+"\nTo apply it: copy that file into Source/PoneglyphBrain next to pg_assistant.cpp and rebuild (details in EVOLVED_README.txt). It adds knowledge to my answers; it does not write new program code by itself.";
+    return true; }
 }

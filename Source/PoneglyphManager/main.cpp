@@ -1967,6 +1967,7 @@ static void ApplyTheme(){
 }
 static std::string SettingsHelp(){ std::string t="SETTINGS\n\nLook settings (theme, font, size, bold, welcome note) are for Poneglyph itself. The other settings are stored for each game in that game's .Poneglyph folder and apply the next time the game starts.\n\n  Poneglyph engine OFF - Poneglyph only passes the game's graphics straight to Windows. Nothing else runs.\n  Load add-ons OFF - no mods (.asi/.dll) are loaded.\n  Frame statistics - a tiny recorder writes one summary line every few seconds. OFF by default; there is no per-frame logging.\n  Hide in tray while playing - after you press Play, Poneglyph hides in the tray and uses no CPU, then shows itself again when the game ends. OFF by default.\n  Explain how the game ended - after the game closes, Poneglyph says in plain words how it ended and what Windows recorded. It never polls or samples while you play.\n\nPress Save Settings to keep your changes."; if(!g_pcSpecs.empty()) t+="\n\nYOUR PC (scanned when you pressed Scan; read only, kept in this window, sent nowhere)\n"+g_pcSpecs; return t; }
 static void ShowPcSpecs(){ g_pcSpecs=PcSpecsText(); if(g_page==PG_SETTINGS) SetMain(PG_SETTINGS,SettingsHelp()); }
+struct HdrInfo { std::vector<std::wstring> t; std::vector<int> w; HWND strip=nullptr; }; static HdrInfo g_hi[PG_COUNT];
 static void ShowPage(int p){
     if(g_page==PG_LOUNGE&&p!=PG_LOUNGE) BrainUnload();
     bool wasVis=IsWindowVisible(g_hwnd)!=0; if(wasVis) SendMessageW(g_hwnd,WM_SETREDRAW,FALSE,0);   // change everything while drawing is paused, then show the finished page in one go (no white flashes)
@@ -1980,7 +1981,6 @@ static void ShowPage(int p){
     for(int i=0;i<PG_COUNT;i++) if(HWND n=GetDlgItem(g_hwnd,ID_NAV+i)) InvalidateRect(n,nullptr,FALSE); RedrawWindow(g_hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_NOERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
 }
 // The list header is drawn by my own plain strip above the list (the system header flickered under the composited window). Column widths follow the list width.
-struct HdrInfo { std::vector<std::wstring> t; std::vector<int> w; HWND strip=nullptr; }; static HdrInfo g_hi[PG_COUNT];
 static LRESULT CALLBACK StripProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR ref){
     if(m==WM_ERASEBKGND) return 1;
     auto paint=[&](HDC dc){ RECT rc; GetClientRect(h,&rc); Fill(dc,rc,Mix(T().sidebar,T().panelLo,0.5)); SetBkMode(dc,TRANSPARENT); HGDIOBJ of=SelectObject(dc,g_fHead); SetTextColor(dc,T().header); int pg=(int)ref; HWND lv=g_pages[pg].main; int x=0;

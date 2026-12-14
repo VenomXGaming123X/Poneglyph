@@ -112,6 +112,7 @@ int main(){
       ask(0,"how do I install poneglyph"); CHECK(has(ask(0,"good").text,"prefer"));
       ask(0,"what are mods"); ask(0,"wrong"); auto uq=ask(0,"zorblax frobnicate quux",std::string(),true); CHECK(has(uq.text,"list of things to learn")); CHECK(has(ask(0,"what don't you know",std::string(),true).text,"zorblax"));
       // ---- local language model glue (no model needed: canned server replies)
+      { pgbrain::ChatRequest wr; wr.prompt="what is dxvk"; wr.persona=0; wr.brainDir=(T/"chatbrain").string(); wr.context="game=FINAL FANTASY XIII\n---WEB---\nW1 (example.org): DXVK translates Direct3D 9 calls to Vulkan.\n---ENDWEB---\n"; std::string wb=pgbrain::localRequest(wr); CHECK(has(wb,"W1 (example.org)")); CHECK(has(wb,"According to the web results")); CHECK(has(wb,"DXVK translates")); }
       { pgbrain::ChatRequest lr; lr.prompt="how do I turn on the 4gb flag"; lr.persona=0; lr.brainDir=(T/"chatbrain").string(); lr.context="game=FINAL FANTASY XIII-2\n";
         std::string body=pgbrain::localRequest(lr); CHECK(has(body,"\"messages\"")); CHECK(has(body,"NOTES:")); CHECK(has(body,"Large Address Aware")); CHECK(has(body,"\"stream\":false")); CHECK(has(body,"FINAL FANTASY XIII-2")); CHECK(!has(body,"\n\n\n"));
         std::string txt; bool gr=false;

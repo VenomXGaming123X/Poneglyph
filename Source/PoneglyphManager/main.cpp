@@ -873,6 +873,7 @@ static void RunIt(){
     std::vector<std::wstring> cmds=g_runCmds; std::string label=g_runLabel; std::wstring cwd=WorkDir().wstring(); SetLoungeView(true); SetStatus("Running code in the workspace...",true);
     std::thread([cmds,label,cwd](){ std::string all; bool good=true; for(auto& c:cmds){ WsLog("$ "+pathToUtf8(fs::path(c))); std::string out,err; DWORD code=0; bool ok=RunCapture(c,cwd,30000,true,out,code,err); if(!ok){ WsLog("stopped: "+err); all+="Stopped: "+err+".\n"; good=false; break; } WsLog("exit code "+std::to_string((unsigned long)code)); all+=out; if(code!=0){ all+="\n(exit code "+std::to_string((unsigned long)code)+")\n"; good=false; break; } }
         if(all.size()>1800) all.resize(1800); ChatPost("Ran "+label+(good?" successfully":" with a problem")+". Output:\n"+(all.empty()?std::string("(no output)"):all)); }).detach(); }
+static void KeepDrafts(std::string arg);
 static void LoungeSend(){
     if(!g_loungeEdit) return; if(g_askBusy||g_netBusy){ SetStatus("Still answering your last question..."); return; }
     wchar_t wb[2048]={0}; GetWindowTextW(g_loungeEdit,wb,2047); std::string q=U(std::wstring(wb));

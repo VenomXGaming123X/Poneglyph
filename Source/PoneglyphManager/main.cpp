@@ -73,7 +73,7 @@ enum { B_CHOOSE_EXE=200,B_SEARCH_DIR,B_INSTALL_ENGINE,B_REMOVE_ENGINE,B_LAUNCH,B
        T_ENABLED,T_LOADADDONS,T_FRAMESTATS,C_SUMMARY,C_LOGLEVEL,C_THEME,B_SAVE_SETTINGS,
        B_README,B_OPEN_LOGS,B_SUPPORT,
        H_VOICE,O_FULLSCREEN,O_VOICEJP,O_DECIDE,C_RES,C_MSAA,C_SHADOW,B_OPT_SAVE,ID_MEMCARD,
-       C_FONT,C_FSIZE,T_BOLD,T_WELCOME,ID_HERO,ID_HOMEVIEW,C_RENDERER,ID_QUICKPLAY,T_TRAY,T_EXPLAIN,O_FPS,O_ANISO,O_VSYNC,O_FPSCAP,O_MAPSIZE,B_SOG_SCAN,O_DISPMODE,O_MONITOR,O_REFRESH,O_TRIPLE,O_MIPBIAS,O_PLAYHZ,H_SEC1,H_SEC2,H_SEC3,H_SEC4,O_LOUNGE_WHO,O_LOUNGE_LEARN,B_LOUNGE_TRAIN,B_LOUNGE_SEND,O_LOUNGE_NET,B_PCSPECS,B_LOUNGE_EVOLVE,O_LOUNGE_VIEW,B_LOUNGE_ATTACH };
+       C_FONT,C_FSIZE,T_BOLD,T_WELCOME,ID_HERO,ID_HOMEVIEW,C_RENDERER,ID_QUICKPLAY,T_TRAY,T_EXPLAIN,O_FPS,O_ANISO,O_VSYNC,O_FPSCAP,O_MAPSIZE,B_SOG_SCAN,O_DISPMODE,O_MONITOR,O_REFRESH,O_TRIPLE,O_MIPBIAS,O_PLAYHZ,H_SEC1,H_SEC2,H_SEC3,H_SEC4,O_LOUNGE_WHO,O_LOUNGE_LEARN,B_LOUNGE_TRAIN,B_LOUNGE_SEND,O_LOUNGE_NET,B_PCSPECS,B_LOUNGE_EVOLVE,O_LOUNGE_VIEW,B_LOUNGE_ATTACH,B_LOUNGE_SAVECODE,B_LOUNGE_RUNCODE,O_LOUNGE_LANG };
 #define WM_APP_DONE (WM_APP+1)
 struct Page { std::vector<HWND> buttons; HWND main=nullptr, second=nullptr, card=nullptr; };
 static HINSTANCE g_inst; static HWND g_hwnd, g_status, g_progress; static Page g_pages[PG_COUNT];
@@ -83,7 +83,7 @@ static const int kFontCount=6; static const wchar_t* kFontNames[kFontCount]={L"I
 static const wchar_t* kSizeNames[4]={L"Small",L"Medium",L"Large",L"Extra large"}; static const int kSizeTenths[4]={90,100,110,130};
 static int g_fontIdx=0,g_sizeIdx=1,g_hover=0,g_capHover=0,g_homeScroll=0; static bool g_bold=false,g_welcome=true,g_helpOpen=false; static RECT g_helpRect{}; static int g_renderMode=0; static std::string g_exitText; static bool g_trayOpt=false,g_explainOpt=true; static bool g_running=false, g_fpsOverlay=false; static int g_playHz=0; static bool g_hzChanged=false; static std::vector<int> g_hzList; static HWND g_loungeEdit=nullptr,g_loungeSend=nullptr; static int g_loungeWho=0; static bool g_loungeLearn=false;
 static int g_netMode=0; static std::string g_keyEnc, g_netModel="claude-haiku-5-5", g_onlineQ, g_onlineA, g_netLabel; static bool g_netBusy=false;   /* optional online helper (Off by default) */
-static std::string g_loungeText, g_evolveDir; static std::atomic<bool> g_brainBusy(false); static HMODULE g_brainDll=nullptr; static int g_mipIdx=0,g_anisoIdx=0,g_vsyncIdx=0,g_capIdx=0,g_dispModeIdx=0,g_monitorIdx=0,g_refreshIdx=0; static bool g_triple=false; static const int kRefresh[8]={0,60,75,100,120,144,165,240}; static const int kAniso[5]={0,2,4,8,16}, kCap[15]={0,30,40,45,50,60,72,75,90,100,120,144,165,180,240}; static const char* kVsyncKey[3]={"default","off","on"}; static const char* kMipKey[4]={"default","-0.5","-1","0.5"}; static std::string g_runInfo,g_runName,g_runSince,g_runStamp; static HangTracker g_hang; static uint64_t g_lastWS=0,g_lastPriv=0;
+static std::string g_loungeText, g_evolveDir, g_ghEnc, g_ghRepo="VenomXGaming123X/Poneglyph"; static bool g_ghUpload=true; static int g_langIdx=0; static std::atomic<bool> g_brainBusy(false); static HMODULE g_brainDll=nullptr; static int g_mipIdx=0,g_anisoIdx=0,g_vsyncIdx=0,g_capIdx=0,g_dispModeIdx=0,g_monitorIdx=0,g_refreshIdx=0; static bool g_triple=false; static const int kRefresh[8]={0,60,75,100,120,144,165,240}; static const int kAniso[5]={0,2,4,8,16}, kCap[15]={0,30,40,45,50,60,72,75,90,100,120,144,165,180,240}; static const char* kVsyncKey[3]={"default","off","on"}; static const char* kMipKey[4]={"default","-0.5","-1","0.5"}; static std::string g_runInfo,g_runName,g_runSince,g_runStamp; static HangTracker g_hang; static uint64_t g_lastWS=0,g_lastPriv=0;
 static HBRUSH g_brBg,g_brSide,g_brEdit; static std::map<int,bool> g_toggle; static int g_summarySecs=10, g_logLevel=2;
 static Logger g_mlog, g_oplog; static std::mutex g_mx; static bool g_busy=false;
 struct Profile { GameId id; fs::path exe; };
@@ -132,11 +132,11 @@ static void RunAsync(const std::string& msg,std::function<void()> work,std::func
 }
 // ------------------------------------------------------------------ settings persistence
 static void LoadManagerSettings(){
-    IniFile i; i.load(appDataDir()/"manager.ini"); g_theme=std::clamp(i.getInt("UI","Theme",0),0,kThemeCount-1); g_cur=std::clamp(i.getInt("UI","Profile",0),0,2); g_fontIdx=std::clamp(i.getInt("UI","Font",0),0,kFontCount-1); g_sizeIdx=std::clamp(i.getInt("UI","Size",1),0,3); g_bold=i.getBool("UI","Bold",false); g_welcome=i.getBool("UI","Welcome",true); g_trayOpt=i.getBool("UI","TrayWhilePlaying",false); g_loungeWho=std::clamp(i.getInt("Lounge","Who",0),0,2); g_loungeLearn=i.getBool("Lounge","Learn",false); g_netMode=std::clamp(i.getInt("Lounge","Online",0),0,3); g_keyEnc=i.get("Lounge","KeyEnc",""); g_evolveDir=i.get("Lounge","EvolveDir",""); g_netModel=i.get("Lounge","Model","claude-haiku-5-5"); if(g_netModel.empty()) g_netModel="claude-haiku-5-5"; g_explainOpt=i.getBool("UI","ExplainExit",true);
+    IniFile i; i.load(appDataDir()/"manager.ini"); g_theme=std::clamp(i.getInt("UI","Theme",0),0,kThemeCount-1); g_cur=std::clamp(i.getInt("UI","Profile",0),0,2); g_fontIdx=std::clamp(i.getInt("UI","Font",0),0,kFontCount-1); g_sizeIdx=std::clamp(i.getInt("UI","Size",1),0,3); g_bold=i.getBool("UI","Bold",false); g_welcome=i.getBool("UI","Welcome",true); g_trayOpt=i.getBool("UI","TrayWhilePlaying",false); g_loungeWho=std::clamp(i.getInt("Lounge","Who",0),0,2); g_loungeLearn=i.getBool("Lounge","Learn",false); g_netMode=std::clamp(i.getInt("Lounge","Online",0),0,3); g_keyEnc=i.get("Lounge","KeyEnc",""); g_evolveDir=i.get("Lounge","EvolveDir",""); g_ghEnc=i.get("Lounge","GhTok",""); g_ghRepo=i.get("Lounge","GhRepo","VenomXGaming123X/Poneglyph"); if(g_ghRepo.empty()) g_ghRepo="VenomXGaming123X/Poneglyph"; g_ghUpload=i.getBool("Lounge","GhUpload",true); g_langIdx=std::clamp(i.getInt("Lounge","Lang",0),0,23); g_netModel=i.get("Lounge","Model","claude-haiku-5-5"); if(g_netModel.empty()) g_netModel="claude-haiku-5-5"; g_explainOpt=i.getBool("UI","ExplainExit",true);
     for(auto& p:g_prof){ auto gi=gameInfo(p.id); auto e=i.get(std::string("Game.")+gi->key,"Exe"); if(!e.empty()) p.exe=pathFromUtf8(e); }
 }
 static void SaveManagerSettings(){
-    IniFile i; i.setInt("UI","Theme",g_theme); i.setInt("UI","Profile",g_cur); i.setInt("UI","Font",g_fontIdx); i.setInt("UI","Size",g_sizeIdx); i.setBool("UI","Bold",g_bold); i.setBool("UI","Welcome",g_welcome); i.setBool("UI","TrayWhilePlaying",g_trayOpt); i.setInt("Lounge","Who",g_loungeWho); i.setBool("Lounge","Learn",g_loungeLearn); i.setInt("Lounge","Online",g_netMode); if(!g_keyEnc.empty()) i.set("Lounge","KeyEnc",g_keyEnc); i.set("Lounge","EvolveDir",g_evolveDir); i.set("Lounge","Model",g_netModel); i.setBool("UI","ExplainExit",g_explainOpt);
+    IniFile i; i.setInt("UI","Theme",g_theme); i.setInt("UI","Profile",g_cur); i.setInt("UI","Font",g_fontIdx); i.setInt("UI","Size",g_sizeIdx); i.setBool("UI","Bold",g_bold); i.setBool("UI","Welcome",g_welcome); i.setBool("UI","TrayWhilePlaying",g_trayOpt); i.setInt("Lounge","Who",g_loungeWho); i.setBool("Lounge","Learn",g_loungeLearn); i.setInt("Lounge","Online",g_netMode); if(!g_keyEnc.empty()) i.set("Lounge","KeyEnc",g_keyEnc); i.set("Lounge","EvolveDir",g_evolveDir); if(!g_ghEnc.empty()) i.set("Lounge","GhTok",g_ghEnc); i.set("Lounge","GhRepo",g_ghRepo); i.setBool("Lounge","GhUpload",g_ghUpload); i.setInt("Lounge","Lang",g_langIdx); i.set("Lounge","Model",g_netModel); i.setBool("UI","ExplainExit",g_explainOpt);
     for(auto& p:g_prof){ auto gi=gameInfo(p.id); if(!p.exe.empty()) i.set(std::string("Game.")+gi->key,"Exe",pathToUtf8(p.exe)); }
     i.save(appDataDir()/"manager.ini");
 }
@@ -194,7 +194,7 @@ static void RefreshHome(){ ComputeHomeModel(); SetStatus(g_home.label+"   |   "+
 // ------------------------------------------------------------------ list view helpers
 static HWND MakeList(HWND parent,int id,std::initializer_list<std::pair<const wchar_t*,int>> cols){
     HWND lv=CreateWindowExW(0,WC_LISTVIEWW,L"",WS_CHILD|WS_TABSTOP|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,0,0,10,10,parent,(HMENU)(INT_PTR)id,g_inst,nullptr);
-    ListView_SetExtendedListViewStyle(lv,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP); SetWindowTheme(lv,L"",L"");
+    ListView_SetExtendedListViewStyle(lv,LVS_EX_FULLROWSELECT|LVS_EX_LABELTIP); SetWindowTheme(lv,L"",L"");
     int i=0; for(auto& c:cols){ LVCOLUMNW col{}; col.mask=LVCF_TEXT|LVCF_WIDTH; col.pszText=(LPWSTR)c.first; col.cx=c.second; ListView_InsertColumn(lv,i++,&col); } return lv;
 }
 static void ListSet(HWND lv,int row,int col,const std::string& s){ auto w=W(s); ListView_SetItemText(lv,row,col,(LPWSTR)w.c_str()); }
@@ -381,7 +381,7 @@ typedef int (*PFN_BrainTrain)(const char*,const char*,int,int,int,int,int,double
 enum { WM_APP_BRAIN=WM_APP+5 };
 static bool BrainLoad(){ return true; }     // the Brain is part of this program: nothing to find, nothing to load
 static void BrainUnload(){}
-static std::string LoungeIntro(){ return "DEVELOPERS LOUNGE\n\nPoneglyph and Sogeking answer from real checks on your files, what is built into them, your own documents, and what you teach them. They never guess: when they do not know, they say so.\n\nTry:\n  what is sogeking\n  sha256 of my game\n  is my game 4gb large address aware?\n  ini value Renderer.Mode in my config\n  scan          (Sogeking looks at your PC, read-only)\n  my game keeps stuttering\n\nTeach them:\n  teach: question => answer\n  remember that ...\n  say good or wrong after an answer\n  forget that: ...\n  what have you learned?\n\nTrain Brain Now studies the .txt and .md documents next to Poneglyph.exe and in your Brain\\Notes folder, tidies the memory and runs a practice session of the small network. Nothing leaves your PC. Nothing is recorded from your chats unless Learning is On (teaching and good/wrong always work).\n\n"; }
+static std::string LoungeIntro(){ return "DEVELOPERS LOUNGE\n\nPoneglyph and Sogeking answer from real checks on your files, what is built into them, your own documents, and what you teach them. They never guess: when they do not know, they say so.\n\nTry:\n  what is sogeking\n  sha256 of my game\n  is my game 4gb large address aware?\n  ini value Renderer.Mode in my config\n  scan          (Sogeking looks at your PC, read-only)\n  my game keeps stuttering\n\nTeach them:\n  teach: question => answer\n  remember that ...\n  say good or wrong after an answer\n  forget that: ...\n  what have you learned?\n\nTrain Brain Now studies the .txt and .md documents next to Poneglyph.exe and in your Brain\\Notes folder, tidies the memory and runs a practice session of the small network. Nothing leaves your PC. Nothing is recorded from your chats unless Learning is On (teaching and good/wrong always work).\n\nCode (needs Helper: Local AI):\n  code: a python script that renames my screenshots\n  Language button picks the language, Save Code / Run Code (it always asks first)\n  View: Workspace shows what is written and run, live\n\nFiles: Attach button, drag and drop, or paste. list <file> and extract <file> open archives.\n\nEvolve Brain writes C++ knowledge source. github token: <token> (once) lets it upload to GitHub, wait for the build and tests, and download the passing build.\nclear chat clears this window only; nothing is forgotten.\n\n"; }
 static void LoungeScrollEnd(){ HWND h=g_pages[PG_LOUNGE].main; if(!h) return; SendMessageW(h,EM_SETSEL,(WPARAM)-1,(LPARAM)-1); SendMessageW(h,EM_SCROLLCARET,0,0); SendMessageW(h,WM_VSCROLL,SB_BOTTOM,0); }
 // ---------------------------------------------------------------- Workspace: a live log of what Poneglyph and Sogeking really write and run, plus speaker colours for the chat
 enum { WM_APP_WS=WM_APP+11, WM_APP_CHAT=WM_APP+12 };
@@ -389,6 +389,10 @@ static std::string g_attachText; static HWND g_wsEdit=nullptr, g_loungeAttach=nu
 static void WsLog(const std::string& line,int who=-1){ if(!g_hwnd) return; static const char* nm[3]={"Poneglyph","Sogeking","Both"}; SYSTEMTIME t; GetLocalTime(&t); char b[40]; std::snprintf(b,sizeof b,"[%02d:%02d:%02d] ",(int)t.wHour,(int)t.wMinute,(int)t.wSecond); int w2=who<0?g_loungeWho:who; PostMessageW(g_hwnd,WM_APP_WS,0,(LPARAM)new std::string(std::string(b)+nm[std::clamp(w2,0,2)]+": "+line+"\n")); }
 static void ChatPost(const std::string& text){ if(g_hwnd) PostMessageW(g_hwnd,WM_APP_CHAT,0,(LPARAM)new std::string(text)); }
 static COLORREF SpeakerCol(int s){ return s==0?RGB(94,208,255):s==1?RGB(255,196,87):s==2?RGB(196,150,255):RGB(150,160,180); }   // Poneglyph, Sogeking, Both, You
+static const struct { const char* name; const char* tag; const char* hint; } kLangs[]={{"Auto (best fit)","",""},{"Python","python",""},{"JavaScript","javascript",""},{"TypeScript","typescript",""},{"C++","cpp",""},{"C","c",""},{"C# / .NET","csharp",""},{"Go","go",""},{"Rust","rust",""},{"Java","java",""},{"Kotlin","kotlin",""},{"Zig","zig",""},{"SQL","sql",""},{"PowerShell","powershell",""},{"Batch (.bat)","batch",""},{"Bash","bash",""},{"CSS","css",""},{"XAML","xaml",""},{"QML","qml",""},{"GLSL shader","glsl",""},{"HLSL shader","hlsl",""},{"WGSL shader","wgsl",""},{"C++ with MinHook","cpp","using the MinHook library"},{"C# with Harmony","csharp","using the HarmonyLib (Harmony) library"}};
+static const int kLangN=(int)(sizeof(kLangs)/sizeof(kLangs[0])); static bool g_codeNext=false;
+static std::string CodePrompt(const std::string& task){ const auto& L=kLangs[std::clamp(g_langIdx,0,kLangN-1)]; std::string p="Write complete, runnable code"; if(L.tag[0]){ p+=std::string(" in ")+L.name; if(L.hint[0]) p+=std::string(" ")+L.hint; }
+    p+=" for the task below. Reply with ONE fenced code block that starts with ```"+std::string(L.tag[0]?L.tag:"<language>")+" and then at most three short sentences. If a library or framework is named in the task (for example MinHook, Detours, Harmony, CEF, Electron, NoesisGUI, Ultralight, Coherent GT, Flutter, Skia, Slint), use it. Task: "+task; return p; }
 static void LoungeColorize(HWND h,const std::string& full){
     if(!h) return; std::wstring w=W(full), body; body.reserve(w.size()); for(wchar_t c:w){ if(c==L'\r') continue; body+=(c==L'\n')?L'\r':c; }
     auto fmt=[&](LONG from,LONG to,COLORREF c,bool bold){ CHARFORMAT2W f{}; f.cbSize=sizeof f; f.dwMask=CFM_COLOR|CFM_BOLD; f.dwEffects=bold?CFE_BOLD:0; f.crTextColor=c; SendMessageW(h,EM_SETSEL,from,to); SendMessageW(h,EM_SETCHARFORMAT,SCF_SELECTION,(LPARAM)&f); };
@@ -407,6 +411,7 @@ static void LoungeAppend(const std::string& t){ g_loungeText+=t; if(g_loungeText
 static void RefreshLoungeButtons(){
     static const wchar_t* who[3]={L"Poneglyph",L"Sogeking",L"Both"};
     if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_WHO)){ SetWindowTextW(b,(std::wstring(L"Talk to: ")+who[std::clamp(g_loungeWho,0,2)]).c_str()); InvalidateRect(b,nullptr,TRUE); }
+    if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_LANG)){ SetWindowTextW(b,(std::wstring(L"Language: ")+W(kLangs[std::clamp(g_langIdx,0,kLangN-1)].name)).c_str()); InvalidateRect(b,nullptr,TRUE); }
     if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_LEARN)){ SetWindowTextW(b,(std::wstring(L"Learning: ")+(g_loungeLearn?L"On":L"Off")).c_str()); InvalidateRect(b,nullptr,TRUE); }
     if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_NET)){ static const wchar_t* nm[4]={L"Off",L"Local AI",L"Local AI + Web",L"AI service"}; SetWindowTextW(b,(std::wstring(L"Helper: ")+nm[std::clamp(g_netMode,0,3)]).c_str()); InvalidateRect(b,nullptr,TRUE); }
 }
@@ -544,7 +549,7 @@ static void LocalAsk(const std::string& q,int who,const std::string& fallback,bo
     g_netBusy=true; g_srvLastUse=GetTickCount(); SetTimer(g_hwnd,89,60000,nullptr);
     g_netLabel=std::string(who==1?"Sogeking":who==2?"Poneglyph and Sogeking":"Poneglyph")+(web?" (local AI + web): ":" (local AI): ");
     SetStatus(web?"Searching the web, then the local AI writes the answer (the first answer waits for the model to load)...":"Local AI is thinking (the first answer waits for the model to load)...",true);
-    int port=g_srvPort; HANDLE proc=g_srvProc; std::string ctx=LoungeContext(false,q), dir=pathToUtf8(appDataDir()/"Brain"), clean=pg::sanitizeText(q,NetNames()); HWND hw=g_hwnd; std::string att=g_attachText;
+    int port=g_srvPort; HANDLE proc=g_srvProc; std::string ctx=std::string(g_codeNext?"mode=code\n":"")+LoungeContext(false,q), dir=pathToUtf8(appDataDir()/"Brain"), clean=pg::sanitizeText(q,NetNames()); HWND hw=g_hwnd; std::string att=g_attachText; g_codeNext=false;
     WsLog("asking the local AI: "+q.substr(0,80)+(web?" (with web pages)":""),who);
     std::thread([q,who,web,port,proc,ctx,dir,clean,hw,att](){
         std::string text,err,srcs,wn,c2=ctx; bool g=false; if(!att.empty()){ size_t sp=c2.find("---SCAN---"); std::string sec="---ATTACH---\n"+att+"\n---ENDATTACH---\n"; if(sp==std::string::npos) c2+=sec; else c2.insert(sp,sec); }
@@ -757,6 +762,7 @@ static fs::path EvolveOutDir(){ return g_evolveDir.empty()?exeDir()/"EvolvedSour
 static fs::path WorkDir(){ return appDataDir()/"Workspace"; }
 static void SetLoungeView(bool ws){ g_wsView=ws; if(HWND b=GetDlgItem(g_hwnd,O_LOUNGE_VIEW)){ SetWindowTextW(b,ws?L"View: Workspace":L"View: Chat"); InvalidateRect(b,nullptr,TRUE); }
     if(g_page==PG_LOUNGE){ if(g_pages[PG_LOUNGE].main) ShowWindow(g_pages[PG_LOUNGE].main,ws?SW_HIDE:SW_SHOW); if(g_wsEdit) ShowWindow(g_wsEdit,ws?SW_SHOW:SW_HIDE); } }
+static std::string GhPublish(const std::string& outDir);
 static void LoungeEvolve(){
     if(g_brainBusy){ Msg("Already working","Training or evolving is already running. Please wait until it finishes."); return; }
     if(g_running||g_mon.on){ Msg("A game is running","Evolve Brain never runs while a game is open. Close the game first."); return; }
@@ -764,7 +770,7 @@ static void LoungeEvolve(){
     std::string brainDir=pathToUtf8(appDataDir()/"Brain"), outDir=pathToUtf8(EvolveOutDir()); HWND hw=g_hwnd;
     LoungeAppend("Evolve Brain started: I am gathering what I learned, merging duplicates, and writing C++ source to:\n  "+outDir+"\n\n"); WsLog("Evolve Brain: reading facts, verified chats and studied passages from "+brainDir);
     std::thread([brainDir,outDir,hw](){ SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL); std::vector<char> rep(8192); int ok=pgbrain_evolve(brainDir.c_str(),outDir.c_str(),rep.data(),(int)rep.size()); std::string m=rep.data();
-        WsLog(std::string("Evolve Brain ")+(ok?"wrote pg_knowledge_evolved.inc to ":"failed for ")+outDir); PostMessageW(hw,WM_APP_BRAIN,0,(LPARAM)new std::string(m)); }).detach(); }
+        WsLog(std::string("Evolve Brain ")+(ok?"wrote pg_knowledge_evolved.inc to ":"failed for ")+outDir); if(ok) m+="\n\n"+GhPublish(outDir); PostMessageW(hw,WM_APP_BRAIN,0,(LPARAM)new std::string(m)); }).detach(); }
 static void EvolveFolderCmd(std::string arg){
     size_t f=arg.find_first_not_of(' '); arg=f==std::string::npos?std::string():arg.substr(f); while(!arg.empty()&&arg.back()==' ') arg.pop_back();
     if(arg=="default"||arg=="reset"){ g_evolveDir.clear(); SaveManagerSettings(); LoungeAppend("Evolve Brain folder: back to the default, next to Poneglyph.exe:\n  "+pathToUtf8(EvolveOutDir())+"\n\n"); return; }
@@ -789,6 +795,78 @@ static bool RunCapture(const std::wstring& cmd,const std::wstring& cwd,DWORD tim
     if(live&&!pend.empty()) WsLog("  | "+pend);
     GetExitCodeProcess(pi.hProcess,&code); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); if(job) CloseHandle(job); CloseHandle(rd);
     if(timed){ err="it did not finish within "+std::to_string((unsigned long)(timeoutMs/1000))+" seconds, so I stopped it"; return false; } return true; }
+// ---------------------------------------------------------------- GitHub: Evolve Brain uploads the generated knowledge file, GitHub builds and tests it, then the finished build is downloaded
+// The token is stored encrypted for this Windows account (like the API key), is only ever sent to api.github.com, and is never shown or logged.
+static bool GhTokenStore(const std::string& tok){ DATA_BLOB in; in.cbData=(DWORD)tok.size(); in.pbData=(BYTE*)tok.data(); DATA_BLOB out{}; if(!CryptProtectData(&in,L"Poneglyph GitHub token",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out)) return false; g_ghEnc=HexEnc(out.pbData,out.cbData); LocalFree(out.pbData); return true; }
+static bool GhTokenLoad(std::string& tok){ std::vector<BYTE> v; if(g_ghEnc.empty()||!HexDec(g_ghEnc,v)||v.empty()) return false; DATA_BLOB in; in.cbData=(DWORD)v.size(); in.pbData=v.data(); DATA_BLOB out{}; if(!CryptUnprotectData(&in,nullptr,nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out)) return false; tok.assign((const char*)out.pbData,out.cbData); LocalFree(out.pbData); return !tok.empty(); }
+static std::string B64(const std::string& s){ static const char* t="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; std::string o; o.reserve(s.size()*4/3+4); size_t i=0;
+    for(;i+2<s.size();i+=3){ unsigned v=((unsigned char)s[i]<<16)|((unsigned char)s[i+1]<<8)|(unsigned char)s[i+2]; o+=t[v>>18]; o+=t[(v>>12)&63]; o+=t[(v>>6)&63]; o+=t[v&63]; }
+    if(i+1==s.size()){ unsigned v=(unsigned char)s[i]<<16; o+=t[v>>18]; o+=t[(v>>12)&63]; o+="=="; } else if(i+2==s.size()){ unsigned v=((unsigned char)s[i]<<16)|((unsigned char)s[i+1]<<8); o+=t[v>>18]; o+=t[(v>>12)&63]; o+=t[(v>>6)&63]; o+='='; } return o; }
+static std::string GitBlobSha(const std::string& content){ std::string d="blob "+std::to_string(content.size()); d.push_back('\0'); d+=content; HCRYPTPROV p=0; HCRYPTHASH h=0; std::string r;
+    if(CryptAcquireContextW(&p,nullptr,nullptr,PROV_RSA_AES,CRYPT_VERIFYCONTEXT)){ if(CryptCreateHash(p,CALG_SHA1,0,0,&h)){ if(CryptHashData(h,(const BYTE*)d.data(),(DWORD)d.size(),0)){ BYTE o[20]; DWORD n=20; if(CryptGetHashParam(h,HP_HASHVAL,o,&n,0)&&n==20) r=HexEnc(o,20); } CryptDestroyHash(h); } CryptReleaseContext(p,0); } return r; }
+static std::string JStr(const std::string& j,const std::string& key,size_t from=0){ std::string pat="\""+key+"\":\""; size_t p=j.find(pat,from); if(p==std::string::npos) return std::string(); p+=pat.size(); size_t e=j.find('"',p); return e==std::string::npos?std::string():j.substr(p,e-p); }
+static int CountOcc(const std::string& j,const std::string& pat){ int n=0; size_t p=0; while((p=j.find(pat,p))!=std::string::npos){ n++; p+=pat.size(); } return n; }
+static bool GhCall(const wchar_t* method,const std::string& pathOrUrl,const std::string& body,const std::string& tok,DWORD& status,std::string& resp,std::string& err,bool noRedirect=false,std::string* loc=nullptr){
+    resp.clear(); status=0; if(loc) loc->clear(); std::string path=pathOrUrl;
+    if(path.compare(0,8,"https://")==0){ if(path.compare(0,23,"https://api.github.com/")!=0){ err="refused to send the token to a different website"; return false; } path=path.substr(22); }
+    HINTERNET s0=WinHttpOpen(L"Poneglyph/1.0",WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0); if(!s0){ err="Windows networking could not start"; return false; }
+    WinHttpSetTimeouts(s0,15000,15000,30000,60000);
+    HINTERNET c=WinHttpConnect(s0,L"api.github.com",INTERNET_DEFAULT_HTTPS_PORT,0); std::wstring wp=W(path); HINTERNET r=c?WinHttpOpenRequest(c,method,wp.c_str(),nullptr,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,WINHTTP_FLAG_SECURE):nullptr; bool ok=false;
+    if(r){ if(noRedirect){ DWORD o=WINHTTP_DISABLE_REDIRECTS; WinHttpSetOption(r,WINHTTP_OPTION_DISABLE_FEATURE,&o,sizeof o); }
+        std::wstring h=L"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\nUser-Agent: Poneglyph\r\n"; if(!tok.empty()) h+=L"Authorization: Bearer "+W(tok)+L"\r\n"; if(!body.empty()) h+=L"Content-Type: application/json\r\n";
+        if(WinHttpSendRequest(r,h.c_str(),(DWORD)-1L,body.empty()?WINHTTP_NO_REQUEST_DATA:(LPVOID)body.data(),(DWORD)body.size(),(DWORD)body.size(),0)&&WinHttpReceiveResponse(r,nullptr)){
+            DWORD sz=sizeof status; WinHttpQueryHeaders(r,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,WINHTTP_HEADER_NAME_BY_INDEX,&status,&sz,WINHTTP_NO_HEADER_INDEX);
+            if(loc){ wchar_t lb[4096]={0}; DWORD ls=sizeof lb; if(WinHttpQueryHeaders(r,WINHTTP_QUERY_LOCATION,WINHTTP_HEADER_NAME_BY_INDEX,lb,&ls,WINHTTP_NO_HEADER_INDEX)) *loc=U(std::wstring(lb)); }
+            std::vector<char> b(16384); for(;;){ DWORD av=0; if(!WinHttpQueryDataAvailable(r,&av)||!av) break; DWORD rd=0; if(av>b.size()) av=(DWORD)b.size(); if(!WinHttpReadData(r,b.data(),av,&rd)||!rd) break; if(resp.size()<3000000) resp.append(b.data(),rd); }
+            ok=true; } else err="could not reach github.com (check your internet connection)"; }
+    else err="could not reach github.com (check your internet connection)";
+    if(r) WinHttpCloseHandle(r); if(c) WinHttpCloseHandle(c); WinHttpCloseHandle(s0); return ok; }
+static std::string GhErr(DWORD st,const std::string& resp){ std::string m=JStr(resp,"message"); if(st==401) return "GitHub did not accept the token (it may be wrong or expired)"; if(st==403||st==404) return "GitHub says no access ("+std::to_string((unsigned long)st)+"): check the repository name and that the token has Contents: write permission for it"+(m.empty()?std::string():" - "+m); return "GitHub error "+std::to_string((unsigned long)st)+(m.empty()?std::string():": "+m); }
+static std::string GhDefaultBranch(const std::string& repo,const std::string& tok,std::string& err){ DWORD st=0; std::string resp; if(!GhCall(L"GET","/repos/"+repo,std::string(),tok,st,resp,err)) return std::string(); if(st!=200){ err=GhErr(st,resp); return std::string(); } std::string b=JStr(resp,"default_branch"); if(b.empty()) err="GitHub did not report the default branch"; return b; }
+// download the build that GitHub finished for one workflow run (the build artifact) and unpack it into the Updates folder
+static std::string GhFetchRunArtifact(const std::string& repo,const std::string& tok,const std::string& runId){
+    DWORD st=0; std::string resp,err,loc; if(!GhCall(L"GET","/repos/"+repo+"/actions/runs/"+runId+"/artifacts",std::string(),tok,st,resp,err)) return "I could not list the build files: "+err+".";
+    if(st!=200) return "I could not list the build files: "+GhErr(st,resp)+".";
+    std::string url=JStr(resp,"archive_download_url"), name=JStr(resp,"name"); if(url.empty()) return "The build passed, but GitHub has no downloadable file for it (it may have expired).";
+    WsLog("downloading build file "+name+" from GitHub run "+runId);
+    if(!GhCall(L"GET",url,std::string(),tok,st,resp,err,true,&loc)) return "I could not start the download: "+err+".";
+    if(st!=302||loc.empty()||loc.compare(0,8,"https://")!=0) return "I could not start the download: "+GhErr(st,resp)+".";
+    std::error_code ec; fs::path dir=appDataDir()/"Updates"; fs::create_directories(dir,ec); fs::path zip=dir/("build_"+runId+".zip"), outd=dir/("build_"+runId);
+    if(!DownloadFile(W(loc),zip,"update build",g_hwnd,err)) return "The download failed: "+err+".";
+    fs::create_directories(outd,ec); wchar_t sysd[MAX_PATH]={0}; GetSystemDirectoryW(sysd,MAX_PATH); std::wstring tar=std::wstring(sysd)+L"\\tar.exe"; std::string out,e2; DWORD code=0;
+    if(!RunCapture(L"\""+tar+L"\" -xf \""+zip.wstring()+L"\" -C \""+outd.wstring()+L"\"",L"",120000,false,out,code,e2)||code!=0) return "Downloaded the build to "+pathToUtf8(zip)+" but could not unpack it. Open that zip yourself.";
+    WsLog("update build unpacked to "+pathToUtf8(outd)); return "UPDATE READY: the build that GitHub just built and tested is in:\n  "+pathToUtf8(outd)+"\nI did not replace the running program. Close Poneglyph and copy the new Poneglyph.exe over the old one when you are ready (or tell me and I will prepare a safe replace step).\nType  update folder  to open it."; }
+static void GhWatchRun(std::string repo,std::string tok,std::string sha){
+    int empty=0; for(int i=0;i<60;i++){ for(int s=0;s<30;s++){ Sleep(1000); if(!IsWindow(g_hwnd)) return; } DWORD st=0; std::string resp,err; if(!GhCall(L"GET","/repos/"+repo+"/actions/runs?head_sha="+sha+"&per_page=10",std::string(),tok,st,resp,err)||st!=200){ if(i>2) { ChatPost("I lost contact with GitHub while waiting for the build ("+(err.empty()?GhErr(st,resp):err)+"). Type  check update  later and I will fetch the latest finished build."); return; } continue; }
+        int total=atoi(JStr(resp,"total_count").c_str()); { size_t tp=resp.find("\"total_count\":"); if(tp!=std::string::npos) total=atoi(resp.c_str()+tp+14); }
+        if(total==0){ if(++empty>=8){ ChatPost("GitHub did not start a build for my upload within 4 minutes. Check that Actions are enabled for the repository."); return; } continue; }
+        int done=CountOcc(resp,"\"status\":\"completed\""); WsLog("GitHub build: "+std::to_string(done)+" of "+std::to_string(total)+" finished");
+        if(done<total) continue;
+        size_t wp=resp.find("\"workflow_runs\":[{\"id\":"); std::string runId; if(wp!=std::string::npos){ const char* q=resp.c_str()+wp+23; while(*q>='0'&&*q<='9') runId+=*q++; }
+        int bad=CountOcc(resp,"\"conclusion\":\"failure\"")+CountOcc(resp,"\"conclusion\":\"cancelled\"")+CountOcc(resp,"\"conclusion\":\"timed_out\"");
+        if(bad>0||runId.empty()){ ChatPost("GitHub built my upload but the BUILD OR TESTS FAILED, so I downloaded nothing.\nDetails: https://github.com/"+repo+"/actions"+(runId.empty()?std::string():"/runs/"+runId)+"\nThe uploaded knowledge file can be reverted on GitHub."); return; }
+        ChatPost("GitHub finished the build and tests: PASSED. Downloading the new build now..."); ChatPost(GhFetchRunArtifact(repo,tok,runId)); return; }
+    ChatPost("GitHub is still building after 30 minutes. Type  check update  later and I will fetch the latest finished build."); }
+static std::string GhPublish(const std::string& outDir){
+    if(!g_ghUpload) return "GitHub upload is Off. Type  evolve upload on  to turn it on.";
+    std::string tok; if(!GhTokenLoad(tok)) return "The source files are saved locally. To also upload them to GitHub automatically (so GitHub builds and tests them), type  github token: <your token>  once. Use a fine-grained token limited to "+g_ghRepo+" with Contents: write and Actions: read. It is stored encrypted and never shown. The uploaded file is visible to anyone who can see that repository.";
+    std::string repo=g_ghRepo, err; WsLog("GitHub: checking access to "+repo); std::string br=GhDefaultBranch(repo,tok,err); if(br.empty()) return "Saved locally, but the GitHub upload did not happen: "+(err.empty()?std::string("unknown error"):err)+".";
+    std::string content; { std::ifstream f(fs::path(W(outDir))/L"pg_knowledge_evolved.inc",std::ios::binary); if(!f) return "Saved locally, but I could not read pg_knowledge_evolved.inc to upload it."; content.assign((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>()); }
+    const std::string path="Source/PoneglyphBrain/pg_knowledge_evolved.inc"; DWORD st=0; std::string resp,oldSha; WsLog("GitHub: comparing with the file already in "+repo);
+    if(GhCall(L"GET","/repos/"+repo+"/contents/"+path+"?ref="+br,std::string(),tok,st,resp,err)&&st==200){ oldSha=JStr(resp,"sha"); if(!oldSha.empty()&&oldSha==GitBlobSha(content)) return "GitHub already has exactly this knowledge file, so there is nothing new to upload."; }
+    std::string body="{\"message\":\"Evolve Brain: update learned knowledge (automatic)\",\"content\":\""+B64(content)+"\",\"branch\":\""+br+"\""+(oldSha.empty()?std::string():",\"sha\":\""+oldSha+"\"")+"}";
+    WsLog("GitHub: uploading pg_knowledge_evolved.inc to branch "+br+" ("+std::to_string(content.size()/1024)+" KB)");
+    if(!GhCall(L"PUT","/repos/"+repo+"/contents/"+path,body,tok,st,resp,err)) return "Saved locally, but the GitHub upload failed: "+err+".";
+    if(st!=200&&st!=201) return "Saved locally, but the GitHub upload failed: "+GhErr(st,resp)+".";
+    size_t cp=resp.find("\"commit\":{"); std::string sha=cp==std::string::npos?std::string():JStr(resp,"sha",cp); if(sha.size()<7) return "Uploaded to GitHub, but I could not read the commit id, so I cannot watch the build. Type  check update  later.";
+    WsLog("GitHub: committed "+sha.substr(0,7)+"; waiting for the build and tests"); std::thread(GhWatchRun,repo,tok,sha).detach();
+    return "UPLOADED to GitHub: "+repo+" (branch "+br+", commit "+sha.substr(0,7)+"). GitHub is now building and testing it. When the tests pass I will download the finished build and tell you here; if they fail I will tell you that instead."; }
+static void GhCheckUpdate(){
+    std::string tok; if(!GhTokenLoad(tok)){ LoungeAppend("I need your GitHub token first: type  github token: <your token>.\n\n"); return; } std::string repo=g_ghRepo; SetStatus("Checking GitHub for the latest finished build...",true); LoungeAppend("Checking "+repo+" for the latest build that passed...\n"); WsLog("checking GitHub for the latest passing build");
+    std::thread([repo,tok](){ std::string err,m; std::string br=GhDefaultBranch(repo,tok,err); if(br.empty()){ ChatPost("I could not check GitHub: "+err+"."); return; } DWORD st=0; std::string resp;
+        if(!GhCall(L"GET","/repos/"+repo+"/actions/runs?branch="+br+"&status=success&per_page=1",std::string(),tok,st,resp,err)||st!=200){ ChatPost("I could not check GitHub: "+(err.empty()?GhErr(st,resp):err)+"."); return; }
+        size_t wp=resp.find("\"workflow_runs\":[{\"id\":"); std::string runId; if(wp!=std::string::npos){ const char* q=resp.c_str()+wp+23; while(*q>='0'&&*q<='9') runId+=*q++; } if(runId.empty()){ ChatPost("GitHub has no passing build for "+repo+" yet."); return; }
+        ChatPost(GhFetchRunArtifact(repo,tok,runId)); }).detach(); }
 // what kind of file is this? (looks at the first bytes, never runs anything)
 static std::string SniffType(const fs::path& p,bool& isArchive,bool& isText){
     isArchive=false; isText=false; std::ifstream f(p,std::ios::binary); unsigned char b[512]={0}; f.read((char*)b,sizeof b); size_t n=(size_t)f.gcount(); if(!n) return "empty file";
@@ -838,6 +916,7 @@ struct CodeBlk { std::string lang,code; }; static std::vector<CodeBlk> g_code;
 struct RunPlan { std::vector<std::wstring> cmds; std::string note; bool ok=false; };
 static std::vector<std::wstring> g_runCmds; static std::string g_runLabel; static bool g_runPending=false;
 static std::vector<CodeBlk> ExtractCode(const std::string& t){ std::vector<CodeBlk> v; size_t p=0; while((p=t.find("```",p))!=std::string::npos){ size_t e=t.find('\n',p+3); if(e==std::string::npos) break; std::string lang=pg::toLower(t.substr(p+3,e-p-3)); size_t a=lang.find_first_not_of(" \t\r"); lang=a==std::string::npos?std::string():lang.substr(a); while(!lang.empty()&&(lang.back()==' '||lang.back()=='\r')) lang.pop_back(); size_t c=t.find("```",e+1); if(c==std::string::npos) break; v.push_back(CodeBlk{lang,t.substr(e+1,c-e-1)}); p=c+3; } return v; }
+static void NoteCode(const std::string& t){ g_code=ExtractCode(t); if(g_code.empty()) return; SetLoungeView(true); for(size_t k=0;k<g_code.size();k++) WsLog("wrote code block "+std::to_string(k+1)+" ("+(g_code[k].lang.empty()?std::string("unlabeled"):g_code[k].lang)+", "+std::to_string(g_code[k].code.size())+" bytes):\n"+g_code[k].code.substr(0,6000)); }
 static std::string NormLang(const std::string& l){ static const char* al[][2]={{"py","python"},{"python3","python"},{"js","javascript"},{"node","javascript"},{"ts","typescript"},{"ps1","powershell"},{"pwsh","powershell"},{"bat","batch"},{"cmd","batch"},{"sh","bash"},{"shell","bash"},{"rs","rust"},{"c++","cpp"},{"cc","cpp"},{"cs","csharp"},{"c#","csharp"},{"kt","kotlin"},{"golang","go"},{"dotnet","csharp"}}; for(auto& a:al) if(l==a[0]) return a[1]; return l; }
 static const wchar_t* LangExt(const std::string& l){ static const struct{ const char* n; const wchar_t* e; } t[]={{"python",L".py"},{"javascript",L".js"},{"typescript",L".ts"},{"powershell",L".ps1"},{"batch",L".bat"},{"bash",L".sh"},{"go",L".go"},{"java",L".java"},{"kotlin",L".kt"},{"rust",L".rs"},{"zig",L".zig"},{"cpp",L".cpp"},{"c",L".c"},{"csharp",L".cs"},{"sql",L".sql"},{"css",L".css"},{"xaml",L".xaml"},{"qml",L".qml"},{"glsl",L".glsl"},{"hlsl",L".hlsl"},{"wgsl",L".wgsl"},{"dart",L".dart"},{"html",L".html"},{"json",L".json"},{"slint",L".slint"},{"lua",L".lua"},{"ini",L".ini"},{"xml",L".xml"}}; for(auto& x:t) if(l==x.n) return x.e; return L".txt"; }
 static std::wstring FindExe(const wchar_t* n){ wchar_t b[MAX_PATH]; DWORD r=SearchPathW(nullptr,n,L".exe",MAX_PATH,b,nullptr); return (r&&r<MAX_PATH)?std::wstring(b):std::wstring(); }
@@ -859,15 +938,17 @@ static RunPlan PlanFor(const std::string& lang,const fs::path& file){
     p.ok=true; return p; }
 static std::string SaveCodeBlk(size_t i,fs::path& out){ std::string lang=NormLang(g_code[i].lang); std::error_code ec; fs::create_directories(WorkDir(),ec); SYSTEMTIME t; GetLocalTime(&t); wchar_t nb[64]; swprintf(nb,64,L"code_%02d%02d%02d_%zu",(int)t.wHour,(int)t.wMinute,(int)t.wSecond,i+1); out=WorkDir()/(std::wstring(nb)+LangExt(lang));
     std::ofstream f(out,std::ios::binary); if(!f) return "I could not write the file into the workspace."; f<<g_code[i].code; return std::string(); }
-static void CodeCmd(const std::string& low,const std::string& arg){
-    if(g_code.empty()){ LoungeAppend("I have no code from my last answer. Ask me to write something (with Helper: Local AI), then type  save code  or  run code.\n\n"); return; }
+static void RunIt();
+static void CodeCmd(const std::string& low,const std::string& arg,bool btn=false){
+    if(g_code.empty()){ WsLog("no code yet: ask with  code: <task>  (Helper must be Local AI)"); LoungeAppend("I have no code from my last answer. Ask me to write something (with Helper: Local AI), then type  save code  or  run code.\n\n"); return; }
     size_t i=0; { int n=atoi(arg.c_str()); if(n>=1&&n<=(int)g_code.size()) i=(size_t)n-1; else if(n!=0||(!arg.empty()&&arg[0]!=' ')){ if(n>(int)g_code.size()){ LoungeAppend("There is no code block "+arg+" (I have "+std::to_string(g_code.size())+").\n\n"); return; } } }
     fs::path file; std::string e=SaveCodeBlk(i,file); if(!e.empty()){ LoungeAppend(e+"\n\n"); return; } std::string lang=NormLang(g_code[i].lang); SetLoungeView(true); WsLog("saved "+pathToUtf8(file.filename())+" ("+(lang.empty()?std::string("unlabeled"):lang)+")");
     if(low.compare(0,9,"save code")==0){ LoungeAppend("Saved the code to:\n  "+pathToUtf8(file)+"\nNothing was run.\n\n"); return; }
     RunPlan pl=PlanFor(lang,file); if(!pl.ok){ LoungeAppend("Saved to "+pathToUtf8(file)+".\n"+pl.note+"\n\n"); return; }
     if(g_running||g_mon.on){ LoungeAppend("A game is running, so I will not run code now.\n\n"); return; }
     g_runCmds=pl.cmds; g_runLabel=pathToUtf8(file.filename()); g_runPending=true; std::string c; for(auto& x:pl.cmds) c+="  "+pathToUtf8(fs::path(x))+"\n";
-    LoungeAppend("Ready to run "+g_runLabel+". It would execute:\n"+c+"Rules: inside "+pathToUtf8(WorkDir())+", hidden window, 30 second limit, with your normal Windows rights (code written by an AI can do anything you can do, so read it in the Workspace view first). Type  run it  to run it, or just keep chatting to cancel.\n\n"); }
+    LoungeAppend("Ready to run "+g_runLabel+". It would execute:\n"+c+"Rules: inside "+pathToUtf8(WorkDir())+", hidden window, 30 second limit, with your normal Windows rights (code written by an AI can do anything you can do, so read it in the Workspace view first). Type  run it  to run it, or just keep chatting to cancel.\n\n");
+    if(btn){ std::wstring m=L"Run "+W(g_runLabel)+L" now?\n\n"+W(c)+L"\nIt runs in the Workspace folder with a 30 second limit and your normal Windows rights."; if(MessageBoxW(g_hwnd,m.c_str(),L"Run code",MB_YESNO|MB_ICONQUESTION)==IDYES) RunIt(); } }
 static void RunIt(){
     if(!g_runPending){ LoungeAppend("Nothing is waiting to run. Type  run code  first.\n\n"); return; } g_runPending=false; if(g_running||g_mon.on){ LoungeAppend("A game is running, so I will not run code now.\n\n"); return; }
     std::vector<std::wstring> cmds=g_runCmds; std::string label=g_runLabel; std::wstring cwd=WorkDir().wstring(); SetLoungeView(true); SetStatus("Running code in the workspace...",true);
@@ -879,6 +960,13 @@ static void LoungeSend(){
     wchar_t wb[2048]={0}; GetWindowTextW(g_loungeEdit,wb,2047); std::string q=U(std::wstring(wb));
     while(!q.empty()&&(q.back()==' '||q.back()=='\r'||q.back()=='\n')) q.pop_back(); size_t a=q.find_first_not_of(' '); if(a==std::string::npos) return; q=q.substr(a);
     SetWindowTextW(g_loungeEdit,L""); static const char* who[3]={"Poneglyph","Sogeking","Poneglyph and Sogeking"}; int w=std::clamp(g_loungeWho,0,2); std::string low=pg::toLower(q);
+    if(low=="clear chat"||low=="clear the chat"||low=="clear screen"||low=="clear history"||low=="clear conversation"||low=="cls"){ g_loungeText.clear(); g_askWebPending=false; g_runPending=false; LoungeAppend("Chat cleared. Only this window was cleared: everything Poneglyph and Sogeking learned is still in their memory.\n\n"); return; }
+    for(const char* pre:{"github token:","gh token:","githubtoken:","github token ","gh token "}) if(low.compare(0,strlen(pre),pre)==0){ std::string k=q.substr(strlen(pre)); size_t f=k.find_first_not_of(" \t"); k=f==std::string::npos?std::string():k.substr(f); while(!k.empty()&&(k.back()==' '||k.back()=='\r'||k.back()=='\n')) k.pop_back();
+        bool okc=k.size()>=20&&k.size()<=255; for(char c:k) if(!((c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='-'||c=='_')) okc=false;
+        LoungeAppend("You: github token: (hidden)\n"); if(!okc){ LoungeAppend("That does not look like a GitHub token (letters, digits, - and _ only, 20 to 255 characters). Nothing was saved.\n\n"); return; }
+        if(GhTokenStore(k)){ SaveManagerSettings(); LoungeAppend("GitHub token saved, encrypted for this Windows account. I will never show it again and I only send it to api.github.com. Evolve Brain will now upload to "+g_ghRepo+" automatically. Type  clear github token  to delete it, or  evolve upload off  to stop uploading.\n\n"); } else LoungeAppend("Windows could not encrypt the token, so nothing was saved.\n\n");
+        std::fill(k.begin(),k.end(),'\0'); return; }
+    if(low=="clear github token"||low=="remove github token"||low=="forget github token"||low=="delete github token"){ g_ghEnc.clear(); SaveManagerSettings(); LoungeAppend("You: "+q+"\nThe GitHub token was deleted.\n\n"); return; }
     // API key commands: the key is never written into the chat
     for(const char* pre:{"setkey:","set key:","setkey ","set key "}) if(low.compare(0,strlen(pre),pre)==0){ std::string k=q.substr(strlen(pre)); size_t f=k.find_first_not_of(" \t"); k=f==std::string::npos?std::string():k.substr(f); while(!k.empty()&&(k.back()==' '||k.back()=='\r'||k.back()=='\n')) k.pop_back();
         bool okc=k.size()>=20&&k.size()<=300; for(char c:k) if(!((c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='-'||c=='_')) okc=false;
@@ -896,6 +984,16 @@ static void LoungeSend(){
     if(low=="attach"||low=="attach file"||low=="attach files"){ AttachDialog(); return; }
     if(low.compare(0,5,"list ")==0){ fs::path f=FindAttachment(q.substr(5)); if(!f.empty()){ ArchiveRun(f,false); return; } }
     if(low.compare(0,8,"extract ")==0){ fs::path f=FindAttachment(q.substr(8)); if(!f.empty()){ ArchiveRun(f,true); return; } }
+    if(low=="evolve upload on"||low=="evolve upload off"){ g_ghUpload=(low=="evolve upload on"); SaveManagerSettings(); LoungeAppend(std::string("Evolve Brain GitHub upload is now ")+(g_ghUpload?"On":"Off")+".\n\n"); return; }
+    if(low.compare(0,12,"evolve repo ")==0){ std::string rp=q.substr(12); while(!rp.empty()&&rp.back()==' ') rp.pop_back(); size_t f=rp.find_first_not_of(' '); rp=f==std::string::npos?std::string():rp.substr(f); size_t sl=rp.find('/'); bool okr=sl!=std::string::npos&&sl>0&&sl+1<rp.size()&&rp.find('/',sl+1)==std::string::npos&&rp.size()<120; for(char c:rp) if(!((c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='-'||c=='_'||c=='.'||c=='/')) okr=false;
+        if(!okr){ LoungeAppend("Write the repository as owner/name, for example  evolve repo VenomXGaming123X/Poneglyph\n\n"); return; } g_ghRepo=rp; SaveManagerSettings(); LoungeAppend("Evolve Brain will upload to https://github.com/"+g_ghRepo+"\n\n"); return; }
+    if(low=="check update"||low=="check updates"||low=="download update"){ GhCheckUpdate(); return; }
+    if(low=="update folder"||low=="open update folder"){ std::error_code ec; fs::create_directories(appDataDir()/"Updates",ec); ShellExecuteW(nullptr,L"open",(appDataDir()/"Updates").wstring().c_str(),nullptr,nullptr,SW_SHOWNORMAL); LoungeAppend("Opened:\n  "+pathToUtf8(appDataDir()/"Updates")+"\n\n"); return; }
+    { std::string task; bool isCode=false; if(low.compare(0,5,"code:")==0){ task=q.substr(5); isCode=true; }
+      else if(low.compare(0,6,"write ")==0){ for(const char* kw:{"code","script","program","function","shader","plugin","hook","class","macro"}) if(low.find(kw)!=std::string::npos){ task=q; isCode=true; break; } }
+      if(isCode){ size_t f=task.find_first_not_of(' '); task=f==std::string::npos?std::string():task.substr(f); if(task.empty()){ LoungeAppend("Write what the code should do after the colon, for example  code: a python script that lists the files in a folder\n\n"); return; }
+        if(g_netMode==0){ LoungeAppend("Writing code needs a helper model. Press the Helper button and choose Local AI (free, on this PC), then ask again. The built-in Brain answers questions; it does not write programs.\n\n"); return; }
+        WsLog("code request: "+task.substr(0,100)); SetLoungeView(true); if(g_netMode==3){ NetAsk(CodePrompt(task),w); return; } g_codeNext=true; LocalAsk(CodePrompt(task),w,std::string("(no offline answer)"),false); return; } }
     if(low=="evolve brain"||low=="evolve"){ LoungeEvolve(); return; }
     if(low.compare(0,13,"evolve folder")==0){ EvolveFolderCmd(q.substr(13)); return; }
     if(low=="show workspace"||low=="workspace"){ SetLoungeView(true); LoungeAppend("Showing the Workspace view. Use View: Chat to come back.\n\n"); return; }
@@ -1510,6 +1608,7 @@ static void OpenDropdown(int id){
     case O_REFRESH: d.items.push_back(L"Game default"); for(int k=1;k<8;k++) d.items.push_back(std::to_wstring(kRefresh[k])+L" Hz"); d.sel=g_refreshIdx; break;
     case O_MAPSIZE: d.items={L"Game default",L"Adjustable (coming soon)"}; d.sel=0; break;
     case O_LOUNGE_WHO: d.items={L"Poneglyph",L"Sogeking",L"Both"}; d.sel=g_loungeWho; break;
+    case O_LOUNGE_LANG: for(int k=0;k<kLangN;k++) d.items.push_back(W(kLangs[k].name)); d.sel=g_langIdx; break;
     case O_LOUNGE_LEARN: d.items={L"Off",L"On (I confirm)"}; d.sel=g_loungeLearn?1:0; break;
     case O_LOUNGE_NET: d.items={L"Off",L"Local AI (on this PC, free)",L"Local AI + Web (reads web pages)",L"AI service (my API key)"}; d.sel=g_netMode; break;
     case O_PLAYHZ: { d.items.push_back(L"Game default (no change)"); g_hzList.clear(); DEVMODEW cur{}; cur.dmSize=sizeof cur;
@@ -1547,6 +1646,7 @@ static void OnDropdownPick(int id,int i){
         else { if(id==O_ANISO) g_anisoIdx=i; else if(id==O_MIPBIAS) g_mipIdx=i; else if(id==O_VSYNC) g_vsyncIdx=i; else g_capIdx=i; SaveGraphicsTweaks(); }
         RefreshOptionButtons(); ShowOptionsText(); SetStatus("Saved. It applies the next time you press Play."); break;
     case O_LOUNGE_WHO: g_loungeWho=std::clamp(i,0,2); SaveManagerSettings(); RefreshLoungeButtons(); break;
+    case O_LOUNGE_LANG: g_langIdx=std::clamp(i,0,kLangN-1); SaveManagerSettings(); RefreshLoungeButtons(); break;
     case O_LOUNGE_NET: g_netMode=std::clamp(i,0,3); SaveManagerSettings(); RefreshLoungeButtons();
         if(g_netMode!=1) LocalStop();
         LoungeAppend(g_netMode==0?std::string("Helper: Off. Nothing is sent over the internet and no model runs.\n\n"):g_netMode==1?LocalSetupText():g_netMode==2?LocalSetupText()+std::string("Web is ON too: when I do not know something I search the internet (DuckDuckGo; only your question, private details removed), read the safest pages as plain text, and the local AI writes the answer from them and lists its sources. Every address is safety-checked. Type  web: <question>  to see the raw results instead, then  open N  or  allow N.\n\n"):std::string("Helper: AI service is ON. When I do not know something, I send only your question (private details removed) to the AI service using your own API key; usage is billed to your account. ")+(g_keyEnc.empty()?"You have not saved a key yet. Type  setkey: <your key>  (it is stored encrypted and never shown again).\n\n":"Your saved key will be used. Type  clear key  to delete it.\n\n")); break;
@@ -1630,7 +1730,7 @@ static LRESULT CALLBACK BtnProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_P
 static bool IsDropdownId(int id){
     switch(id){ case C_RENDERER: case C_RES: case C_MSAA: case C_SHADOW: case C_SUMMARY: case C_LOGLEVEL: case C_THEME: case C_FONT: case C_FSIZE:
     case O_FULLSCREEN: case O_VOICEJP: case O_DECIDE: case O_FPS: case O_ANISO: case O_VSYNC: case O_FPSCAP: case O_MAPSIZE: case O_DISPMODE: case O_MONITOR: case O_REFRESH: case O_TRIPLE: case O_MIPBIAS: case O_PLAYHZ:
-    case T_ENABLED: case T_LOADADDONS: case T_FRAMESTATS: case T_BOLD: case T_WELCOME: case T_TRAY: case T_EXPLAIN: case H_VOICE: case O_LOUNGE_WHO: case O_LOUNGE_LEARN: case O_LOUNGE_NET: case O_LOUNGE_VIEW: return true; }
+    case T_ENABLED: case T_LOADADDONS: case T_FRAMESTATS: case T_BOLD: case T_WELCOME: case T_TRAY: case T_EXPLAIN: case H_VOICE: case O_LOUNGE_WHO: case O_LOUNGE_LEARN: case O_LOUNGE_NET: case O_LOUNGE_VIEW: case O_LOUNGE_LANG: return true; }
     return false; }
 // the running light that travels around the border of "Train Brain Now" while the Brain studies and trains
 static void DrawBorderRunner(HDC dc,RECT r,COLORREF col,double phase){
@@ -1717,7 +1817,7 @@ static void PaintHeader(HWND h,HDC dc){
 }
 static LRESULT CALLBACK HeaderProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
     if(m==WM_ERASEBKGND) return 1;
-    if(m==WM_PRINTCLIENT){ PaintHeader(h,(HDC)w); return 0; }   // the window is double-buffered by Windows, which asks for this: draw the same dark header, never the default one
+    if(m==WM_PRINTCLIENT||m==WM_PRINT){ PaintHeader(h,(HDC)w); return 0; }   // the window is double-buffered by Windows, which asks for this: draw the same dark header, never the default one
     if(m==WM_PAINT){ PAINTSTRUCT ps; HDC dc=BeginPaint(h,&ps); RECT rc; GetClientRect(h,&rc);
         HDC mem=CreateCompatibleDC(dc); HBITMAP bm=CreateCompatibleBitmap(dc,std::max(1,(int)rc.right),std::max(1,(int)rc.bottom)); HGDIOBJ ob=SelectObject(mem,bm);
         PaintHeader(h,mem); BitBlt(dc,0,0,rc.right,rc.bottom,mem,0,0,SRCCOPY); SelectObject(mem,ob); DeleteObject(bm); DeleteDC(mem); EndPaint(h,&ps); return 0; }
@@ -1800,7 +1900,7 @@ static void ShowPage(int p){
       case PG_HELP: SetMain(PG_HELP,kHelpText); break; case PG_SOGEKING: SetMain(PG_SOGEKING,SogekingHome()); break; case PG_LOUNGE: RefreshLoungeButtons(); SetMain(PG_LOUNGE,LoungeIntro()+g_loungeText); LoungeColorize(g_pages[PG_LOUNGE].main,LoungeIntro()+g_loungeText); LoungeScrollEnd(); if(g_loungeEdit) SetFocus(g_loungeEdit); break; default: break; }
     if(wasVis) SendMessageW(g_hwnd,WM_SETREDRAW,TRUE,0);
     for(int i=0;i<PG_COUNT;i++) if(HWND n=GetDlgItem(g_hwnd,ID_NAV+i)) InvalidateRect(n,nullptr,FALSE); RedrawWindow(g_hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_NOERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
-    for(int pg:{PG_ADDONS,PG_BACKUPS}) if(g_pages[pg].main&&pg==p){ HWND hd=ListView_GetHeader(g_pages[pg].main); if(hd) RedrawWindow(hd,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME|RDW_UPDATENOW); }   // the list header must always be redrawn with the page
+    for(int pg:{PG_ADDONS,PG_BACKUPS}) if(g_pages[pg].main&&pg==p){ HWND hd=ListView_GetHeader(g_pages[pg].main); if(hd) RedrawWindow(hd,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME); }   // the list header must always be redrawn with the page
 }
 static void Layout(){
     if(!g_hwnd) return; RECT rc; GetClientRect(g_hwnd,&rc); int tb=TB(), sw=S(216), sh=S(30), pad=S(18), tabBar=S(62);
@@ -1843,7 +1943,7 @@ static void BuildUi(){
     EnableWindow(MakeBtn(PG_SETTINGS,H_SEC3,L"WHILE PLAYING"),FALSE); MakeBtn(PG_SETTINGS,T_TRAY,L"Hide in tray while playing"); MakeBtn(PG_SETTINGS,T_EXPLAIN,L"Explain how the game ended");
     EnableWindow(MakeBtn(PG_SETTINGS,H_SEC4,L"THIS PC AND SAVE"),FALSE); MakeBtn(PG_SETTINGS,B_PCSPECS,L"Scan my PC (specs)"); MakeBtn(PG_SETTINGS,B_SAVE_SETTINGS,L"Save Settings"); g_pages[PG_SETTINGS].main=MakeRich(ID_EDIT+5);
     MakeBtn(PG_HELP,B_README,L"Open Read_Me"); MakeBtn(PG_HELP,B_OPEN_LOGS,L"Open Logs Folder"); MakeBtn(PG_HELP,B_SUPPORT,L"Create Support Report"); g_pages[PG_HELP].main=MakeRich(ID_EDIT+6); MakeBtn(PG_SOGEKING,B_SOG_SCAN,L"Run Sogeking scan"); g_pages[PG_SOGEKING].main=MakeRich(ID_EDIT+8);
-    EnableWindow(MakeBtn(PG_LOUNGE,H_SEC1,L"CHAT"),FALSE); MakeBtn(PG_LOUNGE,O_LOUNGE_WHO,L"Talk to: Poneglyph"); MakeBtn(PG_LOUNGE,O_LOUNGE_LEARN,L"Learning: Off"); MakeBtn(PG_LOUNGE,O_LOUNGE_NET,L"Helper: Off"); MakeBtn(PG_LOUNGE,O_LOUNGE_VIEW,L"View: Chat"); EnableWindow(MakeBtn(PG_LOUNGE,H_SEC2,L"BRAIN"),FALSE); MakeBtn(PG_LOUNGE,B_LOUNGE_TRAIN,L"Train Brain Now"); MakeBtn(PG_LOUNGE,B_LOUNGE_EVOLVE,L"Evolve Brain"); g_pages[PG_LOUNGE].main=MakeRich(ID_EDIT+9); g_wsEdit=MakeRich(ID_EDIT+11); if(g_wsEdit) ShowWindow(g_wsEdit,SW_HIDE);
+    EnableWindow(MakeBtn(PG_LOUNGE,H_SEC1,L"CHAT"),FALSE); MakeBtn(PG_LOUNGE,O_LOUNGE_WHO,L"Talk to: Poneglyph"); MakeBtn(PG_LOUNGE,O_LOUNGE_LEARN,L"Learning: Off"); MakeBtn(PG_LOUNGE,O_LOUNGE_NET,L"Helper: Off"); MakeBtn(PG_LOUNGE,O_LOUNGE_VIEW,L"View: Chat"); EnableWindow(MakeBtn(PG_LOUNGE,H_SEC2,L"BRAIN"),FALSE); MakeBtn(PG_LOUNGE,B_LOUNGE_TRAIN,L"Train Brain Now"); MakeBtn(PG_LOUNGE,B_LOUNGE_EVOLVE,L"Evolve Brain"); EnableWindow(MakeBtn(PG_LOUNGE,H_SEC3,L"CODE"),FALSE); MakeBtn(PG_LOUNGE,O_LOUNGE_LANG,L"Language: Auto (best fit)"); MakeBtn(PG_LOUNGE,B_LOUNGE_SAVECODE,L"Save Code"); MakeBtn(PG_LOUNGE,B_LOUNGE_RUNCODE,L"Run Code"); g_pages[PG_LOUNGE].main=MakeRich(ID_EDIT+9); g_wsEdit=MakeRich(ID_EDIT+11); if(g_wsEdit) ShowWindow(g_wsEdit,SW_HIDE);
     g_loungeEdit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_TABSTOP|ES_AUTOHSCROLL,0,0,10,10,g_hwnd,(HMENU)(INT_PTR)(ID_EDIT+10),g_inst,nullptr); SendMessageW(g_loungeEdit,WM_SETFONT,(WPARAM)g_fBody,TRUE); SetWindowSubclass(g_loungeEdit,LoungeEditProc,3,0);
     g_loungeSend=CreateWindowExW(0,L"BUTTON",L"Send",WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,0,0,10,10,g_hwnd,(HMENU)(INT_PTR)B_LOUNGE_SEND,g_inst,nullptr); SetWindowSubclass(g_loungeSend,BtnProc,2,0);
     g_loungeAttach=CreateWindowExW(0,L"BUTTON",L"Attach",WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,0,0,10,10,g_hwnd,(HMENU)(INT_PTR)B_LOUNGE_ATTACH,g_inst,nullptr); SetWindowSubclass(g_loungeAttach,BtnProc,2,0);
@@ -1870,6 +1970,8 @@ static void OnCommand(int id){
     case B_LOUNGE_SEND: LoungeSend(); break;
     case B_LOUNGE_TRAIN: LoungeTrain(); break;
     case B_LOUNGE_EVOLVE: LoungeEvolve(); break;
+    case B_LOUNGE_SAVECODE: CodeCmd("save code","",true); break;
+    case B_LOUNGE_RUNCODE: CodeCmd("run code","",true); break;
     case B_LOUNGE_ATTACH: AttachDialog(); break;
     case O_LOUNGE_VIEW: SetLoungeView(!g_wsView); break;
     case B_PCSPECS: ShowPcSpecs(); SetStatus("PC scanned (read only, nothing was sent anywhere)."); break;
@@ -1990,11 +2092,11 @@ static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_APP_WEB: { WebOut* o=(WebOut*)l; g_webBusy=false; SetStatus("Ready"); if(o){ if(o->setHits) g_webHits=o->hits; LoungeAppend(o->text+"\n\n"); delete o; } return 0; }
     case WM_APP_DL: { std::string* r=(std::string*)l; std::string t=r?*r:std::string(); delete r; if(w==0){ SetStatus(t,true); return 0; } g_dlBusy=false; SetStatus("Ready"); LoungeAppend(t+"\n\n"); return 0; }
     case WM_APP_LOCAL: { std::string* r=(std::string*)l; std::string t=r?*r:std::string(); delete r; g_netBusy=false; SetStatus("Ready");
-        if(w>=1){ g_code=ExtractCode(t); if(!g_code.empty()){ SetLoungeView(g_wsView); for(size_t k=0;k<g_code.size();k++) WsLog("wrote code block "+std::to_string(k+1)+" ("+(g_code[k].lang.empty()?std::string("unlabeled"):g_code[k].lang)+", "+std::to_string(g_code[k].code.size())+" bytes):\n"+g_code[k].code.substr(0,3000)); }
+        if(w>=1){ NoteCode(t);
             const char* foot=w==2?"\n(Local AI on this PC, from my notes. Say good to keep this answer in my memory, or wrong if it is not right.)\n\n":w==3?"\n(Local AI + web: written from the pages listed above. It can still misread them. Say good to keep this answer, or wrong if it is not right.)\n\n":w==4?"\n(The web search gave nothing usable, so this is from my notes and general knowledge, NOT checked. Say good to keep it, or wrong if it is not right.)\n\n":"\n(Local AI on this PC, general knowledge: NOT checked against my notes, so it may be wrong. Say good to keep it, or wrong if it is not right.)\n\n"; LoungeAppend(g_netLabel+t+std::string(foot)); }
         else LoungeAppend(g_localFallback+"\n\n(Local AI: "+t+")\n\n"); if(w>=1&&!g_code.empty()) LoungeAppend("(I wrote "+std::to_string(g_code.size())+" code block(s). Open View: Workspace to read them. Type  save code  to save, or  run code  to be asked before it runs.)\n\n"); return 0; }
     case WM_APP_NET: { std::string* r=(std::string*)l; std::string t=r?*r:std::string(); delete r; g_netBusy=false; SetStatus("Ready");
-        if(w==1){ g_onlineA=t; LoungeAppend(g_netLabel+t+"\n(This answer came from the internet and may be wrong. Say \"keep that\" if you want me to remember it.)\n\n"); }
+        if(w==1){ g_onlineA=t; NoteCode(t); LoungeAppend(g_netLabel+t+"\n(This answer came from the internet and may be wrong. Say \"keep that\" if you want me to remember it.)\n\n"); }
         else LoungeAppend("The online lookup did not work: "+t+"\n\n"); return 0; }
     case WM_APP_GAMEEXIT: OnGameExit(); return 0;
     case WM_APP_TRAY: if(l==WM_LBUTTONUP||l==WM_RBUTTONUP||l==WM_LBUTTONDBLCLK) TrayShow(); return 0;

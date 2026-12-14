@@ -119,7 +119,7 @@ int main(){
         std::string body=pgbrain::localRequest(lr); CHECK(has(body,"\"messages\"")); CHECK(has(body,"NOTES:")); CHECK(has(body,"Large Address Aware")); CHECK(has(body,"\"stream\":false")); CHECK(has(body,"FINAL FANTASY XIII-2")); CHECK(!has(body,"\n\n\n"));
         std::string txt; bool gr=false;
         CHECK(pgbrain::localFinish(lr.prompt,"{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"Open the Memory page and press Enable 4 GB Flag. A verified backup is made first, and Restore Original undoes it.\"}}]}",txt,gr)); CHECK(has(txt,"Enable 4 GB Flag")); CHECK(gr);
-        CHECK(!pgbrain::localFinish(lr.prompt,"{\"choices\":[{\"message\":{\"content\":\"Done! I have changed your game files for you.\"}}]}",txt,gr));      // may never claim actions
+        CHECK(pgbrain::localFinish(lr.prompt,"{\"choices\":[{\"message\":{\"content\":\"Done! I have changed your game files for you.\"}}]}",txt,gr)); CHECK(has(txt,"Correction: I can only talk")); CHECK(has(txt,"I have changed"));      // the answer is kept, a false claim of action is corrected
         CHECK(!pgbrain::localFinish(lr.prompt,"{\"error\":{\"code\":500}}",txt,gr)); CHECK(!pgbrain::localFinish(lr.prompt,"{\"choices\":[{\"message\":{\"content\":\"   \"}}]}",txt,gr));
         CHECK(pgbrain::localFinish("what is the weather","{\"choices\":[{\"message\":{\"content\":\"Sunny skies and warm temperatures expected tomorrow afternoon.\"}}]}",txt,gr)); CHECK(!gr);   // not backed by my notes: flagged
         CHECK(pgbrain::localFinish("what is quuxfrob","{\"choices\":[{\"message\":{\"content\":\"Quuxfrob is a small tool \\u00e9.\"}}]}",txt,gr)); CHECK(has(txt,"Quuxfrob is a small tool"));
@@ -128,12 +128,25 @@ int main(){
       int chunks=0; { fs::create_directories(T/"docs"); std::ofstream o(T/"docs"/"Notes.txt"); o<<"Paradox mods\n\nThe Paradox 255 mod raises the paradigm shift limit and should be loaded after the other add-ons so it is not overridden by them.\n"; }
       std::string rep=pgbrain::study((T/"chatbrain").string(),{(T/"docs").string()},&chunks); CHECK(chunks>=1); CHECK(has(rep,"Studied 1 document"));
       CHECK(has(ask(0,"what does the paradox 255 mod do").text,"paradigm shift limit"));
+    { // absorbing the program's own source code, line by line
+      fs::create_directories(T/"srcroot"/"Source"); { std::ofstream o(T/"srcroot"/"Source"/"widget.cpp"); o<<"// widget\nint FrobnicateWidgetCounter(int a){\n  return a*7+42;\n}\n"; for(int i=0;i<60;i++) o<<"int filler"<<i<<"(){ return "<<i<<"; }\n"; }
+      auto slurp=[&](const fs::path& f){ std::ifstream i(f,std::ios::binary); return std::string((std::istreambuf_iterator<char>(i)),std::istreambuf_iterator<char>()); };
+      std::string r2=pgbrain::study((T/"chatbrain").string(),{(T/"docs").string(),"src:"+(T/"srcroot").string()},&chunks); CHECK(has(r2,"program code")); CHECK(has(r2,"1 file(s)"));
+      std::string st=slurp(T/"chatbrain"/"studied.tsv"); CHECK(has(st,"src:Source/widget.cpp:")); CHECK(has(st,"FrobnicateWidgetCounter")); CHECK(has(st,"lines 1-"));
+      std::string r3=pgbrain::study((T/"chatbrain").string(),{(T/"docs").string()},&chunks); st=slurp(T/"chatbrain"/"studied.tsv"); CHECK(has(st,"FrobnicateWidgetCounter")); CHECK(has(r3,"kept from earlier"));   // no source folder this time: what was absorbed stays
+    }
     { // Evolve Brain: merged, de-duplicated, private items left out, output is valid C++ data
       CHECK(has(ask(0,"teach: where are my saves again => Saves live in Documents\\My Games").text,"I learned"));   // same answer as an earlier fact: must be merged
       std::string rep; fs::path od=T/"evolved_out"; bool ok=pgbrain::evolve((T/"chatbrain").string(),od.string(),rep); CHECK(ok); CHECK(has(rep,"Evolve Brain finished")); CHECK(fs::exists(od/"pg_knowledge_evolved.inc")); CHECK(fs::exists(od/"EVOLVED_README.txt"));
       std::ifstream fi(od/"pg_knowledge_evolved.inc",std::ios::binary); std::string inc((std::istreambuf_iterator<char>(fi)),std::istreambuf_iterator<char>());
       CHECK(has(inc,"static const Know kEvolved[]")); CHECK(has(inc,"paradigm shift limit")); CHECK(!has(inc,"hunter2")); CHECK(!has(inc,"owner key"));
       size_t c1=inc.find("Saves live in"); CHECK(c1!=std::string::npos); CHECK(inc.find("Saves live in",c1+5)==std::string::npos);   // the duplicate was merged
+      CHECK(!has(inc,"FrobnicateWidgetCounter"));   // program source is never published through Evolve
+      { fs::path o2=T/"evolved_out2"; fs::create_directories(o2); { std::ofstream f(o2/"_remote_previous.inc",std::ios::binary); f<<"static const Know kEvolved[]={\n{\"ev_0badc0de\",3,\"Old title from another PC\",\"old keys\",\n \"An older evolved body that must never be lost.\"},\n{\"none\",0,\"\",\"\",\"\"}\n};\n"; }
+        std::string r3; CHECK(pgbrain::evolve((T/"chatbrain").string(),o2.string(),r3)); std::ifstream f3(o2/"pg_knowledge_evolved.inc",std::ios::binary); std::string inc3((std::istreambuf_iterator<char>(f3)),std::istreambuf_iterator<char>());
+        CHECK(has(inc3,"An older evolved body that must never be lost.")); CHECK(has(inc3,"paradigm shift limit")); CHECK(has(r3,"from earlier rounds")); CHECK(!fs::exists(o2/"_remote_previous.inc"));
+        std::string r4; CHECK(pgbrain::evolve((T/"chatbrain").string(),o2.string(),r4)); std::ifstream f4(o2/"pg_knowledge_evolved.inc",std::ios::binary); std::string inc4((std::istreambuf_iterator<char>(f4)),std::istreambuf_iterator<char>());
+        CHECK(has(inc4,"An older evolved body that must never be lost.")); size_t p1=inc4.find("loaded after the other add-ons"); CHECK(p1!=std::string::npos); CHECK(inc4.find("loaded after the other add-ons",p1+5)==std::string::npos); }   // a second round keeps everything and does not duplicate
       std::string bad; CHECK(!pgbrain::evolve((T/"chatbrain").string(),(T/"evolved_out"/"pg_knowledge_evolved.inc"/"x").string(),bad)); CHECK(has(bad,"could not write")); }
  }
     fs::remove_all(T,ec);

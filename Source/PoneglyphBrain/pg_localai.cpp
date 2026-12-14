@@ -23,9 +23,9 @@ std::string localRequest(const ChatRequest& rq){
     int who=rq.persona; std::string game=ctxGet(rq.context,"game"); size_t sp=rq.context.find("---SCAN---"); std::string scan=sp==std::string::npos?std::string():rq.context.substr(sp+10);
     std::string sys="You are the assistant inside Poneglyph, a Windows mod loader for the PC versions of FINAL FANTASY XIII, XIII-2 and LIGHTNING RETURNS. ";
     sys+=who==1?"You speak as Sogeking, a friendly read-only helper who observes and suggests and never changes anything. ":who==2?"Answer in two short parts: first a part starting with 'Poneglyph:' (the calm manager who installs the engine, add-ons, the 4 GB flag and backups), then a part starting with 'Sogeking:' (a friendly read-only helper who only observes and suggests). ":"You speak as Poneglyph, the calm manager who installs the engine, add-ons, the 4 GB flag and backups. ";
-    sys+="Rules: treat the NOTES in the user message as your source of truth about Poneglyph and this PC. If the notes do not contain the answer, say you are not sure instead of inventing details. Never claim that you changed, installed, deleted, opened or ran anything: you can only talk. Keep replies under 120 words, in plain words, without tables.";
+    sys+="Reason freely and give the most useful answer you can, like an expert friend. The NOTES in the user message hold what is known about Poneglyph, its own program code (passages are labelled with file and line numbers: name the file when you use them), this PC and the web. Prefer the notes when they fit; when they do not cover the question, use your general knowledge and say which parts you are less sure of. You may explain, diagnose, propose fixes and write code or step-by-step instructions, as long as the question needs. You can only talk: never claim that you changed, installed, deleted, opened or ran anything yourself, offer the steps or code instead.";
     if(!game.empty()) sys+=" The user has chosen the game: "+game+".";
-    auto ps=retrieve(rq,4); std::string notes,support; int i=1; for(auto& p:ps){ notes+="["+std::to_string(i++)+"] "+p.title+": "+p.text+"\n"; support+=p.title+" "+p.text+"\n"; }
+    auto ps=retrieve(rq,5); std::string notes,support; int i=1; for(auto& p:ps){ notes+="["+std::to_string(i++)+"] "+p.title+": "+p.text+"\n"; support+=p.title+" "+p.text+"\n"; }
     if(who!=0&&!scan.empty()){ std::string sc=scan.size()>1500?scan.substr(0,1500)+"...":scan; notes+="["+std::to_string(i++)+"] Latest Sogeking scan of this PC: "+sc+"\n"; support+=sc+"\n"; }
     { std::string pc=ctxGet(rq.context,"pc"); if(!pc.empty()){ notes+="["+std::to_string(i++)+"] This PC (scanned by the owner): "+pc+"\n"; support+=pc+"\n"; } }
     { size_t wa=rq.context.find("---WEB---\n"), we=rq.context.find("---ENDWEB---"); if(wa!=std::string::npos&&we!=std::string::npos&&we>wa+10){ std::string web=rq.context.substr(wa+10,we-wa-10); if(web.size()>2400) web.resize(2400);
@@ -41,13 +41,14 @@ std::string localRequest(const ChatRequest& rq){
     std::string msgs="{\"role\":\"system\",\"content\":\""+jesc(sys)+"\"}";
     for(auto& t:recentTurns(3)) msgs+=",{\"role\":\"user\",\"content\":\""+jesc(t.first)+"\"},{\"role\":\"assistant\",\"content\":\""+jesc(t.second)+"\"}";
     msgs+=",{\"role\":\"user\",\"content\":\""+jesc("NOTES:\n"+notes+"\nQUESTION: "+rq.prompt)+"\"}";
-    return "{\"model\":\"local\",\"messages\":["+msgs+"],\"max_tokens\":"+std::to_string(codeMode?1400:350)+",\"temperature\":0.3,\"stream\":false}"; }
+    return "{\"model\":\"local\",\"messages\":["+msgs+"],\"max_tokens\":"+std::to_string(codeMode?1400:700)+",\"temperature\":0.3,\"stream\":false}"; }
 bool localFinish(const std::string& question,const std::string& json,std::string& text,bool& grounded){
     text.clear(); grounded=false; size_t from=json.find("\"choices\""); std::string t; if(from==std::string::npos||!jget(json,"content",from,t)) return false;
     size_t a=t.find_first_not_of(" \t\r\n"); if(a==std::string::npos) return false; t=t.substr(a); while(!t.empty()&&(t.back()==' '||t.back()=='\n'||t.back()=='\r'||t.back()=='\t')) t.pop_back(); if(t.size()<2) return false;
-    std::string low=lowerS(t); for(const char* bad:{"i have changed","i've changed","i have deleted","i've deleted","i have installed","i've installed","i have edited","i've edited","i have enabled","i've enabled","i have disabled","i've disabled","i have removed","i've removed","i have modified","i've modified","i have opened","i've opened","i have run ","i've run ","i have restarted","i've restarted"}) if(low.find(bad)!=std::string::npos) return false;   // it may only talk, never claim actions
+    std::string low=lowerS(t); bool claim=false; for(const char* bad:{"i have changed","i've changed","i have deleted","i've deleted","i have installed","i've installed","i have edited","i've edited","i have enabled","i've enabled","i have disabled","i've disabled","i have removed","i've removed","i have modified","i've modified","i have opened","i've opened","i have run ","i've run ","i have restarted","i've restarted"}) if(low.find(bad)!=std::string::npos) claim=true;
+    if(claim) t="(Correction: I can only talk. I did not change, install, delete, open or run anything on your PC; read what follows as advice and steps for you to take.)\n"+t;   // the answer is kept, but a false claim of action is never left standing
     bool hasCode=t.find("```")!=std::string::npos;
-    if(!hasCode&&t.size()>1500){ size_t cut=t.rfind(". ",1500); t.resize(cut==std::string::npos||cut<600?1500:cut+1); }
+    if(!hasCode&&t.size()>4000){ size_t cut=t.rfind(". ",4000); t.resize(cut==std::string::npos||cut<1500?4000:cut+1); }
     std::string support; { std::lock_guard<std::mutex> lk(g_lm); support=g_support; }
     grounded=support.size()>question.size()+2&&supportCoverage(t,support)>=0.30; text=t; if(!hasCode) noteLocalAnswer(question,t); noteTurn(question,t); return true; }
 }

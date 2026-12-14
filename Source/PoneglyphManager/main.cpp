@@ -797,8 +797,18 @@ static bool RunCapture(const std::wstring& cmd,const std::wstring& cwd,DWORD tim
     if(timed){ err="it did not finish within "+std::to_string((unsigned long)(timeoutMs/1000))+" seconds, so I stopped it"; return false; } return true; }
 // ---------------------------------------------------------------- GitHub: Evolve Brain uploads the generated knowledge file, GitHub builds and tests it, then the finished build is downloaded
 // The token is stored encrypted for this Windows account (like the API key), is only ever sent to api.github.com, and is never shown or logged.
+static std::mutex g_ghMx; static std::vector<std::string> g_ghEvents; static std::string g_ghStage="idle (nothing running)"; static std::atomic<bool> g_ghActive(false);
+static void GhNote(const std::string& t,bool bar=true){ SYSTEMTIME st; GetLocalTime(&st); char b[24]; std::snprintf(b,sizeof b,"%02d:%02d:%02d  ",(int)st.wHour,(int)st.wMinute,(int)st.wSecond); { std::lock_guard<std::mutex> lk(g_ghMx); g_ghStage=t; g_ghEvents.push_back(std::string(b)+t); if(g_ghEvents.size()>14) g_ghEvents.erase(g_ghEvents.begin()); }
+    WsLog("GitHub: "+t); if(bar&&g_hwnd) PostMessageW(g_hwnd,WM_APP_DL,0,(LPARAM)new std::string("GitHub: "+t)); }
+static void GhStatusReport(){ std::string stage,ev; { std::lock_guard<std::mutex> lk(g_ghMx); stage=g_ghStage; for(auto& e:g_ghEvents) ev+="    "+e+"\n"; } bool has=!g_ghEnc.empty();
+    LoungeAppend(std::string("STATUS\n  GitHub upload from Evolve Brain: ")+(g_ghUpload?"On":"Off")+" ("+g_ghRepo+")\n  GitHub token: "+(has?"saved":"NOT saved (type  github token: <token>)")+"\n  Right now: "+stage+"\n  Build watcher: "+(g_ghActive?"RUNNING - waiting for GitHub to finish building and testing":"not running")+"\n  Evolve / Train: "+(g_brainBusy?"working":"idle")+"\n  Last steps:\n"+(ev.empty()?std::string("    (none yet this session)\n"):ev)+"Open View: Workspace for the full live log.\n\n"); }
 static bool GhTokenStore(const std::string& tok){ DATA_BLOB in; in.cbData=(DWORD)tok.size(); in.pbData=(BYTE*)tok.data(); DATA_BLOB out{}; if(!CryptProtectData(&in,L"Poneglyph GitHub token",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out)) return false; g_ghEnc=HexEnc(out.pbData,out.cbData); LocalFree(out.pbData); return true; }
 static bool GhTokenLoad(std::string& tok){ std::vector<BYTE> v; if(g_ghEnc.empty()||!HexDec(g_ghEnc,v)||v.empty()) return false; DATA_BLOB in; in.cbData=(DWORD)v.size(); in.pbData=v.data(); DATA_BLOB out{}; if(!CryptUnprotectData(&in,nullptr,nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out)) return false; tok.assign((const char*)out.pbData,out.cbData); LocalFree(out.pbData); return !tok.empty(); }
+static void GhSaveTokenCmd(std::string k){ auto junk=[](char c){ return c==' '||c=='\t'||c=='\r'||c=='\n'||c=='"'||c=='\''; }; while(!k.empty()&&junk(k.back())) k.pop_back(); size_t f=0; while(f<k.size()&&junk(k[f])) f++; k=k.substr(f); if(pg::toLower(k).compare(0,7,"bearer ")==0) k=k.substr(7);
+    bool okc=k.size()>=20&&k.size()<=255; for(char c:k) if(!((c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='-'||c=='_')) okc=false;
+    LoungeAppend("You: github token: (hidden)\n"); if(!okc){ LoungeAppend("That does not look like a GitHub token (letters, digits, - and _ only, 20 to 255 characters). Nothing was saved.\n\n"); return; }
+    if(GhTokenStore(k)){ SaveManagerSettings(); LoungeAppend("GitHub token saved, encrypted for this Windows account. I will never show it again and I only send it to api.github.com. Evolve Brain will now upload to "+g_ghRepo+" automatically. Type  clear github token  to delete it, or  evolve upload off  to stop uploading.\n\n"); } else LoungeAppend("Windows could not encrypt the token, so nothing was saved.\n\n");
+    std::fill(k.begin(),k.end(),'\0'); }
 static std::string B64(const std::string& s){ static const char* t="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; std::string o; o.reserve(s.size()*4/3+4); size_t i=0;
     for(;i+2<s.size();i+=3){ unsigned v=((unsigned char)s[i]<<16)|((unsigned char)s[i+1]<<8)|(unsigned char)s[i+2]; o+=t[v>>18]; o+=t[(v>>12)&63]; o+=t[(v>>6)&63]; o+=t[v&63]; }
     if(i+1==s.size()){ unsigned v=(unsigned char)s[i]<<16; o+=t[v>>18]; o+=t[(v>>12)&63]; o+="=="; } else if(i+2==s.size()){ unsigned v=((unsigned char)s[i]<<16)|((unsigned char)s[i+1]<<8); o+=t[v>>18]; o+=t[(v>>12)&63]; o+=t[(v>>6)&63]; o+='='; } return o; }
@@ -836,11 +846,13 @@ static std::string GhFetchRunArtifact(const std::string& repo,const std::string&
     fs::create_directories(outd,ec); wchar_t sysd[MAX_PATH]={0}; GetSystemDirectoryW(sysd,MAX_PATH); std::wstring tar=std::wstring(sysd)+L"\\tar.exe"; std::string out,e2; DWORD code=0;
     if(!RunCapture(L"\""+tar+L"\" -xf \""+zip.wstring()+L"\" -C \""+outd.wstring()+L"\"",L"",120000,false,out,code,e2)||code!=0) return "Downloaded the build to "+pathToUtf8(zip)+" but could not unpack it. Open that zip yourself.";
     WsLog("update build unpacked to "+pathToUtf8(outd)); return "UPDATE READY: the build that GitHub just built and tested is in:\n  "+pathToUtf8(outd)+"\nI did not replace the running program. Close Poneglyph and copy the new Poneglyph.exe over the old one when you are ready (or tell me and I will prepare a safe replace step).\nType  update folder  to open it."; }
-static void GhWatchRun(std::string repo,std::string tok,std::string sha){
+static void GhWatchRunInner(std::string repo,std::string tok,std::string sha);
+static void GhWatchRun(std::string repo,std::string tok,std::string sha){ GhWatchRunInner(repo,tok,sha); g_ghActive=false; GhNote("idle (nothing running)",false); }
+static void GhWatchRunInner(std::string repo,std::string tok,std::string sha){
     int empty=0; for(int i=0;i<60;i++){ for(int s=0;s<30;s++){ Sleep(1000); if(!IsWindow(g_hwnd)) return; } DWORD st=0; std::string resp,err; if(!GhCall(L"GET","/repos/"+repo+"/actions/runs?head_sha="+sha+"&per_page=10",std::string(),tok,st,resp,err)||st!=200){ if(i>2) { ChatPost("I lost contact with GitHub while waiting for the build ("+(err.empty()?GhErr(st,resp):err)+"). Type  check update  later and I will fetch the latest finished build."); return; } continue; }
         int total=atoi(JStr(resp,"total_count").c_str()); { size_t tp=resp.find("\"total_count\":"); if(tp!=std::string::npos) total=atoi(resp.c_str()+tp+14); }
         if(total==0){ if(++empty>=8){ ChatPost("GitHub did not start a build for my upload within 4 minutes. Check that Actions are enabled for the repository."); return; } continue; }
-        int done=CountOcc(resp,"\"status\":\"completed\""); WsLog("GitHub build: "+std::to_string(done)+" of "+std::to_string(total)+" finished");
+        int done=CountOcc(resp,"\"status\":\"completed\""); GhNote("waiting for the GitHub build and tests: "+std::to_string(done)+" of "+std::to_string(total)+" finished (checked "+std::to_string((i+1)*30)+" seconds after the upload)",false);
         if(done<total) continue;
         size_t wp=resp.find("\"workflow_runs\":[{\"id\":"); std::string runId; if(wp!=std::string::npos){ const char* q=resp.c_str()+wp+23; while(*q>='0'&&*q<='9') runId+=*q++; }
         int bad=CountOcc(resp,"\"conclusion\":\"failure\"")+CountOcc(resp,"\"conclusion\":\"cancelled\"")+CountOcc(resp,"\"conclusion\":\"timed_out\"");
@@ -850,16 +862,16 @@ static void GhWatchRun(std::string repo,std::string tok,std::string sha){
 static std::string GhPublish(const std::string& outDir){
     if(!g_ghUpload) return "GitHub upload is Off. Type  evolve upload on  to turn it on.";
     std::string tok; if(!GhTokenLoad(tok)) return "The source files are saved locally. To also upload them to GitHub automatically (so GitHub builds and tests them), type  github token: <your token>  once. Use a fine-grained token limited to "+g_ghRepo+" with Contents: write and Actions: read. It is stored encrypted and never shown. The uploaded file is visible to anyone who can see that repository.";
-    std::string repo=g_ghRepo, err; WsLog("GitHub: checking access to "+repo); std::string br=GhDefaultBranch(repo,tok,err); if(br.empty()) return "Saved locally, but the GitHub upload did not happen: "+(err.empty()?std::string("unknown error"):err)+".";
+    std::string repo=g_ghRepo, err; ChatPost("Now sending to GitHub ("+repo+"): checking access, comparing with the file already there, then committing. Type  status  any time to see where it is."); GhNote("checking access to "+repo); std::string br=GhDefaultBranch(repo,tok,err); if(br.empty()) return "Saved locally, but the GitHub upload did not happen: "+(err.empty()?std::string("unknown error"):err)+".";
     std::string content; { std::ifstream f(fs::path(W(outDir))/L"pg_knowledge_evolved.inc",std::ios::binary); if(!f) return "Saved locally, but I could not read pg_knowledge_evolved.inc to upload it."; content.assign((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>()); }
-    const std::string path="Source/PoneglyphBrain/pg_knowledge_evolved.inc"; DWORD st=0; std::string resp,oldSha; WsLog("GitHub: comparing with the file already in "+repo);
+    const std::string path="Source/PoneglyphBrain/pg_knowledge_evolved.inc"; DWORD st=0; std::string resp,oldSha; GhNote("comparing with the file already in "+repo+"...");
     if(GhCall(L"GET","/repos/"+repo+"/contents/"+path+"?ref="+br,std::string(),tok,st,resp,err)&&st==200){ oldSha=JStr(resp,"sha"); if(!oldSha.empty()&&oldSha==GitBlobSha(content)) return "GitHub already has exactly this knowledge file, so there is nothing new to upload."; }
     std::string body="{\"message\":\"Evolve Brain: update learned knowledge (automatic)\",\"content\":\""+B64(content)+"\",\"branch\":\""+br+"\""+(oldSha.empty()?std::string():",\"sha\":\""+oldSha+"\"")+"}";
-    WsLog("GitHub: uploading pg_knowledge_evolved.inc to branch "+br+" ("+std::to_string(content.size()/1024)+" KB)");
+    GhNote("uploading pg_knowledge_evolved.inc to branch "+br+" ("+std::to_string(content.size()/1024)+" KB)...");
     if(!GhCall(L"PUT","/repos/"+repo+"/contents/"+path,body,tok,st,resp,err)) return "Saved locally, but the GitHub upload failed: "+err+".";
     if(st!=200&&st!=201) return "Saved locally, but the GitHub upload failed: "+GhErr(st,resp)+".";
     size_t cp=resp.find("\"commit\":{"); std::string sha=cp==std::string::npos?std::string():JStr(resp,"sha",cp); if(sha.size()<7) return "Uploaded to GitHub, but I could not read the commit id, so I cannot watch the build. Type  check update  later.";
-    WsLog("GitHub: committed "+sha.substr(0,7)+"; waiting for the build and tests"); std::thread(GhWatchRun,repo,tok,sha).detach();
+    GhNote("committed "+sha.substr(0,7)+"; GitHub is building and testing it",false); g_ghActive=true; std::thread(GhWatchRun,repo,tok,sha).detach();
     return "UPLOADED to GitHub: "+repo+" (branch "+br+", commit "+sha.substr(0,7)+"). GitHub is now building and testing it. When the tests pass I will download the finished build and tell you here; if they fail I will tell you that instead."; }
 static void GhCheckUpdate(){
     std::string tok; if(!GhTokenLoad(tok)){ LoungeAppend("I need your GitHub token first: type  github token: <your token>.\n\n"); return; } std::string repo=g_ghRepo; SetStatus("Checking GitHub for the latest finished build...",true); LoungeAppend("Checking "+repo+" for the latest build that passed...\n"); WsLog("checking GitHub for the latest passing build");
@@ -961,11 +973,10 @@ static void LoungeSend(){
     while(!q.empty()&&(q.back()==' '||q.back()=='\r'||q.back()=='\n')) q.pop_back(); size_t a=q.find_first_not_of(' '); if(a==std::string::npos) return; q=q.substr(a);
     SetWindowTextW(g_loungeEdit,L""); static const char* who[3]={"Poneglyph","Sogeking","Poneglyph and Sogeking"}; int w=std::clamp(g_loungeWho,0,2); std::string low=pg::toLower(q);
     if(low=="clear chat"||low=="clear the chat"||low=="clear screen"||low=="clear history"||low=="clear conversation"||low=="cls"){ g_loungeText.clear(); g_askWebPending=false; g_runPending=false; LoungeAppend("Chat cleared. Only this window was cleared: everything Poneglyph and Sogeking learned is still in their memory.\n\n"); return; }
-    for(const char* pre:{"github token:","gh token:","githubtoken:","github token ","gh token "}) if(low.compare(0,strlen(pre),pre)==0){ std::string k=q.substr(strlen(pre)); size_t f=k.find_first_not_of(" \t"); k=f==std::string::npos?std::string():k.substr(f); while(!k.empty()&&(k.back()==' '||k.back()=='\r'||k.back()=='\n')) k.pop_back();
-        bool okc=k.size()>=20&&k.size()<=255; for(char c:k) if(!((c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='-'||c=='_')) okc=false;
-        LoungeAppend("You: github token: (hidden)\n"); if(!okc){ LoungeAppend("That does not look like a GitHub token (letters, digits, - and _ only, 20 to 255 characters). Nothing was saved.\n\n"); return; }
-        if(GhTokenStore(k)){ SaveManagerSettings(); LoungeAppend("GitHub token saved, encrypted for this Windows account. I will never show it again and I only send it to api.github.com. Evolve Brain will now upload to "+g_ghRepo+" automatically. Type  clear github token  to delete it, or  evolve upload off  to stop uploading.\n\n"); } else LoungeAppend("Windows could not encrypt the token, so nothing was saved.\n\n");
-        std::fill(k.begin(),k.end(),'\0'); return; }
+    { std::string k; bool isTok=false; for(const char* pre:{"github token:","gh token:","githubtoken:","github token ","gh token "}) if(low.compare(0,strlen(pre),pre)==0){ k=q.substr(strlen(pre)); isTok=true; break; }
+      if(!isTok){ size_t tp=std::string::npos; for(const char* pf:{"github_pat_","ghp_","gho_","ghu_","ghs_","ghr_"}){ size_t x=q.find(pf); if(x!=std::string::npos&&(tp==std::string::npos||x<tp)) tp=x; }
+        if(tp!=std::string::npos){ size_t e=tp; while(e<q.size()&&((q[e]>='0'&&q[e]<='9')||(q[e]>='a'&&q[e]<='z')||(q[e]>='A'&&q[e]<='Z')||q[e]=='_'||q[e]=='-')) e++; k=q.substr(tp,e-tp); isTok=true; } }
+      if(isTok){ GhSaveTokenCmd(k); return; } }   // a pasted token is always caught here, so it is never echoed or sent to any model
     if(low=="clear github token"||low=="remove github token"||low=="forget github token"||low=="delete github token"){ g_ghEnc.clear(); SaveManagerSettings(); LoungeAppend("You: "+q+"\nThe GitHub token was deleted.\n\n"); return; }
     // API key commands: the key is never written into the chat
     for(const char* pre:{"setkey:","set key:","setkey ","set key "}) if(low.compare(0,strlen(pre),pre)==0){ std::string k=q.substr(strlen(pre)); size_t f=k.find_first_not_of(" \t"); k=f==std::string::npos?std::string():k.substr(f); while(!k.empty()&&(k.back()==' '||k.back()=='\r'||k.back()=='\n')) k.pop_back();
@@ -980,6 +991,7 @@ static void LoungeSend(){
             std::string wq=g_askWebQ; int ww=g_askWebWho; WsLog("owner allowed a one-time internet search",ww);
             if(!FindFileIn(LocalAiDir(),L"llama-server.exe",2).empty()&&!FindModelFile().empty()) LocalAsk(wq,ww,std::string("(no offline answer)"),true); else WebAsk(wq,ww); return; }
         g_askWebPending=false; }
+    if(low=="status"||low=="evolve status"||low=="github status"||low=="upload status"||low=="build status"||low.find("still uploading")!=std::string::npos||low.find("is it uploading")!=std::string::npos||low.find("upload done")!=std::string::npos||low.find("is it done")!=std::string::npos||low.find("what is it doing")!=std::string::npos||low.find("what are you doing")!=std::string::npos){ GhStatusReport(); return; }
     if(low=="clear attachments"||low=="forget attachments"){ g_attachText.clear(); LoungeAppend("Attached text forgotten. The copies stay in the workspace folder.\n\n"); return; }
     if(low=="attach"||low=="attach file"||low=="attach files"){ AttachDialog(); return; }
     if(low.compare(0,5,"list ")==0){ fs::path f=FindAttachment(q.substr(5)); if(!f.empty()){ ArchiveRun(f,false); return; } }

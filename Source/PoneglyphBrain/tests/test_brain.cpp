@@ -1,4 +1,5 @@
 // PoneglyphBrain tests: tokenizer, privacy, governance, tools, learner, checkpoints (plus the Core upgrades they rely on).
+#include <cstring>
 #include "pg_assistant.h"
 #include "pg_governance.h"
 #include "pg_learner.h"
@@ -128,6 +129,36 @@ int main(){
       int chunks=0; { fs::create_directories(T/"docs"); std::ofstream o(T/"docs"/"Notes.txt"); o<<"Paradox mods\n\nThe Paradox 255 mod raises the paradigm shift limit and should be loaded after the other add-ons so it is not overridden by them.\n"; }
       std::string rep=pgbrain::study((T/"chatbrain").string(),{(T/"docs").string()},&chunks); CHECK(chunks>=1); CHECK(has(rep,"Studied 1 document"));
       CHECK(has(ask(0,"what does the paradox 255 mod do").text,"paradigm shift limit"));
+    { // evolution indicator: real numbers from real files
+      std::string e0=pgbrain::evolutionReport((T/"chatbrain").string(),0,0,0,-1); CHECK(has(e0,"total=")); CHECK(has(e0,"stage=")); CHECK(has(e0,"---TIP---")); CHECK(has(e0,"KNOWLEDGE VAULT")); CHECK(has(e0,"NEURAL RANKER")); CHECK(has(e0,"REASONING & WEB ENGINE")); CHECK(has(e0,"VERIFIED WINS & SYNC")); CHECK(has(e0,"FRONTIER AI PARITY")); CHECK(has(e0,"NOT an intelligence test")); CHECK(has(e0,"never"));
+      auto num2=[&](const std::string& t,const char* k){ size_t p=t.find(std::string(k)+"="); return p==std::string::npos?-1.0:std::atof(t.c_str()+p+strlen(k)+1); };
+      double t0=num2(e0,"total"); CHECK(t0>=0&&t0<100);
+      std::string e1=pgbrain::evolutionReport((T/"chatbrain").string(),1,2,12,1); double t1=num2(e1,"total"); CHECK(t1>t0); CHECK(num2(e1,"reasoning")>=80); CHECK(has(e1,"Local AI + Web")); CHECK(has(e1,"1 day(s) ago"));   // a ready local AI with web and a fresh sync raises the figure
+      CHECK(num2(e1,"total")<=100.0); }
+    { // exact calculator + the Owner's pending queue
+      fs::path cb=T/"calcbrain"; std::error_code cec; fs::create_directories(cb,cec);
+      auto say=[&](const std::string& q,bool learn=false){ pgbrain::ChatRequest r; r.prompt=q; r.persona=0; r.brainDir=cb.string(); r.learning=learn; return pgbrain::chat(r).text; };
+      std::string c1=say("0x1A40 + 0x20", true); CHECK(has(c1,"6752")); CHECK(has(c1,"0x1A60"));
+      CHECK(has(say("hex 6752"),"0x1A60")); CHECK(has(say("dec 0x1A60"),"6752")); CHECK(has(say("what is (2+3)*4%7"),"decimal 6"));
+      CHECK(has(say("10/4"),"2.5")); CHECK(has(say("calc 1/0"),"division by zero")); CHECK(has(say("0xFF & 0x0F | 0x100"),"0x10F")); CHECK(has(say("1 << 4"),"0x10"));
+      CHECK(!has(say("2024-12-15"),"built-in calculator")); CHECK(!has(say("what is 4gb"),"built-in calculator"));
+      { std::ifstream u(cb/"unanswered.txt"); std::string all((std::istreambuf_iterator<char>(u)),std::istreambuf_iterator<char>()); CHECK(all.find("0x1A40")==std::string::npos); }
+      fs::path qb=T/"pendbrain"; fs::create_directories(qb,cec); { std::ofstream o(qb/"quarantine.jsonl"); o<<"{\"prompt\":\"who may approve merges\",\"tool\":\"\",\"answer\":\"the owner decides\",\"domain\":\"Authority\"}\n{\"prompt\":\"who grants permission\",\"tool\":\"\",\"answer\":\"the owner too\",\"domain\":\"Authority\"}\n"; }
+      auto pend=[&](const std::string& q){ pgbrain::ChatRequest r; r.prompt=q; r.persona=0; r.brainDir=qb.string(); return pgbrain::chat(r).text; };
+      std::string rv=pend("review pending"); CHECK(has(rv,"who may approve merges")); CHECK(has(rv,"(2)"));
+      CHECK(has(pend("approve 9"),"no item")); CHECK(has(pend("approve 1"),"Approved 1")); CHECK(has(pend("review pending"),"who grants permission")); CHECK(!has(pend("review pending"),"who may approve merges"));
+      CHECK(has(pend("approve all"),"Approved 1")); CHECK(has(pend("review pending"),"Nothing is waiting"));
+      CHECK(has(pend("who may approve merges"),"owner decides")); }
+    { // universal .exe scanner on a synthetic 64-bit PE that imports d3d11.dll
+      std::vector<unsigned char> b(0x800,0); auto w16=[&](size_t o,unsigned v){ b[o]=v&255; b[o+1]=(v>>8)&255; }; auto w32=[&](size_t o,unsigned v){ w16(o,v&0xFFFF); w16(o+2,v>>16); };
+      b[0]='M'; b[1]='Z'; w32(60,0x80); b[0x80]='P'; b[0x81]='E'; w16(0x84,0x8664); w16(0x86,1); w16(0x94,0xF0); w16(0x96,0x22);
+      size_t o=0x98; w16(o,0x20b); w32(o+16,0x1000); w32(o+32,0x1000); w32(o+36,0x200); w32(o+56,0x2000); w32(o+60,0x400); w32(o+108,16); w32(o+120,0x1100); w32(o+124,40);
+      size_t sh=0x188; const char* sn=".text"; for(int i=0;i<5;i++) b[sh+i]=(unsigned char)sn[i]; w32(sh+8,0x1000); w32(sh+12,0x1000); w32(sh+16,0x400); w32(sh+20,0x400); w32(sh+36,0x60000020);
+      unsigned char ep[]={0x48,0x83,0xEC,0x28,0xE8,0x01,0x02,0x03,0x04,0x48,0x83,0xC4,0x28,0xC3,0x90,0x90}; for(int i=0;i<16;i++) b[0x400+i]=ep[i];
+      w32(0x500+12,0x1200); w32(0x500+16,0x1300); const char* dn="d3d11.dll"; for(int i=0;i<10;i++) b[0x600+i]=(unsigned char)dn[i]; const char* un="UnityPlayer mono.dll il2cpp"; for(size_t i=0;i<27;i++) b[0x700+i]=(unsigned char)un[i];
+      fs::path ex=T/"synthetic64.exe"; { std::ofstream f(ex,std::ios::binary); f.write((const char*)b.data(),(std::streamsize)b.size()); }
+      std::string sr=pgbrain::scanExe(ex.string()); CHECK(has(sr,"ok=1")); CHECK(has(sr,"arch=x64")); CHECK(has(sr,"proxy=d3d11.dll")); CHECK(has(sr,"Direct3D 11")); CHECK(has(sr,"Never apply the 32-bit 4 GB patch")); CHECK(has(sr,"48 83 EC 28 E8")); CHECK(has(sr,"unityplayer")); CHECK(has(sr,"uintptr_t"));
+      CHECK(has(pgbrain::scanExe((T/"nothere.exe").string()),"ok=0")); { std::ofstream f(T/"junk.exe",std::ios::binary); f<<"not a pe file at all"; } CHECK(has(pgbrain::scanExe((T/"junk.exe").string()),"ok=0")); }
     { // absorbing the program's own source code, line by line
       fs::create_directories(T/"srcroot"/"Source"); { std::ofstream o(T/"srcroot"/"Source"/"widget.cpp"); o<<"// widget\nint FrobnicateWidgetCounter(int a){\n  return a*7+42;\n}\n"; for(int i=0;i<60;i++) o<<"int filler"<<i<<"(){ return "<<i<<"; }\n"; }
       auto slurp=[&](const fs::path& f){ std::ifstream i(f,std::ios::binary); return std::string((std::istreambuf_iterator<char>(i)),std::istreambuf_iterator<char>()); };

@@ -31,4 +31,8 @@ std::string localRequest(const ChatRequest& req);
 bool localFinish(const std::string& question,const std::string& responseJson,std::string& text,bool& grounded);
 // Evolve Brain: merge and de-duplicate what was learned and write pg_knowledge_evolved.inc (+ README) into outDir. Returns false (and says why in report) on failure.
 bool evolve(const std::string& brainDir,const std::string& outDir,std::string& report);
+// Evolution indicator: "key=value" lines (total, stage, vault, ranker, reasoning, wins), then ---TIP--- and the plain-text breakdown. Every figure comes from real files and the settings passed in.
+// scanExe: read-only look at any Windows game program. Returns "ok=1\narch=x64|x86\nproxy=<dll>\n---REPORT---\n<text>" or "ok=0\nerror=...".
+std::string scanExe(const std::string& pathUtf8);
+std::string evolutionReport(const std::string& brainDir,int localInstalled,int helperMode,int localAnswers,int syncAgeDays);
 }

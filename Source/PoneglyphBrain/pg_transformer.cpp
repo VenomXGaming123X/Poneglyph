@@ -20,7 +20,7 @@ TrainReport trainModel(GPT<float>& m,Adam& opt,const std::vector<std::vector<int
         for(int b=0;b<o.batch;b++){ const auto& s=train[(size_t)(rng.next()%train.size())]; loss+=m.loss(s,true); }
         loss/=o.batch; for(auto& x:m.g) x/=(float)o.batch;
         double nrm=0; for(float x:m.g) nrm+=(double)x*x; nrm=std::sqrt(nrm); if(o.clip>0&&nrm>o.clip){ float k=(float)(o.clip/nrm); for(auto& x:m.g) x*=k; }
-        opt.step(m.p,m.g,o.lr); if(r.firstLoss<0) r.firstLoss=loss; r.lastLoss=loss; r.steps++;
+        opt.step(m.p,m.g,o.lr,o.wd); if(r.firstLoss<0) r.firstLoss=loss; r.lastLoss=loss; r.steps++;
     }
     r.valLoss=val.empty()?r.lastLoss:evalLoss(m,val); return r;
 }

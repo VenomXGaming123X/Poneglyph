@@ -21,6 +21,10 @@ PG_BRAIN_API int pgbrain_chat(const char* prompt,int persona,const char* context
 // Studies .txt/.md documents in the folders (separated by '|'), tidies the memory, writes a plain-words report into out. Returns the number of passages kept.
 // pgbrain_evolve: writes pg_knowledge_evolved.inc + EVOLVED_README.txt into outDir from everything learned. Returns 1 on success, 0 on failure; the plain-words report goes to out.
 PG_BRAIN_API int pgbrain_evolve(const char* brainDir,const char* outDir,char* out,int capacity);
+// pgbrain_evolution: the live Brain evolution figures and tooltip text (see pgbrain::evolutionReport). Returns the text length, or -1 on error.
+// pgbrain_scan_exe: universal game .exe scan (see pgbrain::scanExe). Returns the text length, or -1 on error.
+PG_BRAIN_API int pgbrain_scan_exe(const char* exePathUtf8,char* out,int capacity);
+PG_BRAIN_API int pgbrain_evolution(const char* brainDir,int localInstalled,int helperMode,int localAnswers,int syncAgeDays,char* out,int capacity);
 PG_BRAIN_API int pgbrain_study(const char* brainDir,const char* docDirs,char* out,int capacity);
 // Local language model helpers (the app runs the llama.cpp server and does the HTTP; these only build and check the text).
 // pgbrain_local_request: builds the JSON body for /v1/chat/completions from the question, the best matching notes and the recent chat. Returns its length.

@@ -2,6 +2,7 @@
 #include "pg_governance.h"
 #include "pg_symbolic.h"
 #include "poneglyph/sanitize.hpp"
+#include "poneglyph/pe.hpp"
 #include "poneglyph/util.hpp"
 #include <algorithm>
 #include <cctype>
@@ -9,6 +10,7 @@
 #include <mutex>
 #include <string>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -112,6 +114,60 @@ static bool parseTeach(const std::string& raw,std::string& q,std::string& a){
 // ------------------------------------------------------------------ the chat
 static bool isOneOf(const std::string& t,std::initializer_list<const char*> l){ for(const char* x:l) if(t==x) return true; return false; }
 static bool hasAny(const std::string& t,std::initializer_list<const char*> l){ for(const char* x:l) if(t.find(x)!=std::string::npos) return true; return false; }
+
+// ------------------------------------------------------------------ exact calculator (no model, no guessing): + - * / % ( ) & | ^ << >> ~, decimal, 0x hex and 0b binary
+namespace {
+struct CVal{ bool isInt=true; long long i=0; double d=0; double asD() const{ return isInt?(double)i:d; } };
+struct CParse{ const std::string& s; size_t p=0; std::string err;
+    explicit CParse(const std::string& x):s(x){}
+    void ws(){ while(p<s.size()&&(s[p]==' '||s[p]=='\t')) p++; }
+    bool eat(const char* t){ ws(); size_t n=std::strlen(t); if(s.compare(p,n,t)==0){ p+=n; return true; } return false; }
+    bool needInt(const CVal& v){ if(!v.isInt){ double r=v.d; if(r==std::floor(r)&&std::fabs(r)<9.2e18) return true; err="that operator needs whole numbers"; return false; } return true; }
+    static long long asI(const CVal& v){ return v.isInt?v.i:(long long)v.d; }
+    CVal num(){ ws(); CVal v; if(p>=s.size()){ err="the expression ends too early"; return v; }
+        if(s[p]=='('){ p++; v=orE(); if(!err.empty()) return v; if(!eat(")")){ err="a closing bracket is missing"; } return v; }
+        if(s[p]=='-'){ p++; v=num(); if(v.isInt) v.i=(long long)(0ull-(unsigned long long)v.i); else v.d=-v.d; return v; }
+        if(s[p]=='+'){ p++; return num(); }
+        if(s[p]=='~'){ p++; v=num(); if(!err.empty()||!needInt(v)) return v; v.i=~asI(v); v.isInt=true; return v; }
+        size_t st=p; if(s[p]=='0'&&p+1<s.size()&&(s[p+1]=='x'||s[p+1]=='X')){ p+=2; size_t h=p; unsigned long long x=0; while(p<s.size()&&std::isxdigit((unsigned char)s[p])){ int c=s[p]; int dv=c<='9'?c-'0':(std::tolower(c)-'a'+10); x=x*16+(unsigned)dv; p++; } if(p==h){ err="a hex number needs digits after 0x"; return v; } v.i=(long long)x; return v; }
+        if(s[p]=='0'&&p+1<s.size()&&(s[p+1]=='b'||s[p+1]=='B')){ p+=2; size_t h=p; unsigned long long x=0; while(p<s.size()&&(s[p]=='0'||s[p]=='1')){ x=x*2+(unsigned)(s[p]-'0'); p++; } if(p==h){ err="a binary number needs digits after 0b"; return v; } v.i=(long long)x; return v; }
+        bool dot=false; while(p<s.size()&&(std::isdigit((unsigned char)s[p])||s[p]=='.'||s[p]=='_')){ if(s[p]=='.'){ if(dot) break; dot=true; } p++; } if(p==st){ err=std::string("I did not understand '")+s[p]+"'"; return v; }
+        std::string t; for(size_t k=st;k<p;k++) if(s[k]!='_') t.push_back(s[k]); if(dot){ v.isInt=false; v.d=std::atof(t.c_str()); } else { unsigned long long x=0; for(char c:t) x=x*10+(unsigned)(c-'0'); v.i=(long long)x; if(t.size()>19) { v.isInt=false; v.d=std::atof(t.c_str()); } } return v; }
+    CVal mul(){ CVal a=num(); while(err.empty()){ ws(); if(p<s.size()&&(s[p]=='*'||s[p]=='/'||s[p]=='%')){ char o=s[p++]; CVal b=num(); if(!err.empty()) return a;
+            if(o=='*'){ if(a.isInt&&b.isInt) a.i=(long long)((unsigned long long)a.i*(unsigned long long)b.i); else { a.d=a.asD()*b.asD(); a.isInt=false; } }
+            else if(o=='/'){ if(b.asD()==0){ err="division by zero"; return a; } if(a.isInt&&b.isInt&&a.i%b.i==0) a.i/=b.i; else { a.d=a.asD()/b.asD(); a.isInt=false; } }
+            else { if(b.asD()==0){ err="modulo by zero"; return a; } if(a.isInt&&b.isInt) a.i%=b.i; else { a.d=std::fmod(a.asD(),b.asD()); a.isInt=false; } } } else break; } return a; }
+    CVal add(){ CVal a=mul(); while(err.empty()){ ws(); if(p<s.size()&&(s[p]=='+'||s[p]=='-')){ char o=s[p++]; CVal b=mul(); if(!err.empty()) return a; if(a.isInt&&b.isInt) a.i=(long long)(o=='+'?(unsigned long long)a.i+(unsigned long long)b.i:(unsigned long long)a.i-(unsigned long long)b.i); else { a.d=o=='+'?a.asD()+b.asD():a.asD()-b.asD(); a.isInt=false; } } else break; } return a; }
+    CVal shf(){ CVal a=add(); while(err.empty()){ ws(); bool l=s.compare(p,2,"<<")==0, r=s.compare(p,2,">>")==0; if(!l&&!r) break; p+=2; CVal b=add(); if(!err.empty()||!needInt(a)||!needInt(b)) return a; long long n=asI(b); if(n<0||n>63){ err="a shift must be 0 to 63"; return a; } long long x=asI(a); a.isInt=true; a.i=l?(long long)((unsigned long long)x<<n):(x>>n); } return a; }
+    CVal andE(){ CVal a=shf(); while(err.empty()){ ws(); if(p<s.size()&&s[p]=='&'&&!(p+1<s.size()&&s[p+1]=='&')){ p++; CVal b=shf(); if(!err.empty()||!needInt(a)||!needInt(b)) return a; a.i=asI(a)&asI(b); a.isInt=true; } else break; } return a; }
+    CVal xorE(){ CVal a=andE(); while(err.empty()){ ws(); if(p<s.size()&&s[p]=='^'){ p++; CVal b=andE(); if(!err.empty()||!needInt(a)||!needInt(b)) return a; a.i=asI(a)^asI(b); a.isInt=true; } else break; } return a; }
+    CVal orE(){ CVal a=xorE(); while(err.empty()){ ws(); if(p<s.size()&&s[p]=='|'&&!(p+1<s.size()&&s[p+1]=='|')){ p++; CVal b=xorE(); if(!err.empty()||!needInt(a)||!needInt(b)) return a; a.i=asI(a)|asI(b); a.isInt=true; } else break; } return a; }
+};
+std::string hexOf(long long v){ char b[32]; if(v<0) std::snprintf(b,sizeof b,"-0x%llX",0ull-(unsigned long long)v); else std::snprintf(b,sizeof b,"0x%llX",(unsigned long long)v); return b; }
+std::string showVal(const CVal& v){ char b[64]; if(v.isInt){ std::snprintf(b,sizeof b,"%lld",v.i); return std::string("decimal ")+b+"   hex "+hexOf(v.i); } double d=v.d; if(d==std::floor(d)&&std::fabs(d)<9.2e18){ long long i=(long long)d; std::snprintf(b,sizeof b,"%lld",i); return std::string("decimal ")+b+"   hex "+hexOf(i); } std::snprintf(b,sizeof b,"%.10g",d); return std::string("decimal ")+b; }
+// returns true when the text is a calculation (answer or error in out)
+bool calcTry(const std::string& low0,std::string& out){
+    std::string low=low0; while(!low.empty()&&(low.back()=='?'||low.back()=='!'||low.back()=='.'||low.back()==' ')) low.pop_back(); size_t a=low.find_first_not_of(' '); if(a==std::string::npos) return false; low=low.substr(a);
+    int mode=0;   // 0 plain, 1 show as hex, 2 show as decimal
+    auto strip=[&](const char* pre){ size_t n=std::strlen(pre); if(low.compare(0,n,pre)==0){ low=low.substr(n); size_t b=low.find_first_not_of(' '); low=b==std::string::npos?std::string():low.substr(b); return true; } return false; };
+    bool named=false; for(const char* pre:{"calculate ","calc ","compute ","evaluate ","eval ","what is ","what's ","whats ","how much is "}) if(strip(pre)){ named=true; break; }
+    if(strip("hex of ")||strip("hex ")||strip("to hex ")){ mode=1; named=true; } else if(strip("dec of ")||strip("dec ")||strip("decimal of ")||strip("decimal ")||strip("to decimal ")||strip("to dec ")){ mode=2; named=true; }
+    if(low.empty()) return false; bool digit=false, op=false, hexlit=false; for(size_t k=0;k<low.size();k++){ char c=low[k]; if(std::isdigit((unsigned char)c)) digit=true; if(std::strchr("+-*/%&|^~<>",c)) op=true; if(c=='x'&&k>0&&low[k-1]=='0') hexlit=true;
+        bool okc=std::isdigit((unsigned char)c)||std::isxdigit((unsigned char)c)||std::strchr("+-*/%()&|^~<> ._xb",c)!=nullptr; if(!okc) return false; }
+    if(!digit) return false; if(!named&&!op&&!hexlit) return false; if(!named){ bool plain=true; for(char c:low) if(!(std::isdigit((unsigned char)c)||c=='-'||c=='.')) plain=false; if(plain) return false; }   // dates and version numbers are not sums   // a bare number is not a question
+    // letters other than hex digits / 0x / 0b prefixes are not allowed ('b' and 'x' only right after a leading 0)
+    for(size_t k=0;k<low.size();k++){ char c=low[k]; if((c=='x'||c=='b')&&!(k>0&&low[k-1]=='0')&&!(c=='b'&&hexlit)) return false; if(std::isalpha((unsigned char)c)&&!std::isxdigit((unsigned char)c)&&c!='x') return false; }
+    // letters a-f are only valid inside a 0x literal
+    { bool inHex=false; for(size_t k=0;k<low.size();k++){ char c=low[k]; if(c=='0'&&k+1<low.size()&&low[k+1]=='x'){ inHex=true; k++; continue; } if(inHex&&std::isxdigit((unsigned char)c)) continue; inHex=false; if(std::isalpha((unsigned char)c)&&c!='b') return false; } }
+    // "hex 6752" / "dec 0x1A60" with a bare number: plain conversion
+    CParse ps(low); CVal v=ps.orE(); ps.ws(); if(ps.err.empty()&&ps.p<low.size()) ps.err=std::string("I did not understand '")+low.substr(ps.p,8)+"'";
+    if(!ps.err.empty()&&!named) return false;
+    if(!ps.err.empty()){ out="I could not work that out: "+ps.err+"."; return true; }
+    std::string shown=showVal(v); if(mode==1&&v.isInt) shown="hex "+hexOf(v.i)+"   decimal "+std::to_string(v.i); else if(mode==2&&v.isInt) shown="decimal "+std::to_string(v.i)+"   hex "+hexOf(v.i);
+    out=low+"  =>  "+shown+"\n(Exact integer arithmetic done by my built-in calculator, not guessed.)"; return true; }
+// the Owner's queue: answers that touched a protected area wait in quarantine.jsonl until they are approved
+static std::string jsonStr(const std::string& line,const char* key){ std::string k=std::string("\"")+key+"\":\""; size_t p=line.find(k); if(p==std::string::npos) return std::string(); p+=k.size(); std::string raw; while(p<line.size()){ if(line[p]=='\\'&&p+1<line.size()){ raw+=line[p]; raw+=line[p+1]; p+=2; continue; } if(line[p]=='"') break; raw+=line[p++]; } return unesc(raw); }
+} // namespace
 ChatReply chat(const ChatRequest& rq){
     ChatReply R; std::string q=trim(rq.prompt); fs::path dir=fs::u8path(rq.brainDir.empty()?std::string("."):rq.brainDir); if(q.size()>3000) q.resize(3000);
     if(q.empty()){ R.text="Type a question and press Send."; return R; }
@@ -122,9 +178,18 @@ ChatReply chat(const ChatRequest& rq){
       if(low.compare(0,12,"forget that:")==0||low.compare(0,7,"forget:")==0||low.compare(0,12,"forget that ")==0){ std::string what=trim(q.substr(low.find(':')!=std::string::npos&&low.find(':')<14?low.find(':')+1:12)); auto facts=loadFacts(dir); auto w=terms(what); size_t before=facts.size();
           facts.erase(std::remove_if(facts.begin(),facts.end(),[&](const Fact& f){ if(w.empty()) return false; auto ft=terms(f.q+" "+f.a); std::set<std::string> F(ft.begin(),ft.end()); size_t hit=0; for(auto& x:w) if(F.count(x)) hit++; return (double)hit/(double)w.size()>=0.7; }),facts.end()); saveFacts(dir,facts); size_t gone=before-facts.size();
           speak(gone?("Forgotten: "+num(gone)+" thing(s) matching that."):"I could not find anything I taught you that matches that. Ask 'what have you learned?' to see my memory."); return R; } }
+    // 1b. exact calculator and the Owner's pending queue (never logged as "unanswered")
+    { std::string co; if(calcTry(low,co)){ g_last=Last{q,"tool:calc","",g_last.path}; speak(co); R.code=1; return R; }
+      std::string lt=t; if(lt=="review pending"||lt=="pending"||lt=="show pending"||lt=="list pending"||lt=="review pending chats"){ auto ql=readLines(dir/"quarantine.jsonl"); if(ql.empty()){ speak("Nothing is waiting for approval. Answers that touch a protected area (permissions, approvals, security) would be listed here."); return R; }
+          std::string o="Waiting for your approval ("+num(ql.size())+"):\n"; for(size_t k=0;k<ql.size()&&k<30;k++){ std::string pq=jsonStr(ql[k],"prompt"), pa=jsonStr(ql[k],"answer"); if(pq.size()>110) pq=pq.substr(0,110)+"..."; if(pa.size()>140) pa=pa.substr(0,140)+"..."; o+="  "+num(k+1)+". ["+jsonStr(ql[k],"domain")+"] Q: "+pq+"\n      A: "+pa+"\n"; } o+="Type  approve <number>  or  approve all  to turn them into things I know. Nothing here is used in my answers until you approve it."; speak(o); return R; }
+      if(lt=="approve all"||(lt.compare(0,8,"approve ")==0&&lt.size()>8)){ auto ql=readLines(dir/"quarantine.jsonl"); if(ql.empty()){ speak("Nothing is waiting for approval."); return R; } std::set<size_t> pick; std::string arg=trim(lt.substr(8)); bool all=arg=="all";
+          if(all){ for(size_t k=0;k<ql.size();k++) pick.insert(k); } else { bool okn=!arg.empty(); for(char c:arg) if(!std::isdigit((unsigned char)c)) okn=false; if(!okn||arg.size()>6){ speak("Tell me which one: approve <number> (see review pending) or approve all."); return R; } size_t n=(size_t)std::atoi(arg.c_str()); if(n<1||n>ql.size()){ speak("There is no item "+arg+". I have "+num(ql.size())+" waiting; type  review pending  to see them."); return R; } pick.insert(n-1); }
+          auto facts=loadFacts(dir); std::vector<std::string> rest; size_t done=0; for(size_t k=0;k<ql.size();k++){ if(!pick.count(k)){ rest.push_back(ql[k]); continue; } std::string pq=jsonStr(ql[k],"prompt"), pa=jsonStr(ql[k],"answer"); if(pq.empty()||pa.empty()){ rest.push_back(ql[k]); continue; } std::string key=hash8(lower(pq)); bool rp=false; for(auto& f:facts) if(f.key==key){ f.a=pa; f.q=pq; rp=true; } if(!rp) facts.push_back(Fact{key,pq,pa}); done++; }
+          saveFacts(dir,facts); writeLines(dir/"quarantine.jsonl",rest); speak("Approved "+num(done)+" item(s). They are now part of what I know and I will use them in answers."+(rest.empty()?std::string():" "+num(rest.size())+" still waiting.")); return R; } }
     // 2. feedback on the last answer
     bool good=isOneOf(t,{"good","correct","right","yes","thanks","thank you","great","perfect","that's right","thats right","that is right","nice","awesome","exactly","good answer","thx","ty","helpful","that helped","that worked"});
     bool bad=isOneOf(t,{"bad","wrong","incorrect","no","nope","that's wrong","thats wrong","that is wrong","not right","not correct","wrong answer","bad answer","that's not right","thats not right","not what i asked","no that's wrong"});
+    if((good||bad)&&g_last.key.compare(0,2,"l:")==0&&!g_last.answer.empty()){ static int voteSeq=0; addAssoc(dir,good?"vote:up":"vote:down","v"+num((unsigned long long)std::time(nullptr))+"-"+num(++voteSeq),1); }   // votes on local-model answers are counted too (answers from notes are counted by their own entries)
     if(good&&g_last.key.compare(0,2,"l:")==0&&!g_last.answer.empty()){ std::string a2=g_last.answer; if(a2.size()>1200) a2.resize(1200); std::string r2=teach(dir,g_last.q,a2); g_last.key=std::string(); speak("You approved that answer, so I keep it. "+r2); return R; }   // the owner's thumbs-up turns a local-model answer into permanent knowledge
     if(good||bad){ if(!g_last.key.empty()&&g_last.key.compare(0,5,"tool:")!=0&&g_last.key.compare(0,2,"l:")!=0&&g_last.key!="none"){ addAssoc(dir,g_last.key,g_last.q,good?1:-1); }
         if(good){ if(rq.learning&&!g_last.q.empty()&&!g_last.answer.empty()){ std::string line="{\"prompt\":\""+esc(pg::sanitizeText(g_last.q,extraNames()))+"\",\"tool\":\"\",\"answer\":\""+esc(pg::sanitizeText(g_last.answer,extraNames()))+"\",\"domain\":\"None\"}"; if(!secretish(g_last.q)&&!secretish(g_last.answer)&&!classifyKnowledge(g_last.q+g_last.answer).tier2) appendLine(dir/"training_buffer.jsonl",line); }
@@ -169,6 +234,40 @@ ChatReply chat(const ChatRequest& rq){
     if(rq.learning){ auto un=readLines(dir/"unanswered.txt"); std::string sq=pg::sanitizeText(q,extraNames()); if(!secretish(sq)&&!classifyKnowledge(sq).tier2){ bool dup=false; for(auto& u:un) if(u==sq) dup=true; if(!dup){ un.push_back(sq); if(un.size()>200) un.erase(un.begin(),un.begin()+(long)(un.size()-200)); writeLines(dir/"unanswered.txt",un); } } }
     std::string a="I do not know that yet, and I will not guess. You can teach me right now:\n  teach: "+(q.size()>60?q.substr(0,60)+"...":q)+" => <the right answer>\nOr ask me something about Poneglyph, your game, add-ons, 4 GB, DXVK, stutter or crashes, or type help."+(rq.learning?"\n(I added your question to my list of things to learn.)":"");
     speak(a); R.code=2; return R; }   // code 2: nothing local answered (the app may ask the optional online helper)
+// ------------------------------------------------------------------ universal game .exe scanner (read-only): architecture, graphics API, imports, proxy-DLL choice, 4 GB flag, candidate AOB and strings
+std::string scanExe(const std::string& pathUtf8){
+    fs::path file=fs::u8path(pathUtf8); std::error_code ec; if(!fs::is_regular_file(file,ec)) return "ok=0\nerror=I cannot find that file.\n";
+    pg::PeInfo pe=pg::inspectPe(file); if(!pe.valid) return "ok=0\nerror="+(pe.error.empty()?std::string("that is not a Windows program (PE) file"):pe.error)+"\n";
+    bool x64=pe.machine==0x8664, x86=pe.machine==0x14c; std::string arch=x64?"x64":x86?"x86":"other";
+    std::set<std::string> imp(pe.importDlls.begin(),pe.importDlls.end()); auto has=[&](const char* n){ for(auto& d:imp) if(d.compare(0,std::strlen(n),n)==0) return true; return false; };
+    std::vector<std::string> apis; if(has("d3d9")) apis.push_back("Direct3D 9"); if(has("d3d10")) apis.push_back("Direct3D 10"); if(has("d3d11")) apis.push_back("Direct3D 11"); if(has("d3d12")) apis.push_back("Direct3D 12"); if(has("opengl32")) apis.push_back("OpenGL"); if(has("vulkan-1")) apis.push_back("Vulkan");
+    // entry point bytes and a bounded keyword scan of the file (first 48 MB)
+    std::string aob, entryRva; std::vector<std::string> found;
+    { std::ifstream f(file,std::ios::binary); if(f){ unsigned char dh[64]={0}; f.read((char*)dh,64); unsigned lf=dh[60]|(dh[61]<<8)|(dh[62]<<16)|((unsigned)dh[63]<<24);
+        std::vector<unsigned char> hd(4096,0); f.clear(); f.seekg(0); f.read((char*)hd.data(),(std::streamsize)hd.size()); size_t got=(size_t)f.gcount();
+        if(lf+264<got){ auto u16=[&](size_t o){ return (unsigned)(hd[o]|(hd[o+1]<<8)); }; auto u32=[&](size_t o){ return (unsigned)hd[o]|((unsigned)hd[o+1]<<8)|((unsigned)hd[o+2]<<16)|((unsigned)hd[o+3]<<24); };
+            size_t opt=lf+24; unsigned nsec=u16(lf+6), osz=u16(lf+20), ep=u32(opt+16); char eb[24]; std::snprintf(eb,sizeof eb,"0x%X",ep); entryRva=eb; size_t sh=opt+osz;
+            for(unsigned k=0;k<nsec&&sh+40*(k+1)<=got;k++){ size_t o=sh+40*k; unsigned vs=u32(o+8), va=u32(o+12), rs=u32(o+16), rp=u32(o+20); if(ep>=va&&ep<va+std::max(vs,rs)&&rs>0){ unsigned long long off=(unsigned long long)rp+(ep-va); f.clear(); f.seekg((std::streamoff)off); unsigned char b[16]={0}; f.read((char*)b,16); size_t n=(size_t)f.gcount(); for(size_t i=0;i<n;i++){ char h[4]; std::snprintf(h,sizeof h,"%02X",b[i]); aob+=(i?" ":"")+std::string(h); } break; } } }
+        f.clear(); f.seekg(0); static const char* kw[]={"unityplayer","unity engine","unrealengine","unreal engine","ue4","ue5","godot","cryengine","frostbite","gamemaker","renpy","steam_api","denuvo","easyanticheat","battleye","eac_launcher","vac","d3d12","vulkan","dxgi","fmod","wwise","bink","physx","mono.dll","il2cpp","scaleform"};
+        std::set<std::string> seen; std::string cur; std::vector<char> buf(1<<20); unsigned long long total=0, cap=48ull<<20; bool pdb=false; std::string pdbPath;
+        while(f&&total<cap){ f.read(buf.data(),(std::streamsize)buf.size()); size_t n=(size_t)f.gcount(); if(!n) break; total+=n; for(size_t i=0;i<n;i++){ unsigned char c=(unsigned char)buf[i]; if(c>=32&&c<127){ if(cur.size()<300) cur.push_back((char)c); } else { if(cur.size()>=8){ std::string lc=lower(cur); for(const char* k:kw) if(lc.find(k)!=std::string::npos) seen.insert(k); if(!pdb&&lc.size()>5&&lc.compare(lc.size()-4,4,".pdb")==0){ pdb=true; pdbPath=cur; } } cur.clear(); } } }
+        for(auto& k:seen) found.push_back(k); if(pdb){ size_t sl=pdbPath.find_last_of("\\/"); found.push_back("debug file name: "+(sl==std::string::npos?pdbPath:pdbPath.substr(sl+1))); } } }
+    // proxy DLL: one the game really imports (or loads) so a copy named like it is loaded first from the game folder
+    std::string proxy; for(const char* c:{"dinput8","version","winmm","d3d9","d3d11","dxgi","d3d12","opengl32","xinput1_3","xinput1_4","xinput9_1_0","dsound","vulkan-1"}) if(has(c)){ proxy=std::string(c)+".dll"; break; }
+    std::string pref; if(has("d3d9")) pref="d3d9.dll"; else if(has("d3d11")) pref="d3d11.dll (or dxgi.dll)"; else if(has("d3d12")) pref="dxgi.dll (or d3d12.dll)"; else if(has("opengl32")) pref="opengl32.dll"; else if(has("vulkan-1")) pref="vulkan-1.dll";
+    std::string rec=!pref.empty()?pref:!proxy.empty()?proxy:std::string("version.dll (very common; confirm in a test)"); std::string recFile=rec.substr(0,rec.find(' '));
+    std::string r; r+="ok=1\narch="+arch+"\nproxy="+recFile+"\n---REPORT---\n";
+    r+="UNIVERSAL GAME SCAN (read-only: nothing was changed)\n  File: "+file.filename().u8string()+"\n  Size: "+num((unsigned long long)pe.fileSize/1024)+" KB\n";
+    r+="  Architecture: "+std::string(x64?"64-bit (x64)":x86?"32-bit (x86)":"other (not x86/x64)")+"\n";
+    r+="  Graphics: "+(apis.empty()?std::string("none imported directly (the engine may load it at run time; check the engine hints below)"):[&]{ std::string s2; for(size_t i=0;i<apis.size();i++) s2+=(i?", ":"")+apis[i]; return s2; }())+"\n";
+    r+=std::string("  4 GB Large Address Aware: ")+(x64?"not applicable: 64-bit programs already use all memory. Never apply the 32-bit 4 GB patch to this game.":x86?(pe.laa?"ON already":"OFF (a 32-bit game can usually take the 4 GB patch; Poneglyph backs the file up first)"):"not applicable")+"\n";
+    r+="  Recommended proxy DLL: "+rec+"\n  Imported DLLs ("+num(imp.size())+"): "; { size_t k=0; for(auto& d:imp){ if(k++>=24){ r+=", ..."; break; } r+=(k>1?", ":"")+d; } } r+="\n";
+    r+="  Entry point: "+(entryRva.empty()?std::string("unknown"):entryRva)+(aob.empty()?std::string():"   first bytes (candidate AOB, verify before use): "+aob)+"\n";
+    r+="  Engine / library hints: "+(found.empty()?std::string("none found in the first 48 MB"):[&]{ std::string s2; for(size_t i=0;i<found.size()&&i<10;i++) s2+=(i?", ":"")+found[i]; return s2; }())+"\n";
+    r+=x64?"  Hook style for this game: 64-bit code. Use uintptr_t for addresses, RIP-relative AOB patterns (E8/E9/48 8D 05 ... with a 32-bit displacement) and a 64-bit proxy DLL. DirectX 11/12 and Vulkan tweaks hook the swap chain (Present), not the entry point.\n":x86?"  Hook style for this game: 32-bit code. Absolute 32-bit addresses, 32-bit proxy DLL, and the 4 GB patch applies.\n":"";
+    r+="  Note: a candidate signature is only a starting point. Memory layouts change between game versions, so the pattern must be confirmed on the exact file before a mod relies on it.\n";
+    return r; }
+
 // ------------------------------------------------------------------ studying documents
 static std::vector<std::string> chunkText(const std::string& text){ std::vector<std::string> out; std::string cur; std::istringstream is(text); std::string line;
     auto flush=[&](){ std::string t=trim(cur); if(t.size()>=60) out.push_back(t); cur.clear(); };
@@ -225,6 +324,34 @@ static std::string cLit(const std::string& s){ std::string o="\""; for(unsigned 
 static std::string normKey(const std::string& s){ std::string o; for(char c:s) if(std::isalnum((unsigned char)c)) o+=(char)std::tolower((unsigned char)c); return o; }
 static std::string jfield(const std::string& line,const char* key){ std::string p=std::string("\"")+key+"\":\""; size_t a=line.find(p); if(a==std::string::npos) return std::string(); a+=p.size(); std::string o; for(size_t i=a;i<line.size();i++){ char c=line[i]; if(c=='\\'&&i+1<line.size()){ o+=c; o+=line[++i]; continue; } if(c=='"') break; o+=c; } return unesc(o); }
 static std::string keysOf(const std::string& q){ std::string out,w; std::set<std::string> seen; int n=0; for(char c:lower(q)+" "){ if(std::isalnum((unsigned char)c)) w+=c; else { if(w.size()>=4&&seen.insert(w).second&&n<12){ if(!out.empty()) out+=' '; out+=w; n++; } w.clear(); } } return out; }
+
+// ------------------------------------------------------------------ Brain evolution indicator: every number comes from real files and real settings
+static std::string f1(double v){ char b[32]; std::snprintf(b,sizeof b,"%.1f",v); return b; }
+std::string evolutionReport(const std::string& brainDirS,int localInstalled,int helperMode,int localAnswers,int syncAgeDays){
+    fs::path dir=fs::u8path(brainDirS); size_t docP=0,srcP=0; std::set<std::string> srcF;
+    for(auto& l:readLines(dir/"studied.tsv")){ auto c=splitTab(l); if(c.size()<3) continue; if(c[1].compare(0,4,"src:")==0){ srcP++; size_t e=c[1].rfind(':'); if(e!=std::string::npos&&e>=4) srcF.insert(c[1].substr(4,e-4)); } else docP++; }
+    auto facts=loadFacts(dir); size_t autoN=0; for(auto& f:facts) if(f.a.find("[auto-learned")!=std::string::npos) autoN++;
+    size_t evolvedN=0; for(const Know& k:kEvolved) if(k.mask&&std::string(k.id).compare(0,3,"ev_")==0) evolvedN++;
+    size_t up=0,down=0; for(auto& a:loadAssoc(dir)){ if(a.key=="vote:up") up++; else if(a.key=="vote:down") down++; else if(a.w>0) up++; else if(a.w<0) down++; }
+    size_t chats=readLines(dir/"training_buffer.jsonl").size();
+    int ck=0; double first=0,best=0; { std::ifstream f(dir/"checkpoints"/"checkpoints.txt"); std::string line; while(std::getline(f,line)){ std::istringstream is(line); int v=0; double l=0; if(is>>v>>l){ if(ck==0){ first=l; best=l; } if(l<best) best=l; ck++; } } }
+    auto cap=[](double x){ return x<0?0.0:x>1?1.0:x; };
+    double sDocs=cap(docP/150.0), sTaught=cap((double)(facts.size()+evolvedN)/120.0), sSrc=0.5*cap(srcF.size()/40.0)+0.5*cap(srcP/800.0); double vault=0.25*sDocs+0.30*sTaught+0.45*sSrc;
+    double impr=(ck>0&&first>0)?cap((first-best)/first):0; double ranker=ck>0?0.25+0.75*cap(impr/0.40):0.0;
+    bool active=helperMode==1||helperMode==2||helperMode==3; bool web=helperMode==2; double reasoning=0.45*(localInstalled?1:0)+0.15*(active?1:0)+0.25*(web?1:0)+0.15*cap(localAnswers/10.0);
+    size_t tot=up+down; double acc=tot?(double)up/(double)tot:0, conf=cap(tot/20.0), sAcc=acc*conf; double sChats=cap((double)(chats+autoN)/40.0);
+    double sSync=syncAgeDays<0?0.0:syncAgeDays<=7?1.0:std::max(0.2,1.0-(syncAgeDays-7)/60.0); double wins=0.40*sAcc+0.25*sChats+0.35*sSync;
+    double total=100.0*(0.35*vault+0.15*ranker+0.25*reasoning+0.25*wins);
+    const char* stage=total<25?"Awakening":total<50?"Scholar":total<80?"Navigator":"Poneglyph Sovereign"; double nextAt=total<25?25:total<50?50:total<80?80:100; const char* nextName=total<25?"Scholar":total<50?"Navigator":total<80?"Poneglyph Sovereign":"the top";
+    std::string t="BRAIN EVOLUTION  "+f1(total)+"%  -  "+stage+"\n";
+    t+=total>=100?std::string("Top stage reached.\n"):"Next stage: "+std::string(nextName)+" at "+f1(nextAt)+"% ("+f1(nextAt-total)+"% to go)\n";
+    t+="\nKNOWLEDGE VAULT  "+f1(vault*100)+"%\n  Absorbed document passages: "+num(docP)+" (target 150)\n  Taught rules + evolved entries: "+num(facts.size()+evolvedN)+" (target 120), of which self-learned with evidence: "+num(autoN)+"\n  Program code indexed: "+num(srcF.size())+" file(s) of about 40, "+num(srcP)+" passage(s) (target 800)\n  Built-in topics: "+num(sizeof(kKnow)/sizeof(kKnow[0]))+"\n";
+    t+="\nNEURAL RANKER  "+f1(ranker*100)+"%\n  "+(ck?("Practice checkpoints: "+num((size_t)ck)+". Validation loss: first "+[&]{ char b[96]; std::snprintf(b,sizeof b,"%.3f, best %.3f (improved %.1f%%)",first,best,impr*100); return std::string(b); }()):std::string("No practice checkpoint yet: press Train Brain Now."))+"\n  It practises on my own text and ranks; it does not write answers.\n";
+    t+="\nREASONING & WEB ENGINE  "+f1(reasoning*100)+"%\n  Local AI on this PC: "+(localInstalled?"installed":"NOT installed (type localai install)")+"; Helper: "+(helperMode==0?"Off":helperMode==1?"Local AI":helperMode==2?"Local AI + Web":"AI service")+"\n  Web surfing (native WinHTTP, safety-checked, up to 3 pages per question): "+(web?"ON":"off")+"\n  Local AI answers given so far: "+num((size_t)localAnswers)+"\n";
+    t+="\nVERIFIED WINS & SYNC  "+f1(wins*100)+"%\n  Upvotes "+num(up)+", downvotes "+num(down)+(tot?" (accuracy "+f1(acc*100)+"%, confidence "+f1(conf*100)+"%)":std::string(" (say good or wrong after answers)"))+"\n  Verified chats + self-study resolutions: "+num(chats+autoN)+" (target 40)\n  Last Evolve Brain sync to GitHub: "+(syncAgeDays<0?std::string("never"):syncAgeDays==0?std::string("today"):num((size_t)syncAgeDays)+" day(s) ago")+"\n";
+    double srcPct=sSrc*100; t+="\nFRONTIER AI PARITY (a capability checklist, NOT an intelligence test)\n  Local reasoning: readiness "+f1(reasoning*100)+"%. Gap to frontier assistants: LARGE. The local model is small (about 4B); training the Brain adds knowledge, not model size.\n  Full-codebase mastery: readiness "+f1(srcPct)+"%. Gap: "+(srcPct>=60?"MODERATE":"LARGE")+". I retrieve about 5 passages per question; frontier assistants hold far more code at once.\n  Live web synthesis: readiness "+(web?"100":"0")+"%. Gap: "+(web?"MODERATE":"LARGE")+". I read up to 3 vetted pages per question, with no multi-step browsing.\n";
+    t+="\nHow it is computed: 35% Vault + 15% Ranker + 25% Reasoning/Web + 25% Wins. 100% means every target above is met. It measures Poneglyph's own readiness, not equality with Claude or any other assistant.";
+    return "total="+f1(total)+"\nstage="+stage+"\nvault="+f1(vault*100)+"\nranker="+f1(ranker*100)+"\nreasoning="+f1(reasoning*100)+"\nwins="+f1(wins*100)+"\n---TIP---\n"+t; }
 bool evolve(const std::string& brainDir,const std::string& outDir,std::string& report){
     fs::path dir=brainDir, out=outDir; struct E{ std::string id,title,keys,body; };
     std::vector<E> es; std::set<std::string> seen; size_t dup=0,skipped=0,nFacts=0,nChats=0,nDocs=0;

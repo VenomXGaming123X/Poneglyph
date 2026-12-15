@@ -139,7 +139,7 @@ struct Adam { std::vector<float> m,v; int t=0;
     void step(std::vector<float>& p,const std::vector<float>& g,float lr,float wd=0.0f){ const float b1=0.9f,b2=0.999f,eps=1e-8f; if(m.size()!=p.size()){ m.assign(p.size(),0.0f); v.assign(p.size(),0.0f); } t++;
         const float c1=1.0f-std::pow(b1,(float)t), c2=1.0f-std::pow(b2,(float)t);
         for(size_t i=0;i<p.size();i++){ m[i]=b1*m[i]+(1-b1)*g[i]; v[i]=b2*v[i]+(1-b2)*g[i]*g[i]; p[i]-=lr*((m[i]/c1)/(std::sqrt(v[i]/c2)+eps)+wd*p[i]); } } };
-struct TrainOptions { int steps=200; int batch=4; float lr=3e-3f; float clip=1.0f; uint64_t seed=1; };
+struct TrainOptions { int steps=200; int batch=4; float lr=3e-3f; float clip=1.0f; float wd=0.01f; uint64_t seed=1; };   // wd: L2-style weight decay, keeps the small network from memorising a few votes
 struct TrainReport { double firstLoss=0, lastLoss=0, valLoss=0; int steps=0; };
 std::vector<std::vector<int>> windowsFromTokens(const std::vector<int>& tokens,int ctx,int stride);
 double evalLoss(GPT<float>& m,const std::vector<std::vector<int>>& seqs);

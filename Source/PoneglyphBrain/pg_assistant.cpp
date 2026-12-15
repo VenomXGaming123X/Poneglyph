@@ -252,11 +252,33 @@ std::string scanExe(const std::string& pathUtf8){
         std::set<std::string> seen; std::string cur; std::vector<char> buf(1<<20); unsigned long long total=0, cap=48ull<<20; bool pdb=false; std::string pdbPath;
         while(f&&total<cap){ f.read(buf.data(),(std::streamsize)buf.size()); size_t n=(size_t)f.gcount(); if(!n) break; total+=n; for(size_t i=0;i<n;i++){ unsigned char c=(unsigned char)buf[i]; if(c>=32&&c<127){ if(cur.size()<300) cur.push_back((char)c); } else { if(cur.size()>=8){ std::string lc=lower(cur); for(const char* k:kw) if(lc.find(k)!=std::string::npos) seen.insert(k); if(!pdb&&lc.size()>5&&lc.compare(lc.size()-4,4,".pdb")==0){ pdb=true; pdbPath=cur; } } cur.clear(); } } }
         for(auto& k:seen) found.push_back(k); if(pdb){ size_t sl=pdbPath.find_last_of("\\/"); found.push_back("debug file name: "+(sl==std::string::npos?pdbPath:pdbPath.substr(sl+1))); } } }
+    // sections and their entropy (a very high value on the code section means the program is packed or protected)
+    std::string secText; bool packed=false;
+    { std::ifstream f(file,std::ios::binary); if(f){ std::vector<unsigned char> hd(4096,0); f.read((char*)hd.data(),(std::streamsize)hd.size()); size_t got=(size_t)f.gcount(); unsigned lf=(unsigned)hd[60]|((unsigned)hd[61]<<8)|((unsigned)hd[62]<<16)|((unsigned)hd[63]<<24);
+        if(got>64&&lf+264<got){ auto u16=[&](size_t o){ return (unsigned)(hd[o]|(hd[o+1]<<8)); }; auto u32=[&](size_t o){ return (unsigned)hd[o]|((unsigned)hd[o+1]<<8)|((unsigned)hd[o+2]<<16)|((unsigned)hd[o+3]<<24); }; unsigned nsec=u16(lf+6), osz=u16(lf+20); size_t sh=lf+24+osz;
+            for(unsigned k=0;k<nsec&&k<16&&sh+40*(k+1)<=got;k++){ size_t o=sh+40*k; std::string nm((const char*)&hd[o],8); nm=nm.substr(0,nm.find('\0')); unsigned rs=u32(o+16), rp=u32(o+20), ch=u32(o+36); if(rs==0) continue;
+                std::vector<unsigned char> blk(std::min<size_t>(rs,1u<<20)); f.clear(); f.seekg((std::streamoff)rp); f.read((char*)blk.data(),(std::streamsize)blk.size()); size_t n=(size_t)f.gcount(); double ent=0; if(n>0){ unsigned long long cnt[256]={0}; for(size_t i=0;i<n;i++) cnt[blk[i]]++; for(int i=0;i<256;i++) if(cnt[i]){ double pr=(double)cnt[i]/(double)n; ent-=pr*std::log2(pr); } }
+                char b[96]; std::snprintf(b,sizeof b,"%s %lluKB entropy %.1f",nm.c_str(),(unsigned long long)rs/1024ull,ent); secText+=(secText.empty()?"":", ")+std::string(b); if((ch&0x20000000u)&&ent>7.2&&rs>65536) packed=true; } } } }
     // proxy DLL: one the game really imports (or loads) so a copy named like it is loaded first from the game folder
     std::string proxy; for(const char* c:{"dinput8","version","winmm","d3d9","d3d11","dxgi","d3d12","opengl32","xinput1_3","xinput1_4","xinput9_1_0","dsound","vulkan-1"}) if(has(c)){ proxy=std::string(c)+".dll"; break; }
     std::string pref; if(has("d3d9")) pref="d3d9.dll"; else if(has("d3d11")) pref="d3d11.dll (or dxgi.dll)"; else if(has("d3d12")) pref="dxgi.dll (or d3d12.dll)"; else if(has("opengl32")) pref="opengl32.dll"; else if(has("vulkan-1")) pref="vulkan-1.dll";
+    // suggested mods, worked out only from what the scan found (ideas to start from, not promises)
+    std::vector<std::string> sug; auto fnd=[&](const char* k){ for(auto& x:found) if(x.find(k)!=std::string::npos) return true; return false; };
+    bool anti=fnd("easyanticheat")||fnd("battleye")||fnd("eac_launcher"); if(anti) sug.push_back("Online anti-cheat found: do NOT modify this game for online play (it can get the account banned). Keep mods to offline or single-player use.");
+    if(packed) sug.push_back("The code looks packed or copy-protected, so memory patterns are unreliable. Prefer config/INI-level or proxy-DLL mods and check on the exact game version.");
+    if(x86&&!pe.laa) sug.push_back("4 GB patch (Poneglyph's own safe tool, with a backup): fixes out-of-memory crashes in 32-bit games.");
+    if(has("d3d9")) sug.push_back("Direct3D 9 proxy (d3d9.dll): frame limiter and frame pacing, borderless windowed, texture/sampler tweaks.");
+    if(has("d3d11")||has("d3d12")||has("dxgi")) sug.push_back("DirectX 11/12 swap-chain hook (Present): frame limiter / pacing, resolution or UI-scale tweaks, post-process toggles.");
+    if(has("opengl32")) sug.push_back("OpenGL (SwapBuffers) hook: frame limiter and vsync control.");
+    if(has("vulkan-1")) sug.push_back("Vulkan layer or proxy: frame pacing and present-mode tweaks.");
+    if(fnd("unityplayer")||fnd("il2cpp")||fnd("mono.dll")) sug.push_back("Unity game: managed-code mods (a Harmony-style loader) are usually safer than raw memory patterns.");
+    if(fnd("unreal")||fnd("ue4")||fnd("ue5")) sug.push_back("Unreal game: look at .pak/.ini based mods and console-variable tweaks before native patches.");
+    if(has("xinput")||has("dinput")) sug.push_back("Input mod: controller dead-zone, remap or sensitivity tweaks through an input proxy DLL.");
+    if(sug.empty()) sug.push_back("Config/INI-level tweaks through an ASI loader and a small worker-thread mod.");
     std::string rec=!pref.empty()?pref:!proxy.empty()?proxy:std::string("version.dll (very common; confirm in a test)"); std::string recFile=rec.substr(0,rec.find(' '));
-    std::string r; r+="ok=1\narch="+arch+"\nproxy="+recFile+"\n---REPORT---\n";
+    std::string one=file.filename().u8string()+" is a "+(x64?"64-bit":x86?"32-bit":"non-x86")+" Windows program using "+(apis.empty()?std::string("no directly imported graphics API"):[&]{ std::string s2; for(size_t i=0;i<apis.size();i++) s2+=(i?", ":"")+apis[i]; return s2; }())+"; best proxy DLL "+recFile+"; "+(x64?"4 GB patch not applicable":x86?(pe.laa?"4 GB flag already on":"4 GB flag off"):"")+(packed?"; packed or protected":"")+". Suggested: "+sug[0];
+    for(char& c:one) if(c=='\n'||c=='\r'||c=='\t') c=' ';
+    std::string r; r+="ok=1\narch="+arch+"\nproxy="+recFile+"\nsummary="+one+"\n---REPORT---\n";
     r+="UNIVERSAL GAME SCAN (read-only: nothing was changed)\n  File: "+file.filename().u8string()+"\n  Size: "+num((unsigned long long)pe.fileSize/1024)+" KB\n";
     r+="  Architecture: "+std::string(x64?"64-bit (x64)":x86?"32-bit (x86)":"other (not x86/x64)")+"\n";
     r+="  Graphics: "+(apis.empty()?std::string("none imported directly (the engine may load it at run time; check the engine hints below)"):[&]{ std::string s2; for(size_t i=0;i<apis.size();i++) s2+=(i?", ":"")+apis[i]; return s2; }())+"\n";
@@ -264,6 +286,8 @@ std::string scanExe(const std::string& pathUtf8){
     r+="  Recommended proxy DLL: "+rec+"\n  Imported DLLs ("+num(imp.size())+"): "; { size_t k=0; for(auto& d:imp){ if(k++>=24){ r+=", ..."; break; } r+=(k>1?", ":"")+d; } } r+="\n";
     r+="  Entry point: "+(entryRva.empty()?std::string("unknown"):entryRva)+(aob.empty()?std::string():"   first bytes (candidate AOB, verify before use): "+aob)+"\n";
     r+="  Engine / library hints: "+(found.empty()?std::string("none found in the first 48 MB"):[&]{ std::string s2; for(size_t i=0;i<found.size()&&i<10;i++) s2+=(i?", ":"")+found[i]; return s2; }())+"\n";
+    r+="  Sections: "+(secText.empty()?std::string("unknown"):secText)+(packed?"   (PACKED or protected)":"")+"\n";
+    r+="  SUGGESTED MODS (from this scan):\n"; for(auto& x:sug) r+="    - "+x+"\n";
     r+=x64?"  Hook style for this game: 64-bit code. Use uintptr_t for addresses, RIP-relative AOB patterns (E8/E9/48 8D 05 ... with a 32-bit displacement) and a 64-bit proxy DLL. DirectX 11/12 and Vulkan tweaks hook the swap chain (Present), not the entry point.\n":x86?"  Hook style for this game: 32-bit code. Absolute 32-bit addresses, 32-bit proxy DLL, and the 4 GB patch applies.\n":"";
     r+="  Note: a candidate signature is only a starting point. Memory layouts change between game versions, so the pattern must be confirmed on the exact file before a mod relies on it.\n";
     return r; }

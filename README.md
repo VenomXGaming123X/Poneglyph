@@ -1,10 +1,14 @@
-# PONEGLYPH MOD MANAGER
+# PONEGLYPH MOD MANAGER `v1.1.0-beta.2`
+
+[![Release](https://shields.io)](https://github.com)
+[![Platform](https://shields.io)](https://github.com)
+[![License](https://shields.io)](LICENSE)
 
 A Windows 10/11 (64-bit) mod manager and mod-making toolkit with one-click support for the PC Steam versions of **FINAL FANTASY XIII**, **FINAL FANTASY XIII-2**, and **LIGHTNING RETURNS: FINAL FANTASY XIII**, plus general `.exe` scanning and starter mod generation for other PC games.
 
 ### Content Channels
-* <a href="https://youtube.com" target="_blank"><img src="assets/youtube.png" alt="YouTube" width="36" align="absmiddle" /> **youtube.com/@VenomXGaming123**</a>
-* <a href="https://tiktok.com" target="_blank"><img src="assets/tiktok.png" alt="TikTok" width="36" align="absmiddle" /> **tiktok.com/@venomxgaming_123**</a>
+* <a href="https://youtube.com" target="_blank"><img src="assets/youtube.png" alt="YouTube" width="36" align="absmiddle" /> **https://youtube.com**</a>
+* <a href="https://tiktok.com" target="_blank"><img src="assets/tiktok.png" alt="TikTok" width="36" align="absmiddle" /> **https://tiktok.com**</a>
 
 ### Support & Donations
 <p align="left">

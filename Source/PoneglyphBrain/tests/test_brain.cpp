@@ -1,4 +1,5 @@
 // PoneglyphBrain tests: tokenizer, privacy, governance, tools, learner, checkpoints (plus the Core upgrades they rely on).
+#include <cstdlib>
 #include <cstring>
 #include "pg_assistant.h"
 #include "pg_governance.h"
@@ -19,6 +20,12 @@ static int g_ok=0,g_bad=0;
 static std::string slurp(const fs::path& p){ std::ifstream f(p,std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>()); }
 static bool has(const std::string& s,const std::string& n){ return s.find(n)!=std::string::npos; }
 int main(){
+    // unit tests must not depend on what the owner's own Evolve file contains
+#ifdef _WIN32
+    _putenv_s("PGBRAIN_NO_EVOLVED","1");
+#else
+    setenv("PGBRAIN_NO_EVOLVED","1",0);
+#endif
     fs::path T=fs::temp_directory_path()/("pgbrain_test_"+std::to_string((long long)std::time(nullptr)));
     std::error_code ec; fs::remove_all(T,ec); fs::create_directories(T,ec);
     // ---------------- tokenizer
@@ -182,7 +189,8 @@ int main(){
         std::string r4; CHECK(pgbrain::evolve((T/"chatbrain").string(),o2.string(),r4)); std::ifstream f4(o2/"pg_knowledge_evolved.inc",std::ios::binary); std::string inc4((std::istreambuf_iterator<char>(f4)),std::istreambuf_iterator<char>());
         CHECK(has(inc4,"An older evolved body that must never be lost.")); size_t p1=inc4.find("loaded after the other add-ons"); CHECK(p1!=std::string::npos); CHECK(inc4.find("loaded after the other add-ons",p1+5)==std::string::npos); }   // a second round keeps everything and does not duplicate
       std::string bad; CHECK(!pgbrain::evolve((T/"chatbrain").string(),(T/"evolved_out"/"pg_knowledge_evolved.inc"/"x").string(),bad)); CHECK(has(bad,"could not write")); }
- }
+       ask(0,"teach: what mod can we create for another game => Poneglyph is designed specifically for the PC versions of FINAL FANTASY XIII and does not support other games."); CHECK(!has(ask(0,"what mod can we create for another game").text,"designed specifically"));
+}
     fs::remove_all(T,ec);
     std::printf("%d checks passed, %d failed\n",g_ok,g_bad); return g_bad==0?0:1;
 }

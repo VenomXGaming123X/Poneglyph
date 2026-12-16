@@ -31,6 +31,9 @@ static const Know kEvolved[]={{"none",0,"","",""}};
 #endif
 // ------------------------------------------------------------------ small helpers
 static std::string lower(const std::string& s){ return pg::toLower(s); }
+// Statements that were once learned but are no longer true (for example that Poneglyph only works with the FINAL FANTASY games). They are never used as an answer, whether they came from taught facts, chats or an evolved file.
+static bool retiredClaim(const std::string& text){ static const char* kRetired[]={"designed specifically for the pc versions of final fantasy","does not support or have any features related to","a mod loader for the pc (steam) versions of final fantasy xiii"}; std::string l=pg::toLower(text); for(const char* r:kRetired) if(l.find(r)!=std::string::npos) return true; return false; }
+static bool skipEvolved(){ const char* e=std::getenv("PGBRAIN_NO_EVOLVED"); return e&&*e=='1'; }
 static std::string trim(std::string s){ size_t a=s.find_first_not_of(" \t\r\n"); if(a==std::string::npos) return std::string(); size_t b=s.find_last_not_of(" \t\r\n"); return s.substr(a,b-a+1); }
 static std::string esc(const std::string& s){ std::string o; for(char c:s){ if(c=='\\') o+="\\\\"; else if(c=='\n') o+="\\n"; else if(c=='\t') o+="\\t"; else if(c!='\r') o.push_back(c); } return o; }
 static std::string unesc(const std::string& s){ std::string o; for(size_t i=0;i<s.size();i++){ if(s[i]=='\\'&&i+1<s.size()){ char d=s[++i]; o.push_back(d=='n'?'\n':d=='t'?'\t':d); } else o.push_back(s[i]); } return o; }
@@ -69,8 +72,8 @@ static std::string scanOf(const std::string& ctx){ size_t p=ctx.find("---SCAN---
 static std::vector<Doc> buildIndex(const fs::path& dir,int persona,bool includeStudied){
     std::vector<Doc> docs; int want=persona==0?1:persona==1?2:3;
     for(const Know& k:kKnow){ if(!(k.mask&want)) continue; Doc d; d.key=std::string("b:")+k.id; d.title=k.title; d.text=k.body; d.mask=k.mask; d.source="built-in knowledge"; addTerms(d,k.title,3); addTerms(d,k.keys,3); addTerms(d,k.body,1); docs.push_back(std::move(d)); }
-    for(const Know& k:kEvolved){ if(!(k.mask&want)) continue; Doc d; d.key=std::string("e:")+k.id; d.title=k.title; d.text=k.body; d.mask=k.mask; d.source="evolved from my own learning"; addTerms(d,k.title,3); addTerms(d,k.keys,3); addTerms(d,k.body,1); docs.push_back(std::move(d)); }
-    for(const Fact& f:loadFacts(dir)){ Doc d; d.key="f:"+f.key; d.title=f.q; d.text=f.a; d.source="taught by you"; addTerms(d,f.q,5); addTerms(d,f.a,1); docs.push_back(std::move(d)); }
+    for(const Know& k:kEvolved){ if(!(k.mask&want)||skipEvolved()||retiredClaim(std::string(k.title)+" "+k.body)) continue; Doc d; d.key=std::string("e:")+k.id; d.title=k.title; d.text=k.body; d.mask=k.mask; d.source="evolved from my own learning"; addTerms(d,k.title,2); addTerms(d,k.keys,2); addTerms(d,k.body,1); docs.push_back(std::move(d)); }
+    for(const Fact& f:loadFacts(dir)){ if(retiredClaim(f.q+" "+f.a)) continue; Doc d; d.key="f:"+f.key; d.title=f.q; d.text=f.a; d.source="taught by you"; addTerms(d,f.q,5); addTerms(d,f.a,1); docs.push_back(std::move(d)); }
     if(includeStudied) for(auto& l:readLines(dir/"studied.tsv")){ auto c=splitTab(l); if(c.size()<3) continue; Doc d; d.key="s:"+c[0]; d.source=c[1]; d.text=unesc(c[2]); d.studied=true; addTerms(d,d.text,1); addTerms(d,c[1],1); docs.push_back(std::move(d)); }
     for(const Assoc& a:loadAssoc(dir)) if(a.w>0) for(Doc& d:docs) if(d.key==a.key) addTerms(d,a.q,3);
     return docs; }
@@ -383,12 +386,12 @@ bool evolve(const std::string& brainDir,const std::string& outDir,std::string& r
     // carry forward everything evolved before (the file in the output folder, a copy fetched from the repository, or what this build was compiled with) so nothing is ever lost
     std::vector<std::pair<std::string,std::string>> prev; std::set<std::string> prevIds; bool gotPrev=false;
     auto readBlocks=[&](const std::string& text){ std::vector<std::string> ls; { std::istringstream is(text); std::string l; while(std::getline(is,l)){ if(!l.empty()&&l.back()=='\r') l.pop_back(); ls.push_back(l); } }
-        for(size_t i=0;i+1<ls.size();i++){ if(ls[i].compare(0,5,"{\"ev_")!=0||ls[i+1].compare(0,2," \"")!=0) continue; size_t e=ls[i].find('"',2); if(e==std::string::npos) continue; std::string id=ls[i].substr(2,e-2); if(prevIds.insert(id).second) prev.push_back({id,ls[i]+"\n"+ls[i+1]+"\n"}); i++; } };
+        for(size_t i=0;i+1<ls.size();i++){ if(ls[i].compare(0,5,"{\"ev_")!=0||ls[i+1].compare(0,2," \"")!=0) continue; size_t e=ls[i].find('"',2); if(e==std::string::npos) continue; std::string id=ls[i].substr(2,e-2); if(!retiredClaim(ls[i]+" "+ls[i+1])&&prevIds.insert(id).second) prev.push_back({id,ls[i]+"\n"+ls[i+1]+"\n"}); i++; } };
     { std::error_code e2; for(const char* nm:{"_remote_previous.inc","pg_knowledge_evolved.inc"}){ fs::path pf=fs::path(outDir)/nm; if(fs::is_regular_file(pf,e2)){ std::string t; if(pg::readFileText(pf,t)){ readBlocks(t); gotPrev=true; } if(std::string(nm)=="_remote_previous.inc") fs::remove(pf,e2); } } }
     if(!gotPrev) for(const Know& k:kEvolved){ if(!k.mask||std::string(k.id).compare(0,3,"ev_")!=0) continue; if(prevIds.insert(k.id).second) prev.push_back({k.id,"{"+cLit(k.id)+",3,"+cLit(k.title)+","+cLit(k.keys)+",\n "+cLit(k.body)+"},\n"}); }
     size_t carried=prev.size();
     auto add=[&](std::string title,std::string body,size_t& counter){ auto trim=[](std::string& s){ size_t a=s.find_first_not_of(" \t\r\n"); if(a==std::string::npos){ s.clear(); return; } s=s.substr(a); while(!s.empty()&&(s.back()==' '||s.back()=='\n'||s.back()=='\r'||s.back()=='\t')) s.pop_back(); };
-        trim(title); trim(body); if(title.size()<3||body.size()<8){ skipped++; return; } if(secretish(title)||secretish(body)||classifyKnowledge(title+" "+body).tier2){ skipped++; return; }
+        trim(title); trim(body); if(title.size()<3||body.size()<8||retiredClaim(title+" "+body)){ skipped++; return; } if(secretish(title)||secretish(body)||classifyKnowledge(title+" "+body).tier2){ skipped++; return; }
         title=pg::sanitizeText(title,extraNames()); body=pg::sanitizeText(body,extraNames()); if(title.size()>160) title.resize(160); if(body.size()>1500){ size_t cut=body.rfind(". ",1500); body.resize(cut==std::string::npos||cut<600?1500:cut+1); }
         if(!seen.insert(normKey(body)).second){ dup++; return; } if(es.size()>=400){ skipped++; return; }
         E e; e.id="ev_"+hash8(lower(title)+normKey(body)); if(prevIds.count(e.id)){ dup++; return; } e.title=title; e.keys=keysOf(title+" "+body.substr(0,200)); e.body=body; es.push_back(std::move(e)); counter++; };

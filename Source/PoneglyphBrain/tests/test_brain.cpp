@@ -102,6 +102,7 @@ int main(){
       CHECK(has(ask(0,"sha256 of "+(G/".Poneglyph"/"poneglyph.ini").string()+" setting").text,"SHA-256"));  // a hash request is not hijacked by the ini words
       auto pa=ask(0,"what is sogeking"), sa=ask(1,"what is sogeking"); CHECK(has(pa.text,"Poneglyph:")); CHECK(has(sa.text,"Sogeking:"));
       CHECK(has(ask(0,"what mod can we create for One Piece Pirate Warriors 4").text,"scan")); CHECK(!has(ask(0,"is poneglyph only for final fantasy games").text,"designed specifically"));
+      CHECK(has(ask(0,"which languages does the code workspace support").text,"36")); CHECK(has(ask(1,"how does the workspace editor work").text,"load code"));
       CHECK(has(ask(1,"what kinds of mods can sogeking create").text,"Camera")); CHECK(has(ask(0,"which past mods did we make, paradox 255").text,"255")); CHECK(has(ask(0,"lessons from past mods checklist").text,"probes"));
       CHECK(has(ask(2,"who are you").text,"Sogeking:")&&has(ask(2,"who are you").text,"Poneglyph:"));
       CHECK(ask(1,"scan").code==1); CHECK(has(ask(1,"scan","---SCAN---\nSOGEKING REPORT test").text,"SOGEKING REPORT test"));

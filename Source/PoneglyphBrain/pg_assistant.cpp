@@ -344,8 +344,15 @@ double supportCoverage(const std::string& reply,const std::string& support){ aut
 std::vector<Passage> retrieve(const ChatRequest& rq,int n,double minConf){
     std::vector<Passage> out; fs::path dir=fs::u8path(rq.brainDir.empty()?std::string("."):rq.brainDir); std::lock_guard<std::mutex> lk(g_m);
     auto docs=buildIndex(dir,rq.persona,true); auto assoc=loadAssoc(dir); std::vector<Hit> all; best(docs,rq.prompt,assoc,&all); std::sort(all.begin(),all.end(),[](const Hit& a,const Hit& b){ return a.conf>b.conf; });
-    for(auto& h:all){ if((int)out.size()>=n||h.conf<minConf) break; std::string t=h.doc->text; if(t.size()>900) t=t.substr(0,900)+"..."; out.push_back(Passage{h.doc->title.empty()?h.doc->source:h.doc->title,t}); }
+    for(auto& h:all){ if((int)out.size()>=n||h.conf<minConf) break; std::string t=h.doc->text; if(t.size()>900) t=t.substr(0,900)+"..."; out.push_back(Passage{h.doc->title.empty()?h.doc->source:h.doc->title,t,h.doc->source}); }
     return out; }
+std::string notesFor(const std::string& query,int persona,const std::string& brainDir,int* evolvedCount){
+    ChatRequest rq; rq.prompt=query; rq.persona=persona<0?0:persona>2?2:persona; rq.brainDir=brainDir; std::vector<Passage> all=retrieve(rq,40,0.03); std::vector<Passage> pick; int ev=0;
+    auto isEv=[](const Passage& p){ return p.source.compare(0,7,"evolved")==0; };
+    for(const Passage& p:all){ if(pick.size()>=4) break; if(isEv(p)) ev++; pick.push_back(p); }
+    for(const Passage& p:all){ if(ev>=3) break; if(!isEv(p)) continue; bool have=false; for(const Passage& q:pick) if(q.title==p.title&&q.text==p.text){ have=true; break; } if(have) continue; pick.push_back(p); ev++; }
+    std::string o; for(const Passage& p:pick){ const char* tag=isEv(p)?"evolved":p.source.compare(0,8,"built-in")==0?"built-in":p.source.compare(0,6,"taught")==0||p.source.find("taught")!=std::string::npos?"taught":"document"; std::string t=p.text; if(t.size()>700) t=t.substr(0,700)+"..."; o+="- ["+std::string(tag)+"] "+p.title+": "+t+"\n"; }
+    if(evolvedCount) *evolvedCount=ev; return o; }
 // ------------------------------------------------------------------ Evolve Brain: gather, de-duplicate and export what the Brain has learned as ready-to-build C++ source
 static std::string cLit(const std::string& s){ std::string o="\""; for(unsigned char c:s){ if(c=='"') o+="\\\""; else if(c=='\\') o+="\\\\"; else if(c=='\n') o+="\\n"; else if(c=='\r'||c=='\t') o+=' '; else if(c<32||c>126){ char b[8]; std::snprintf(b,sizeof b,"\\%03o",(unsigned)c); o+=b; } else o+=(char)c; } return o+"\""; }
 static std::string normKey(const std::string& s){ std::string o; for(char c:s) if(std::isalnum((unsigned char)c)) o+=(char)std::tolower((unsigned char)c); return o; }

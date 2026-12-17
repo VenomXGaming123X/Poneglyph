@@ -63,4 +63,5 @@ PG_BRAIN_API int pgbrain_train(const char* brainDir,const char* corpusDir,int st
     if(!brainDir||!corpusDir) return -3; pgbrain::TrainState st; st.gameRunning=gameRunning!=0; st.userChatting=userChatting!=0; st.pcIdle=pcIdle!=0; st.ownerClickedTrain=ownerClickedTrain!=0;
     pgbrain::TrainConfig cfg; if(steps>0) cfg.steps=steps; pgbrain::TrainOutcome o=pgbrain::trainBrain(fs::u8path(brainDir),fs::u8path(corpusDir),cfg,st); if(outValLoss) *outValLoss=o.valLoss; return o.code;
 }
+PG_BRAIN_API int pgbrain_notes(const char* query,int persona,const char* brainDir,char* out,int capacity,int* evolved){ if(evolved) *evolved=0; if(!query||!out||capacity<2) return -1; out[0]=0; try{ int ev=0; std::string t=pgbrain::notesFor(query,persona,brainDir?brainDir:"",&ev); if(evolved) *evolved=ev; if(t.empty()) return 0; return copyOut(t,out,capacity); }catch(...){ return -1; } }
 PG_BRAIN_API int pgbrain_scan_exe(const char* exePathUtf8,char* out,int capacity){ if(!exePathUtf8||!out||capacity<2) return -1; try{ return copyOut(pgbrain::scanExe(exePathUtf8),out,capacity); }catch(...){ return -1; } }

@@ -102,6 +102,7 @@ int main(){
     // ---------------- Lounge assistant: paths with spaces, my game / my config, personas, teaching, feedback, forgetting
     { fs::path G=T/"My Games (x86)"/"Final Fantasy"; fs::create_directories(G/".Poneglyph"); { std::ofstream o(G/"game.exe",std::ios::binary); o<<"abc"; } { std::ofstream o(G/".Poneglyph"/"poneglyph.ini"); o<<"[Renderer]\nMode = dxvk\n"; }
       auto ask=[&](int who,const std::string& q,const std::string& extra=std::string(),bool learn=false){ pgbrain::ChatRequest rq; rq.prompt=q; rq.persona=who; rq.brainDir=(T/"chatbrain").string(); rq.learning=learn; rq.context="exe="+(G/"game.exe").string()+"\nconfig="+(G/".Poneglyph"/"poneglyph.ini").string()+"\n"+extra; return pgbrain::chat(rq); };
+      CHECK(has(ask(0,"does the brain have a limit, can it keep growing with the github library").text,"no built-in limit")); CHECK(has(ask(1,"how do you remember earlier conversations and sync the library with github").text,"Poneglyph-Memory")); CHECK(has(ask(0,"how do you reason and calculate, what is your standard of quality").text,"check every calculation"));
       const char* abc="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
       CHECK(has(ask(0,"what is the sha256 of "+(G/"game.exe").string()).text,abc));                       // unquoted path with spaces
       CHECK(has(ask(0,"sha256 of my game").text,abc)); CHECK(has(ask(0,"and its sha256?").text,abc));

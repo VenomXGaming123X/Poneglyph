@@ -320,7 +320,7 @@ static DWORD LaunchGame(){
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess); g_mlog.log(LogLevel::Info,"launched %s pid %lu",U(exe).c_str(),pi.dwProcessId); SetStatus("Game started."); return pi.dwProcessId;
 }
 // ------------------------------------------------------------------ quiet game watcher (no polling) + tray + "what happened" summary
-static void ShowPage(int p); static void ShowOptionsText();
+static void ShowPage(int p); static void ShowOptionsText(); static void Layout();
 enum { WM_APP_GAMEEXIT=WM_APP+3, WM_APP_TRAY=WM_APP+4 };
 struct Watch { HANDLE proc=nullptr, wait=nullptr; std::wstring exeName; fs::path engineLog; bool hidden=false; } g_watch;
 static VOID CALLBACK WatchCb(PVOID,BOOLEAN){ if(g_hwnd) PostMessageW(g_hwnd,WM_APP_GAMEEXIT,0,0); }   // Windows wakes us only when the game process ends

@@ -25,6 +25,8 @@ PG_BRAIN_API int pgbrain_evolve(const char* brainDir,const char* outDir,char* ou
 // pgbrain_scan_exe: universal game .exe scan (see pgbrain::scanExe). Returns the text length, or -1 on error.
 // pgbrain_notes: the best matching notes for a mod question (built-in, taught, studied and what Evolve Brain learned), one "- [kind] title: text" line each. Returns the text length (0 if nothing matches), or -1 on error. *evolved receives how many evolved lines are included.
 PG_BRAIN_API int pgbrain_notes(const char* query,int persona,const char* brainDir,char* out,int capacity,int* evolved);
+PG_BRAIN_API int pgbrain_inspect(const char* path,char* out,int capacity);      // Sogeking: read-only facts about an attached file (size, SHA-256, type details, privacy-filtered preview)
+PG_BRAIN_API int pgbrain_classify(const char* path,char* out,int capacity);     // Poneglyph: could this file be installed, and where would it go (nothing is installed)
 PG_BRAIN_API int pgbrain_scan_exe(const char* exePathUtf8,char* out,int capacity);
 PG_BRAIN_API int pgbrain_evolution(const char* brainDir,int localInstalled,int helperMode,int localAnswers,int syncAgeDays,char* out,int capacity);
 PG_BRAIN_API int pgbrain_study(const char* brainDir,const char* docDirs,char* out,int capacity);

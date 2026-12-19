@@ -1,5 +1,5 @@
 # PoneglyphBrain - standalone module. PoneglyphEngine (d3d9.dll) never links or loads it, so it costs a running game nothing.
-add_library(PoneglyphBrainLib STATIC pg_tokenizer.cpp pg_governance.cpp pg_symbolic.cpp pg_assistant.cpp pg_localai.cpp pg_learner.cpp pg_transformer.cpp pg_trainer.cpp pg_brain_api.cpp)
+add_library(PoneglyphBrainLib STATIC pg_tokenizer.cpp pg_governance.cpp pg_symbolic.cpp pg_assistant.cpp pg_localai.cpp pg_learner.cpp pg_transformer.cpp pg_trainer.cpp pg_attach.cpp pg_brain_api.cpp)
 target_include_directories(PoneglyphBrainLib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(PoneglyphBrainLib PUBLIC PoneglyphCore)
 target_compile_definitions(PoneglyphBrainLib PUBLIC PG_BRAIN_STATIC)
@@ -15,3 +15,6 @@ add_test(NAME brain_network COMMAND pg_transformer_tests)
 add_executable(pg_trainer_tests tests/test_trainer.cpp)
 target_link_libraries(pg_trainer_tests PRIVATE PoneglyphBrainLib)
 add_test(NAME brain_training COMMAND pg_trainer_tests)
+add_executable(pg_attach_tests tests/test_attach.cpp)
+target_link_libraries(pg_attach_tests PRIVATE PoneglyphBrainLib)
+add_test(NAME brain_attach COMMAND pg_attach_tests)

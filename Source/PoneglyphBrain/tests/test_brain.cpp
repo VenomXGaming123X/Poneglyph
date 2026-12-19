@@ -116,7 +116,7 @@ int main(){
       CHECK(has(ask(0,"how do I fix the zorblax glitch").text,"do not know")); CHECK(ask(0,"how do I fix the zorblax glitch").code==2); CHECK(has(ask(2,"What do you need both for improvements ?").text,"teach:")); CHECK(ask(2,"What do you need both for improvements ?").code==0); CHECK(ask(0,"what is poneglyph").code==3);                                // honest, not invented
       CHECK(has(ask(0,"teach: where are my saves => Saves live in Documents\\My Games").text,"I learned"));
       CHECK(has(ask(0,"where are my saves").text,"Documents\\My Games"));
-      CHECK(has(ask(0,"what have you learned?").text,"Things you taught me: 1"));
+      CHECK(has(ask(0,"what have you learned?").text,"You have taught me 1 thing")); CHECK(!has(ask(0,"what have you learned?").text,"\n  - "));
       CHECK(has(ask(0,"forget that: where are my saves").text,"Forgotten")); CHECK(!has(ask(0,"where are my saves").text,"Documents\\My Games"));
       CHECK(has(ask(0,"teach: how to reset the password => use the owner key").text,"quarantine"));         // locked domains wait for the Owner
       CHECK(has(ask(0,"teach: my pass => password = hunter2hunter2").text,"") );
@@ -191,6 +191,18 @@ int main(){
       std::string bad; CHECK(!pgbrain::evolve((T/"chatbrain").string(),(T/"evolved_out"/"pg_knowledge_evolved.inc"/"x").string(),bad)); CHECK(has(bad,"could not write")); }
        ask(0,"teach: what mod can we create for another game => Poneglyph is designed specifically for the PC versions of FINAL FANTASY XIII and does not support other games."); CHECK(!has(ask(0,"what mod can we create for another game").text,"designed specifically"));
 }
+    { // document reader: pdf (stored-deflate content stream), rtf, csv, json, xml, py
+      fs::path D=T/"docs2"; fs::create_directories(D,ec); int chunks=0;
+      std::string content="BT /F1 12 Tf 72 700 Td (Zanzibar harbour logistics notes: the ferry leaves every morning and the crew checks the engine before sailing.) Tj 0 -14 Td [(Second line about harbour cargo and the careful weighing of every crate that arrives) -300 (at the dock today.)] TJ ET";
+      std::string z; z.push_back((char)0x78); z.push_back((char)0x01); z.push_back((char)1); unsigned L=(unsigned)content.size(); z.push_back((char)(L&255)); z.push_back((char)(L>>8)); z.push_back((char)(~L&255)); z.push_back((char)((~L>>8)&255)); z+=content; z+="\0\0\0\0"; 
+      std::string pdf="%PDF-1.4\n1 0 obj\n<< /Length "+std::to_string(z.size())+" /Filter /FlateDecode >>\nstream\n"+z+"\nendstream\nendobj\ntrailer\n<<>>\n%%EOF\n"; { std::ofstream f(D/"a.pdf",std::ios::binary); f<<pdf; }
+      { std::ofstream f(D/"b.rtf"); f<<"{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\f0 Quokkas gather near the lighthouse keeper's cottage every evening, and the keeper writes down how many arrive each night.\\par Another sentence follows here for length.}"; }
+      { std::ofstream f(D/"c.csv"); f<<"name,role,notes\nMarigold Fenwick,pilot,flies the northern route across the strait every single weekday\nOswin Tarrant,engineer,maintains the turbine bearings at the old mill\n"; }
+      { std::ofstream f(D/"d.json"); f<<"{\"project\":\"Brightwater Observatory\",\"description\":\"Telescope calibration schedule and the mirror cleaning procedure for the northern dome\"}"; }
+      { std::ofstream f(D/"e.xml"); f<<"<root><item>Velvet gardening journal entry about pruning the espaliered pear trees in late winter</item></root>"; }
+      { std::ofstream f(D/"f.py"); f<<"def compute_zephyr_index(values):\n    # averages the readings and returns the zephyr index for the weather station\n    return sum(values)/len(values)\n"; }
+      std::string rep=pgbrain::study((T/"b2").string(),{D.string()},&chunks); std::string st=slurp(T/"b2"/"studied.tsv");
+      CHECK(has(st,"Zanzibar harbour")); CHECK(has(st,"at the dock today")); CHECK(has(st,"Quokkas gather")); CHECK(!has(st,"fonttbl")); CHECK(has(st,"Marigold Fenwick")); CHECK(has(st,"Brightwater Observatory")); CHECK(has(st,"espaliered pear")); CHECK(has(st,"compute_zephyr_index")); CHECK(has(rep,"Studied 6 document")); }
     fs::remove_all(T,ec);
     std::printf("%d checks passed, %d failed\n",g_ok,g_bad); return g_bad==0?0:1;
 }

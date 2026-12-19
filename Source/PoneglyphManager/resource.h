@@ -1,2 +1,5 @@
 #define IDI_PG_SILVER 101
 #define IDI_PG_PURPLE 102
+#define IDW_PG_WELCOME 201
+#define IDW_PG_ERROR 202
+#define IDR_PG_BRAINLOGO 203

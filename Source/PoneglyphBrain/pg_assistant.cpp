@@ -4,6 +4,7 @@
 #include "poneglyph/sanitize.hpp"
 #include "poneglyph/pe.hpp"
 #include "poneglyph/util.hpp"
+#include "poneglyph/zip.hpp"
 #include <algorithm>
 #include <cctype>
 #include <initializer_list>
@@ -90,13 +91,21 @@ static Hit best(const std::vector<Doc>& docs,const std::string& q,const std::vec
 static std::string voice(int who,const std::string& t){ return std::string(who==1?"Sogeking: ":"Poneglyph: ")+t; }
 static std::string both(const std::string& p,const std::string& s){ if(p==s) return "Poneglyph and Sogeking: "+p; return voice(0,p)+"\n\n"+voice(1,s); }
 // ------------------------------------------------------------------ brain status in plain words
+static std::string shortText(std::string t,size_t n){ for(char& c:t) if(c=='\n'||c=='\r'||c=='\t') c=' '; while(!t.empty()&&t.back()==' ') t.pop_back(); if(t.size()>n){ t.resize(n); size_t sp=t.find_last_of(' '); if(sp!=std::string::npos&&sp>n/2) t.resize(sp); t+="..."; } return t; }
 static std::string statusText(const fs::path& dir,bool learning){
     auto facts=loadFacts(dir); auto as=loadAssoc(dir); size_t good=0,bad=0; for(auto& a:as) (a.w>0?good:bad)++;
-    size_t studied=readLines(dir/"studied.tsv").size(), buf=readLines(dir/"training_buffer.jsonl").size(), quar=readLines(dir/"quarantine.jsonl").size(), un=readLines(dir/"unanswered.txt").size();
-    std::string ck="no practice session yet"; auto reg=readLines(dir/"checkpoints"/"checkpoints.txt"); if(!reg.empty()) ck=num(reg.size())+" practice checkpoint(s) saved by the small network";
-    std::string t="Here is my real memory right now (counted just now from my files):\n  - Things you taught me: "+num(facts.size())+"\n  - Answers you confirmed as good: "+num(good)+", marked wrong: "+num(bad)+"\n  - Passages studied from your documents: "+num(studied)+"\n  - Questions I could not answer, waiting for you to teach me: "+num(un)+(learning?"":"  (kept only while Learning is ON)")+"\n  - Verified chats kept for training: "+num(buf)+", waiting for the Owner: "+num(quar)+"\n  - "+ck+"\n\n";
-    t+="How I improve: every fact you teach and every 'good' / 'wrong' you give changes my next answers immediately. 'Train Brain Now' studies your documents again and tidies this memory. My small neural network only practises for now; it does not write my answers yet, so I will never make something up.";
-    if(!un) t+=""; return t; }
+    auto un=readLines(dir/"unanswered.txt"); size_t buf=readLines(dir/"training_buffer.jsonl").size(), quar=readLines(dir/"quarantine.jsonl").size(); auto reg=readLines(dir/"checkpoints"/"checkpoints.txt");
+    size_t docP=0,codeP=0; std::vector<std::string> docs; std::set<std::string> seen; size_t docCount=0;
+    for(auto& l:readLines(dir/"studied.tsv")){ auto c=splitTab(l); if(c.size()<3) continue; if(c[1].compare(0,4,"src:")==0){ codeP++; continue; } docP++; std::string nm=c[1]; size_t sl=nm.find_last_of(':'); if(sl!=std::string::npos&&sl+1<nm.size()&&std::isdigit((unsigned char)nm[sl+1])) nm.resize(sl); if(seen.insert(nm).second){ docCount++; if(docs.size()<5) docs.push_back(nm); } }
+    std::string t;
+    if(facts.empty()) t+="You have not taught me anything yet, so everything I know right now is built in. "; else { t+="You have taught me "+num(facts.size())+" thing"+(facts.size()==1?"":"s")+". The most recent are: "; size_t shown=0; for(size_t i=facts.size();i-->0&&shown<4;shown++){ if(shown) t+="; "; t+="\""+shortText(facts[i].q,80)+"\" means "+shortText(facts[i].a,110); } t+=". "; }
+    t+="I also carry built-in knowledge: how Poneglyph and Sogeking work, how mods are made and tested, how to analyze code and diagnose crashes, how the different game engines are modded, and what the earlier mods taught us.\n\n";
+    if(docP||codeP){ t+="From documents I have studied "+num(docP)+" passage"+(docP==1?"":"s")+(docCount?" out of "+num(docCount)+" document"+(docCount==1?"":"s"):"")+(docs.empty()?std::string():", for example "+docs[0]+(docs.size()>1?", "+docs[1]:"")+(docs.size()>2?" and "+docs[2]:"")+(docCount>3?" and "+num(docCount-3)+" more":""))+"; I can quote them when you ask. "; if(codeP) t+="I have also read my own program code line by line ("+num(codeP)+" passages), so I can tell you where things are in Poneglyph. "; t+="\n\n"; }
+    t+="Your votes shape my answers at once: you confirmed "+num(good)+" of my answers as good and marked "+num(bad)+" as wrong. ";
+    t+="I keep "+num(buf)+" verified chat"+(buf==1?"":"s")+" for training ("+num(quar)+" more wait for the Owner to approve), and the small network has saved "+(reg.empty()?std::string("no practice checkpoint yet"):num(reg.size())+" practice checkpoint"+(reg.size()==1?"":"s"))+".\n\n";
+    if(un.empty()) t+="There is no question waiting that I could not answer."+std::string(learning?"":" (I only keep unanswered questions while Learning is ON.)")+" ";
+    else { std::vector<std::string> lastQ; std::set<std::string> sq; for(size_t i=un.size();i-->0&&lastQ.size()<4;){ std::string q=shortText(un[i],90); if(q.size()>3&&sq.insert(q).second) lastQ.push_back(q); } t+="There are "+num(un.size())+" question"+(un.size()==1?"":"s")+" I could not answer yet"+std::string(learning?"":" (kept only while Learning is ON)")+"; the latest are \""+lastQ[0]+"\""; for(size_t i=1;i<lastQ.size();i++) t+=(i+1==lastQ.size()?" and \"":", \"")+lastQ[i]+"\""; t+=". Teach me with  teach: question => answer , or let Local AI + Web study them in the background. "; }
+    t+="My small neural network only practises for now and does not write my answers, so I never make something up."; return t; }
 // ------------------------------------------------------------------ teaching
 static bool secretish(const std::string& s){ return pg::looksLikeSecretPhrase(s); }
 static std::string teach(const fs::path& dir,std::string q,std::string a){
@@ -315,12 +324,61 @@ static void studySource(const fs::path& root,std::vector<std::string>& rows,int&
             if(line.size()>900){ flush(ln-1); for(size_t o=0;o<line.size();o+=900){ cur=line.substr(o,900); startLn=ln; flush(ln); } continue; }
             if(cur.size()+line.size()+1>900) flush(ln-1); if(cur.empty()) startLn=ln; cur+=line+"\n"; }
         flush(ln); } }
+
+// ---- document readers for study: PDF (text layer, no external library), RTF, XML/HTML, and plain text / structured / source files
+static bool readBinaryFile(const fs::path& p,std::string& out,size_t maxBytes){ std::ifstream f(p,std::ios::binary); if(!f) return false; f.seekg(0,std::ios::end); std::streamoff n=f.tellg(); if(n<0||(size_t)n>maxBytes) return false; f.seekg(0); out.resize((size_t)n); if(n>0) f.read(&out[0],n); return (bool)f; }
+static void pdfPutByte(std::string& o,unsigned char c){ if(c>=32&&c<127){ o.push_back((char)c); return; } if(c==0x92||c==0x91) o.push_back('\''); else if(c==0x93||c==0x94) o.push_back('"'); else if(c==0x96||c==0x97) o.push_back('-'); else if(c==0x95) o.push_back('*'); else if(c==9||c==10||c==13) o.push_back(' '); }
+static void pdfContent(const std::string& c,std::string& o){
+    size_t i=0,n=c.size(); bool inArr=false; auto nl=[&](){ if(!o.empty()&&o.back()!='\n') o.push_back('\n'); };
+    while(i<n){ unsigned char ch=(unsigned char)c[i];
+        if(ch=='('){ int depth=1; i++; while(i<n&&depth>0){ unsigned char d=(unsigned char)c[i]; if(d=='\\'&&i+1<n){ unsigned char e=(unsigned char)c[i+1]; i+=2; if(e=='n'||e=='r'||e=='t'||e=='b'||e=='f') pdfPutByte(o,' '); else if(e>='0'&&e<='7'){ int v=e-'0'; int k=0; while(k<2&&i<n&&c[i]>='0'&&c[i]<='7'){ v=v*8+(c[i]-'0'); i++; k++; } pdfPutByte(o,(unsigned char)(v&255)); } else if(e=='\n'||e=='\r'){ } else pdfPutByte(o,e); continue; } if(d=='(') depth++; else if(d==')'){ depth--; if(depth==0){ i++; break; } } pdfPutByte(o,d); i++; } continue; }
+        if(ch=='<'){ if(i+1<n&&c[i+1]=='<'){ i+=2; continue; } size_t e=c.find('>',i); if(e==std::string::npos) break; int hi=-1; for(size_t k=i+1;k<e;k++){ char h=c[k]; int v=h>='0'&&h<='9'?h-'0':h>='a'&&h<='f'?h-'a'+10:h>='A'&&h<='F'?h-'A'+10:-1; if(v<0) continue; if(hi<0) hi=v; else { unsigned char b=(unsigned char)(hi*16+v); if(b) pdfPutByte(o,b); hi=-1; } } i=e+1; continue; }
+        if(ch=='['){ inArr=true; i++; continue; } if(ch==']'){ inArr=false; i++; continue; }
+        if(ch=='%'){ while(i<n&&c[i]!='\n'&&c[i]!='\r') i++; continue; }
+        if((ch>='0'&&ch<='9')||ch=='-'||ch=='+'||ch=='.'){ size_t e=i+1; while(e<n&&((c[e]>='0'&&c[e]<='9')||c[e]=='.')) e++; if(inArr){ double v=std::atof(c.substr(i,e-i).c_str()); if(v<-250&&!o.empty()&&o.back()!=' '&&o.back()!='\n') o.push_back(' '); } i=e; continue; }
+        if(std::isalpha(ch)||ch=='\''||ch=='"'){ size_t e=i; while(e<n&&(std::isalpha((unsigned char)c[e])||c[e]=='*'||c[e]=='\''||c[e]=='"')) e++; std::string t=c.substr(i,e-i); i=e==i?i+1:e;
+            if(t=="Td"||t=="TD"||t=="T*"||t=="ET"||t=="'"||t=="\"") nl(); else if(t=="BI"){ size_t ei=c.find("EI",i); if(ei==std::string::npos) break; i=ei+2; } continue; }
+        i++; }
+}
+static bool readableText(const std::string& t){ size_t words=0,good=0; std::string w; auto fin=[&](){ if(w.size()>=2&&w.size()<=16){ words++; bool vow=false,alpha=true; for(char ch:w){ char l=(char)std::tolower((unsigned char)ch); if(l=='a'||l=='e'||l=='i'||l=='o'||l=='u'||l=='y') vow=true; if(!std::isalpha((unsigned char)ch)) alpha=false; } if(vow&&alpha) good++; } w.clear(); };
+    for(char ch:t){ if(std::isalnum((unsigned char)ch)) w.push_back(ch); else fin(); } fin(); return words>=8&&good*10>=words*6; }
+static std::string pdfExtract(const std::string& f){
+    std::string all; size_t pos=0;
+    while(all.size()<400000){ size_t s=f.find("stream",pos); if(s==std::string::npos) break; pos=s+6; if(s>=3&&f.compare(s-3,3,"end")==0) continue;
+        size_t ds=s+6; if(ds<f.size()&&f[ds]=='\r') ds++; if(ds<f.size()&&f[ds]=='\n') ds++; size_t e=f.find("endstream",ds); if(e==std::string::npos) break; pos=e+9;
+        size_t o=s>800?s-800:0; size_t ob=f.rfind("obj",s); if(ob!=std::string::npos&&ob>=o) o=ob; std::string dict=f.substr(o,s-o);
+        if(dict.find("/Image")!=std::string::npos||dict.find("/FontFile")!=std::string::npos||dict.find("/XRef")!=std::string::npos||dict.find("/Length1")!=std::string::npos||dict.find("/ObjStm")!=std::string::npos||dict.find("/DCTDecode")!=std::string::npos||dict.find("/LZW")!=std::string::npos||dict.find("/ASCII85")!=std::string::npos||dict.find("/CCITT")!=std::string::npos||dict.find("/JBIG2")!=std::string::npos||dict.find("/JPX")!=std::string::npos) continue;
+        std::string content; if(dict.find("/FlateDecode")!=std::string::npos){ if(e-ds<8) continue; std::vector<uint8_t> out; if(!pg::inflateRaw((const uint8_t*)f.data()+ds+2,e-ds-2,out,0,16u*1024u*1024u)) continue; content.assign(out.begin(),out.end()); } else content=f.substr(ds,e-ds);
+        if(content.find("BT")==std::string::npos) continue; std::string t; pdfContent(content,t); if(readableText(t)){ all+=t; all+="\n\n"; } }
+    return all; }
+static std::string rtfExtract(const std::string& r){
+    std::string o; int depth=0; std::vector<int> skipAt; size_t i=0,n=r.size();
+    while(i<n){ char c=r[i];
+        if(c=='{'){ depth++; if(i+2<n&&r[i+1]=='\\'&&r[i+2]=='*') skipAt.push_back(depth); i++; continue; }
+        if(c=='}'){ if(!skipAt.empty()&&skipAt.back()==depth) skipAt.pop_back(); depth--; i++; continue; }
+        if(c=='\\'){ i++; if(i>=n) break; char d=r[i]; if(d=='\\'||d=='{'||d=='}'){ if(skipAt.empty()) o.push_back(d); i++; continue; } if(d=='\''){ if(i+2<n){ int v=std::strtol(r.substr(i+1,2).c_str(),nullptr,16); if(skipAt.empty()) pdfPutByte(o,(unsigned char)v); } i+=3; continue; }
+            size_t e=i; while(e<n&&std::isalpha((unsigned char)r[e])) e++; std::string w=r.substr(i,e-i); if(e<n&&(r[e]=='-'||std::isdigit((unsigned char)r[e]))){ e++; while(e<n&&std::isdigit((unsigned char)r[e])) e++; } if(e<n&&r[e]==' ') e++; i=e==i?i+1:e;
+            if(skipAt.empty()){ if(w=="par"||w=="line"||w=="sect"||w=="page") o.push_back('\n'); else if(w=="tab") o.push_back(' '); }
+            static const char* dest[]={"fonttbl","colortbl","stylesheet","info","pict","header","footer"}; for(const char* dn:dest) if(w==dn&&skipAt.empty()) skipAt.push_back(depth);
+            continue; }
+        if(c=='\r'||c=='\n'){ i++; continue; } if(skipAt.empty()) o.push_back(c); i++; }
+    return o; }
+static std::string tagStrip(const std::string& x){ std::string o; bool tag=false; for(size_t i=0;i<x.size();i++){ char c=x[i]; if(c=='<'){ tag=true; if(i+3<x.size()&&x.compare(i,4,"<!--")==0){ size_t e=x.find("-->",i); if(e==std::string::npos) break; i=e+2; tag=false; continue; } continue; } if(c=='>'&&tag){ tag=false; o.push_back('\n'); continue; } if(!tag) o.push_back(c); }
+    static const char* ent[][2]={{"&amp;","&"},{"&lt;","<"},{"&gt;",">"},{"&quot;","\""},{"&apos;","'"},{"&nbsp;"," "}}; for(auto& e:ent){ size_t p=0; std::string k=e[0],v=e[1]; while((p=o.find(k,p))!=std::string::npos){ o.replace(p,k.size(),v); p+=v.size(); } } return o; }
+// which files the study reader accepts: documents and structured text plus common source-code files
+static bool studyExt(const std::string& e){ static const std::set<std::string> ok={".txt",".md",".markdown",".csv",".tsv",".json",".xml",".ini",".log",".rtf",".pdf",".html",".htm",".yml",".yaml",".toml",".cfg",".conf",".properties",".cpp",".cc",".c",".h",".hpp",".inc",".cs",".java",".py",".js",".ts",".lua",".rs",".go",".bat",".ps1",".sh",".sql",".cmake",".asm",".rc",".def"}; return ok.count(e)>0; }
+static bool studyRead(const fs::path& p,const std::string& ext,std::string& text){
+    std::error_code ec; auto sz=fs::file_size(p,ec); if(ec) return false;
+    if(ext==".pdf"){ if(sz>40u*1024u*1024u||sz<100) return false; std::string raw; if(!readBinaryFile(p,raw,40u*1024u*1024u)) return false; if(raw.compare(0,4,"%PDF")!=0) return false; text=pdfExtract(raw); return text.size()>=80; }
+    if(sz>400000||sz<80) return false; if(!pg::readFileText(p,text)) return false;
+    if(ext==".rtf"&&text.compare(0,5,"{\\rtf")==0) text=rtfExtract(text); else if(ext==".xml"||ext==".html"||ext==".htm") text=tagStrip(text);
+    return text.size()>=80; }
 std::string study(const std::string& brainDirS,const std::vector<std::string>& docDirs,int* chunksOut){
     fs::path dir=fs::u8path(brainDirS); std::error_code ec; fs::create_directories(dir,ec); std::vector<std::string> rows; std::string corpus; int docsRead=0,skipped=0; std::set<std::string> seen; auto ex=extraNames();
     std::string srcRoot; int srcFiles=0;
     for(const std::string& dd:docDirs){ if(dd.compare(0,4,"src:")==0){ srcRoot=dd.substr(4); continue; } fs::path d=fs::u8path(dd); if(!fs::is_directory(d,ec)) continue; int perDir=0;
-        for(fs::directory_iterator it(d,ec),end; !ec&&it!=end&&perDir<40; it.increment(ec)){ if(!it->is_regular_file(ec)) continue; std::string e=lower(it->path().extension().string()); if(e!=".txt"&&e!=".md") continue; auto sz=it->file_size(ec); if(ec||sz>400000||sz<80) continue;
-            std::string name=it->path().filename().string(); if(!seen.insert(lower(name)).second) continue; std::string text; if(!pg::readFileText(it->path(),text)) continue; docsRead++; perDir++; int idx=0;
+        for(fs::directory_iterator it(d,ec),end; !ec&&it!=end&&perDir<150; it.increment(ec)){ if(!it->is_regular_file(ec)) continue; std::string e=lower(it->path().extension().string()); if(!studyExt(e)||lower(it->path().filename().string())=="manager.ini") continue;
+            std::string name=it->path().filename().string(); if(!seen.insert(lower(name)).second) continue; std::string text; if(!studyRead(it->path(),e,text)) continue; if(text.size()>400000) text.resize(400000); docsRead++; perDir++; int idx=0;
             for(const std::string& c0:chunkText(text)){ if(secretish(c0)){ skipped++; continue; } std::string c=pg::sanitizeText(c0,ex); if(classifyKnowledge(c,name).tier2){ skipped++; continue; } rows.push_back(hash8(name+num(idx))+"\t"+esc(name)+"\t"+esc(c)); corpus+=c+"\n\n"; idx++; } } }
     size_t docRows=rows.size();
     if(!srcRoot.empty()) studySource(fs::u8path(srcRoot),rows,srcFiles,skipped);

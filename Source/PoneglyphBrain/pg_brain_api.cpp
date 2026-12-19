@@ -1,5 +1,6 @@
 #include "pg_brain_api.h"
 #include "pg_assistant.h"
+#include "pg_attach.h"
 #include "pg_learner.h"
 #include "pg_symbolic.h"
 #include "pg_tokenizer.h"
@@ -64,4 +65,6 @@ PG_BRAIN_API int pgbrain_train(const char* brainDir,const char* corpusDir,int st
     pgbrain::TrainConfig cfg; if(steps>0) cfg.steps=steps; pgbrain::TrainOutcome o=pgbrain::trainBrain(fs::u8path(brainDir),fs::u8path(corpusDir),cfg,st); if(outValLoss) *outValLoss=o.valLoss; return o.code;
 }
 PG_BRAIN_API int pgbrain_notes(const char* query,int persona,const char* brainDir,char* out,int capacity,int* evolved){ if(evolved) *evolved=0; if(!query||!out||capacity<2) return -1; out[0]=0; try{ int ev=0; std::string t=pgbrain::notesFor(query,persona,brainDir?brainDir:"",&ev); if(evolved) *evolved=ev; if(t.empty()) return 0; return copyOut(t,out,capacity); }catch(...){ return -1; } }
+PG_BRAIN_API int pgbrain_inspect(const char* path,char* out,int cap){ if(!path||!out||cap<=1) return 0; try{ return copyOut(pgbrain::inspectAttachment(fs::u8path(path)),out,cap); } catch(...){ return 0; } }
+PG_BRAIN_API int pgbrain_classify(const char* path,char* out,int cap){ if(!path||!out||cap<=1) return 0; try{ return copyOut(pgbrain::poneglyphView(fs::u8path(path)),out,cap); } catch(...){ return 0; } }
 PG_BRAIN_API int pgbrain_scan_exe(const char* exePathUtf8,char* out,int capacity){ if(!exePathUtf8||!out||capacity<2) return -1; try{ return copyOut(pgbrain::scanExe(exePathUtf8),out,capacity); }catch(...){ return -1; } }

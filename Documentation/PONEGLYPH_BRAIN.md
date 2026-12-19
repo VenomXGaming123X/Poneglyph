@@ -18,5 +18,11 @@ PoneglyphBrain is a small learning assistant for Poneglyph and Sogeking. Everyth
 ## Where its files live
 `%APPDATA%\Poneglyph\Brain\` holds `poneglyph_vocab.bin`, `training_buffer.jsonl`, `quarantine.jsonl` and the `checkpoints` folder.
 
+## Developers Lounge
+- Two panes, side by side: Poneglyph (how the app works, from its own documents) and Sogeking (checks on files). Talk to one or both.
+- Attach any file by button or drop; it is inspected read-only.
+- Internet is Off by default. With it On you can sign in with GitHub (token stored encrypted by Windows) and use github commands. The Owner account also needs the one-time 12-word phrase; only a salted one-way check value is stored.
+- Learning is Off by default. When On, only verified tool answers are kept, after the privacy filter.
+
 ## Not built yet
-The chat box in the Developers Lounge and the Poneglyph / Sogeking / Both selector.
+Live chat rooms, online counters and a shared chat need a server, which Poneglyph does not have. The in-game exit prompt is not built.

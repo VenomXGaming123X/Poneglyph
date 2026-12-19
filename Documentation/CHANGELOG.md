@@ -47,3 +47,11 @@ Note: Update 7 features (Play button, info box, solid dropdowns, graphics-engine
 - Frame limit now runs from 30 FPS up to Uncapped (30, 40, 45, 50, 60, 72, 75, 90, 100, 120, 144, 165, 180, 240).
 - "Screen refresh while playing" now lists every refresh rate your screen supports at its current resolution, not just 60 Hz.
 - The Linux test build links the Brain correctly.- The Lounge now answers greetings and "help" with a plain description of what it can check, instead of staying silent.
+## Update 17
+- Developers Lounge: Poneglyph and Sogeking now answer side by side in two panes that scroll to the newest message. Enter sends, Clear chat empties both panes, and the status bar shows a moving progress bar while anything is working (training, checking a file, asking GitHub).
+- Attachments: attach any file (button or drop it on the page). Sogeking reports what is inside (text and log summaries with names and paths hidden, image sizes, ZIP contents with unsafe paths flagged, program headers, hashes); Poneglyph says whether it could be installed. Nothing is opened, run or installed from the chat.
+- Poneglyph answers "how does this work" questions from its own documents; Sogeking answers file checks. Neither guesses.
+- New Internet drop-down (Off by default). With it On: Sign in with GitHub (access token stored encrypted by Windows; the Owner account also needs the one-time 12-word phrase, kept only as a salted one-way check value), GitHub commands (whoami, repos, issues, read; creating an issue asks first) and an update check (Settings > Updates). The Internet is never used while a game is running.
+- Frame limit: 30 FPS up to Uncapped; Screen refresh while playing lists every rate your screen supports.
+- Documents now say five themes. Wano Night and Egghead Lab were added in an earlier update.
+

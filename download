@@ -1,8 +1,0 @@
-build/
-Build/
-*.obj
-*.pdb
-*.user
-.vs/
-# Third-party artwork supplied by the project owner: add only if you hold the rights to publish it.
-Resources/Icons/

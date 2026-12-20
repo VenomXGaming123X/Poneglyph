@@ -365,20 +365,47 @@ static std::string rtfExtract(const std::string& r){
     return o; }
 static std::string tagStrip(const std::string& x){ std::string o; bool tag=false; for(size_t i=0;i<x.size();i++){ char c=x[i]; if(c=='<'){ tag=true; if(i+3<x.size()&&x.compare(i,4,"<!--")==0){ size_t e=x.find("-->",i); if(e==std::string::npos) break; i=e+2; tag=false; continue; } continue; } if(c=='>'&&tag){ tag=false; o.push_back('\n'); continue; } if(!tag) o.push_back(c); }
     static const char* ent[][2]={{"&amp;","&"},{"&lt;","<"},{"&gt;",">"},{"&quot;","\""},{"&apos;","'"},{"&nbsp;"," "}}; for(auto& e:ent){ size_t p=0; std::string k=e[0],v=e[1]; while((p=o.find(k,p))!=std::string::npos){ o.replace(p,k.size(),v); p+=v.size(); } } return o; }
+
+// zip-based documents: EPUB books, Word .docx, OpenDocument .odt, PowerPoint .pptx (text only; stored or deflated entries; nothing is executed)
+static uint32_t zU16(const std::string& s,size_t o){ return o+2<=s.size()?(uint32_t)((uint8_t)s[o]|((uint8_t)s[o+1]<<8)):0u; }
+static uint32_t zU32(const std::string& s,size_t o){ return o+4<=s.size()?(uint32_t)((uint8_t)s[o]|((uint8_t)s[o+1]<<8)|((uint8_t)s[o+2]<<16)|((uint32_t)(uint8_t)s[o+3]<<24)):0u; }
+static std::string xmlText(const std::string& x){ std::string o; bool tag=false; for(char c:x){ if(c=='<'){ tag=true; continue; } if(c=='>'&&tag){ tag=false; continue; } if(!tag) o.push_back(c); }
+    static const char* ent[][2]={{"&amp;","&"},{"&lt;","<"},{"&gt;",">"},{"&quot;","\""},{"&apos;","'"},{"&nbsp;"," "}}; for(auto& e:ent){ size_t p=0; std::string k=e[0],v=e[1]; while((p=o.find(k,p))!=std::string::npos){ o.replace(p,k.size(),v); p+=v.size(); } } return o; }
+static std::string zipText(const std::string& z,const std::string& ext){
+    std::string out; if(z.size()<30) return out; size_t eo=std::string::npos, from=z.size()>66000?z.size()-66000:0;
+    for(size_t i=z.size()-22;;i--){ if(zU32(z,i)==0x06054b50u){ eo=i; break; } if(i<=from) break; }
+    if(eo==std::string::npos) return out; size_t n=zU16(z,eo+10), cd=zU32(z,eo+16); if(n>5000) n=5000;
+    struct Ent{ std::string name; size_t lo=0,csz=0,usz=0; int method=0; }; std::vector<Ent> es; size_t p=cd;
+    for(size_t k=0;k<n&&p+46<=z.size();k++){ if(zU32(z,p)!=0x02014b50u) break; Ent e; e.method=(int)zU16(z,p+10); e.csz=zU32(z,p+20); e.usz=zU32(z,p+24); size_t nl=zU16(z,p+28), xl=zU16(z,p+30), cl=zU16(z,p+32); e.lo=zU32(z,p+42); if(p+46+nl>z.size()) break; e.name=z.substr(p+46,nl); es.push_back(e); p+=46+nl+xl+cl; }
+    std::sort(es.begin(),es.end(),[](const Ent& a,const Ent& b){ return a.name<b.name; });
+    auto ends=[](const std::string& s,const char* t){ size_t n2=std::strlen(t); return s.size()>=n2&&s.compare(s.size()-n2,n2,t)==0; };
+    auto want=[&](const std::string& nm)->bool{ std::string l=lower(nm);
+        if(ext==".epub") return (ends(l,".xhtml")||ends(l,".html")||ends(l,".htm"))&&l.find("nav.")==std::string::npos&&l.find("toc.")==std::string::npos;
+        if(ext==".docx") return l=="word/document.xml"; if(ext==".odt") return l=="content.xml";
+        if(ext==".pptx") return l.compare(0,16,"ppt/slides/slide")==0&&ends(l,".xml"); return false; };
+    size_t total=0;
+    for(auto& e:es){ if(!want(e.name)||total>3000000u) continue; if(e.lo+30>z.size()||zU32(z,e.lo)!=0x04034b50u) continue; size_t ds=e.lo+30+zU16(z,e.lo+26)+zU16(z,e.lo+28); if(ds+e.csz>z.size()) continue; std::string x;
+        if(e.method==0) x=z.substr(ds,e.csz); else if(e.method==8){ std::vector<uint8_t> o; if(!pg::inflateRaw((const uint8_t*)z.data()+ds,e.csz,o,e.usz,8u*1024u*1024u)) continue; x.assign(o.begin(),o.end()); } else continue;
+        std::string t;
+        if(ext==".epub") t=tagStrip(x);
+        else { for(const char* pt:{"</w:p>","</text:p>","</text:h>","</a:p>"}){ size_t q=0; std::string k=pt; while((q=x.find(k,q))!=std::string::npos){ x.insert(q+k.size(),"\n"); q+=k.size()+1; } } t=xmlText(x); }
+        out+=t; out+="\n"; total+=t.size(); }
+    return out; }
 // which files the study reader accepts: documents and structured text plus common source-code files
-static bool studyExt(const std::string& e){ static const std::set<std::string> ok={".txt",".md",".markdown",".csv",".tsv",".json",".xml",".ini",".log",".rtf",".pdf",".html",".htm",".yml",".yaml",".toml",".cfg",".conf",".properties",".cpp",".cc",".c",".h",".hpp",".inc",".cs",".java",".py",".js",".ts",".lua",".rs",".go",".bat",".ps1",".sh",".sql",".cmake",".asm",".rc",".def"}; return ok.count(e)>0; }
+static bool studyExt(const std::string& e){ static const std::set<std::string> ok={".txt",".md",".markdown",".csv",".tsv",".json",".xml",".ini",".log",".rtf",".pdf",".epub",".docx",".odt",".pptx",".html",".htm",".yml",".yaml",".toml",".cfg",".conf",".properties",".cpp",".cc",".c",".h",".hpp",".inc",".cs",".java",".py",".js",".ts",".lua",".rs",".go",".bat",".ps1",".sh",".sql",".cmake",".asm",".rc",".def"}; return ok.count(e)>0; }
 static bool studyRead(const fs::path& p,const std::string& ext,std::string& text){
     std::error_code ec; auto sz=fs::file_size(p,ec); if(ec) return false;
     if(ext==".pdf"){ if(sz>40u*1024u*1024u||sz<100) return false; std::string raw; if(!readBinaryFile(p,raw,40u*1024u*1024u)) return false; if(raw.compare(0,4,"%PDF")!=0) return false; text=pdfExtract(raw); return text.size()>=80; }
+    if(ext==".epub"||ext==".docx"||ext==".odt"||ext==".pptx"){ if(sz>60u*1024u*1024u||sz<100) return false; std::string raw; if(!readBinaryFile(p,raw,60u*1024u*1024u)) return false; if(raw.compare(0,2,"PK")!=0) return false; text=zipText(raw,ext); return text.size()>=80; }
     if(sz>400000||sz<80) return false; if(!pg::readFileText(p,text)) return false;
     if(ext==".rtf"&&text.compare(0,5,"{\\rtf")==0) text=rtfExtract(text); else if(ext==".xml"||ext==".html"||ext==".htm") text=tagStrip(text);
     return text.size()>=80; }
 std::string study(const std::string& brainDirS,const std::vector<std::string>& docDirs,int* chunksOut){
-    fs::path dir=fs::u8path(brainDirS); std::error_code ec; fs::create_directories(dir,ec); std::vector<std::string> rows; std::string corpus; int docsRead=0,skipped=0; std::set<std::string> seen; auto ex=extraNames();
+    fs::path dir=fs::u8path(brainDirS); std::error_code ec; fs::create_directories(dir,ec); std::vector<std::string> rows; std::string corpus; int docsRead=0,skipped=0; std::map<std::string,int> tc; std::set<std::string> seen; auto ex=extraNames();
     std::string srcRoot; int srcFiles=0;
     for(const std::string& dd:docDirs){ if(dd.compare(0,4,"src:")==0){ srcRoot=dd.substr(4); continue; } fs::path d=fs::u8path(dd); if(!fs::is_directory(d,ec)) continue; int perDir=0;
         for(fs::directory_iterator it(d,ec),end; !ec&&it!=end&&perDir<150; it.increment(ec)){ if(!it->is_regular_file(ec)) continue; std::string e=lower(it->path().extension().string()); if(!studyExt(e)||lower(it->path().filename().string())=="manager.ini") continue;
-            std::string name=it->path().filename().string(); if(!seen.insert(lower(name)).second) continue; std::string text; if(!studyRead(it->path(),e,text)) continue; if(text.size()>400000) text.resize(400000); docsRead++; perDir++; int idx=0;
+            std::string name=it->path().filename().string(); if(!seen.insert(lower(name)).second) continue; std::string text; if(!studyRead(it->path(),e,text)) continue; if(text.size()>400000) text.resize(400000); docsRead++; perDir++; { static const std::set<std::string> bk={".pdf",".epub",".docx",".odt",".pptx",".rtf"}, tx={".txt",".md",".markdown",".csv",".tsv",".json",".xml",".ini",".log",".html",".htm",".yml",".yaml",".toml",".cfg",".conf",".properties"}; tc[e==".pdf"?"PDF":e==".epub"?"EPUB":bk.count(e)?"document":tx.count(e)?"text":"code"]++; } int idx=0;
             for(const std::string& c0:chunkText(text)){ if(secretish(c0)){ skipped++; continue; } std::string c=pg::sanitizeText(c0,ex); if(classifyKnowledge(c,name).tier2){ skipped++; continue; } rows.push_back(hash8(name+num(idx))+"\t"+esc(name)+"\t"+esc(c)); corpus+=c+"\n\n"; idx++; } } }
     size_t docRows=rows.size();
     if(!srcRoot.empty()) studySource(fs::u8path(srcRoot),rows,srcFiles,skipped);
@@ -391,7 +418,7 @@ std::string study(const std::string& brainDirS,const std::vector<std::string>& d
     std::string cp; for(const Know& k:kKnow) cp+=std::string("Q: ")+k.title+"\nA: "+k.body+"\n\n"; for(auto& f:facts) cp+="Q: "+f.q+"\nA: "+f.a+"\n\n"; cp+=corpus;
     fs::create_directories(dir/"corpus",ec); pg::writeFileAtomic(dir/"corpus"/"knowledge.txt",cp);
     if(chunksOut) *chunksOut=(int)rows.size();
-    return "Studied "+std::to_string(docsRead)+" document(s) and kept "+std::to_string(docRows)+" passage(s) I can now quote when you ask"+(srcRows?("; my own program code: "+std::to_string(srcRows)+" passage(s)"+(srcFiles?(" from "+std::to_string(srcFiles)+" file(s) read line by line"):std::string(" kept from earlier"))):std::string())+(skipped?(" ("+std::to_string(skipped)+" passage(s) skipped: private or locked topics)"):std::string())+".\nMy memory: "+num(facts.size())+" thing(s) you taught me, "+num(merged.size())+" answer vote(s). Built-in knowledge: "+num(sizeof(kKnow)/sizeof(kKnow[0]))+" topics."; }
+    std::string types; for(auto& kv:tc){ types+=(types.empty()?"":", ")+std::to_string(kv.second)+" "+kv.first; } return "Studied "+std::to_string(docsRead)+" document(s)"+(types.empty()?std::string():" ("+types+")")+" and kept "+std::to_string(docRows)+" passage(s)"+(srcRows?("; my own program code: "+std::to_string(srcRows)+" passage(s)"+(srcFiles?(" from "+std::to_string(srcFiles)+" file(s) read line by line"):std::string(" kept from earlier"))):std::string())+(skipped?(" ("+std::to_string(skipped)+" passage(s) skipped: private or locked topics)"):std::string())+".\nI know "+num(facts.size())+" thing(s) you taught me."; }
 
 // ------------------------------------------------------------------ helpers for the local language model
 static std::vector<std::pair<std::string,std::string>> g_hist; static std::string g_passages;

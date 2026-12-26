@@ -1,0 +1,301 @@
+//+------------------------------------------------------------------+
+//| PoneglyphBridge.mq5 - carries out Poneglyph's trading orders      |
+//| Poneglyph decides; this program only places and closes trades.    |
+//| It enforces its own hard limits, even if Poneglyph stops.         |
+//+------------------------------------------------------------------+
+#property copyright "Poneglyph"
+#property version   "1.00"
+#include <Trade\Trade.mqh>
+
+input long   InpMagic           = 20261225;   // trades of this bot carry this number
+input double InpMaxLot          = 0.10;       // hard limit: biggest lot for one order
+input int    InpMaxOpen         = 3;          // hard limit: most open trades of this bot
+input double InpMaxDailyLossPct = 2.0;        // hard limit: closes everything and stops for the day
+input bool   InpAllowReal       = false;      // set true yourself to let this trade a REAL account
+input int    InpBars            = 150;        // price bars sent to Poneglyph (M5)
+input string InpFolder          = "Poneglyph";// folder inside MT5's Common\Files
+
+CTrade   g_trade;
+long     g_lastCmd   = 0;
+double   g_dayStart  = 0.0;
+long     g_dayKey    = -1;
+bool     g_dayHalt   = false;
+string   g_closed[];                // newest last: "CLS|ticket|reason|profit|time|magic|comment"
+
+string Fx(const string n){ return InpFolder + "\\" + n; }
+
+long DayKey(){ return (long)(TimeCurrent() / 86400); }
+
+void LoadDay()
+{
+   g_dayKey = DayKey();
+   if(GlobalVariableCheck("PGB_DAYKEY") && (long)GlobalVariableGet("PGB_DAYKEY") == g_dayKey)
+   {
+      g_dayStart = GlobalVariableGet("PGB_DAYEQ");
+      g_dayHalt  = GlobalVariableGet("PGB_HALT") > 0.5;
+   }
+   else
+   {
+      g_dayStart = AccountInfoDouble(ACCOUNT_EQUITY);
+      g_dayHalt  = false;
+      GlobalVariableSet("PGB_DAYKEY", (double)g_dayKey);
+      GlobalVariableSet("PGB_DAYEQ", g_dayStart);
+      GlobalVariableSet("PGB_HALT", 0.0);
+   }
+}
+
+int OwnCount()
+{
+   int n = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong t = PositionGetTicket(i);
+      if(t == 0) continue;
+      if(PositionGetInteger(POSITION_MAGIC) == InpMagic) n++;
+   }
+   return n;
+}
+
+// closes this bot's trades (everyMagic = false) or every trade on the account (everyMagic = true)
+int CloseAll(const bool everyMagic)
+{
+   int closed = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong t = PositionGetTicket(i);
+      if(t == 0) continue;
+      if(!everyMagic && PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
+      if(g_trade.PositionClose(t)) closed++;
+   }
+   return closed;
+}
+
+void CheckDay()
+{
+   if(DayKey() != g_dayKey) LoadDay();
+   double eq = AccountInfoDouble(ACCOUNT_EQUITY);
+   if(!g_dayHalt && g_dayStart > 0.0 && (g_dayStart - eq) / g_dayStart * 100.0 >= InpMaxDailyLossPct)
+   {
+      g_dayHalt = true;
+      GlobalVariableSet("PGB_HALT", 1.0);
+      CloseAll(false);
+      Print("PoneglyphBridge: daily loss limit reached, trades closed and trading stopped for today.");
+   }
+}
+
+bool LiveAllowed()
+{
+   ENUM_ACCOUNT_TRADE_MODE m = (ENUM_ACCOUNT_TRADE_MODE)AccountInfoInteger(ACCOUNT_TRADE_MODE);
+   if(m == ACCOUNT_TRADE_MODE_REAL) return InpAllowReal;
+   return true;
+}
+
+string ModeName()
+{
+   ENUM_ACCOUNT_TRADE_MODE m = (ENUM_ACCOUNT_TRADE_MODE)AccountInfoInteger(ACCOUNT_TRADE_MODE);
+   if(m == ACCOUNT_TRADE_MODE_REAL) return "REAL";
+   if(m == ACCOUNT_TRADE_MODE_CONTEST) return "CONTEST";
+   return "DEMO";
+}
+
+string D(const double v, const int digits){ return DoubleToString(v, digits); }
+
+void WriteState()
+{
+   string s = "V=1\n";
+   s += "T=" + (string)(long)TimeCurrent() + "\n";
+   s += "MODE=" + ModeName() + "\n";
+   s += "SYMBOL=" + _Symbol + "\n";
+   s += "EQUITY=" + D(AccountInfoDouble(ACCOUNT_EQUITY), 2) + "\n";
+   s += "BALANCE=" + D(AccountInfoDouble(ACCOUNT_BALANCE), 2) + "\n";
+   s += "BID=" + D(SymbolInfoDouble(_Symbol, SYMBOL_BID), _Digits) + "\n";
+   s += "ASK=" + D(SymbolInfoDouble(_Symbol, SYMBOL_ASK), _Digits) + "\n";
+   s += "SPREAD=" + (string)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD) + "\n";
+   s += "TICKSIZE=" + D(SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE), 8) + "\n";
+   s += "TICKVALUE=" + D(SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE), 8) + "\n";
+   s += "VOLMIN=" + D(SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN), 4) + "\n";
+   s += "VOLMAX=" + D(SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX), 4) + "\n";
+   s += "VOLSTEP=" + D(SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP), 4) + "\n";
+   s += "POINT=" + D(SymbolInfoDouble(_Symbol, SYMBOL_POINT), 8) + "\n";
+   s += "LIVEOK=" + (LiveAllowed() ? "1" : "0") + "\n";
+   s += "DAYHALT=" + (g_dayHalt ? "1" : "0") + "\n";
+   s += "ALGO=" + ((TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) && MQLInfoInteger(MQL_TRADE_ALLOWED)) ? "1" : "0") + "\n";
+   for(int i = 0; i < PositionsTotal(); i++)
+   {
+      ulong t = PositionGetTicket(i);
+      if(t == 0) continue;
+      string c = PositionGetString(POSITION_COMMENT);
+      StringReplace(c, "|", "-");
+      s += "POS|" + (string)t + "|" + (string)PositionGetInteger(POSITION_TYPE) + "|" + D(PositionGetDouble(POSITION_VOLUME), 2) + "|" +
+           D(PositionGetDouble(POSITION_PRICE_OPEN), _Digits) + "|" + D(PositionGetDouble(POSITION_SL), _Digits) + "|" + D(PositionGetDouble(POSITION_TP), _Digits) + "|" +
+           D(PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP), 2) + "|" + (string)PositionGetInteger(POSITION_MAGIC) + "|" +
+           PositionGetString(POSITION_SYMBOL) + "|" + c + "\n";
+   }
+   for(int i = 0; i < ArraySize(g_closed); i++) s += g_closed[i] + "\n";
+   MqlRates r[];
+   ArraySetAsSeries(r, false);
+   int got = CopyRates(_Symbol, PERIOD_M5, 1, InpBars, r);
+   for(int i = 0; i < got; i++)
+      s += "BAR|" + (string)(long)r[i].time + "|" + D(r[i].open, _Digits) + "|" + D(r[i].high, _Digits) + "|" + D(r[i].low, _Digits) + "|" + D(r[i].close, _Digits) + "\n";
+
+   string tmp = Fx("state.tmp");
+   int h = FileOpen(tmp, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(h == INVALID_HANDLE) return;
+   FileWriteString(h, s);
+   FileClose(h);
+   FileMove(tmp, FILE_COMMON, Fx("state.txt"), FILE_REWRITE | FILE_COMMON);
+}
+
+void Ack(const long id, const string result, const string text)
+{
+   int h = FileOpen(Fx("ack.txt"), FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(h == INVALID_HANDLE) return;
+   FileWriteString(h, (string)id + "|" + result + "|" + text + "\n");
+   FileClose(h);
+}
+
+string DoOpen(string &p[])
+{
+   if(g_dayHalt) return "ERR|daily loss limit reached";
+   if(!LiveAllowed()) return "ERR|real account not allowed: set InpAllowReal to true in the EA inputs";
+   if(OwnCount() >= InpMaxOpen) return "ERR|too many open trades";
+   if(ArraySize(p) < 6) return "ERR|bad command";
+   bool buy = (p[2] == "BUY");
+   double lots = StringToDouble(p[3]);
+   double sl = StringToDouble(p[4]);
+   double tp = StringToDouble(p[5]);
+   string cm = ArraySize(p) > 6 ? p[6] : "PG";
+   if(sl <= 0.0) return "ERR|a stop loss is required";
+   double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+   double vmin = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+   double vmax = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
+   if(lots > InpMaxLot) lots = InpMaxLot;
+   if(lots > vmax) lots = vmax;
+   if(step > 0.0) lots = MathFloor(lots / step + 0.000000001) * step;
+   if(lots < vmin) return "ERR|lot is below the broker minimum";
+   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK), bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   if(buy && sl >= bid) return "ERR|stop loss is on the wrong side";
+   if(!buy && sl <= ask) return "ERR|stop loss is on the wrong side";
+   sl = NormalizeDouble(sl, _Digits);
+   tp = (tp > 0.0) ? NormalizeDouble(tp, _Digits) : 0.0;
+   bool ok = buy ? g_trade.Buy(lots, _Symbol, 0.0, sl, tp, cm) : g_trade.Sell(lots, _Symbol, 0.0, sl, tp, cm);
+   if(ok) return "OK|opened " + (string)lots;
+   return "ERR|" + (string)g_trade.ResultRetcode() + " " + g_trade.ResultRetcodeDescription();
+}
+
+void PollCommands()
+{
+   int h = FileOpen(Fx("cmd.txt"), FILE_READ | FILE_TXT | FILE_ANSI | FILE_COMMON | FILE_SHARE_READ | FILE_SHARE_WRITE);
+   if(h == INVALID_HANDLE) return;
+   string lines[];
+   while(!FileIsEnding(h))
+   {
+      string ln = FileReadString(h);
+      if(StringLen(ln) < 3) continue;
+      int n = ArraySize(lines);
+      ArrayResize(lines, n + 1);
+      lines[n] = ln;
+   }
+   FileClose(h);
+   for(int i = 0; i < ArraySize(lines); i++)
+   {
+      string p[];
+      int cnt = StringSplit(lines[i], '|', p);
+      if(cnt < 2) continue;
+      long id = (long)StringToInteger(p[0]);
+      if(id <= g_lastCmd) continue;
+      g_lastCmd = id;
+      GlobalVariableSet("PGB_LASTCMD", (double)id);
+      string act = p[1];
+      string res = "ERR|unknown command";
+      if(act == "OPEN") res = DoOpen(p);
+      else if(act == "CLOSEALL") res = "OK|closed " + (string)CloseAll(false);
+      else if(act == "CLOSEEVERY") res = "OK|closed " + (string)CloseAll(true);
+      else if(act == "CLOSE" && cnt >= 3)
+      {
+         ulong t = (ulong)StringToInteger(p[2]);
+         res = g_trade.PositionClose(t) ? "OK|closed" : "ERR|" + g_trade.ResultRetcodeDescription();
+      }
+      else if(act == "PING") res = "OK|alive";
+      string parts[];
+      StringSplit(res, '|', parts);
+      Ack(id, parts[0], ArraySize(parts) > 1 ? parts[1] : "");
+   }
+}
+
+long OpeningMagic(const ulong positionId, string &comment)
+{
+   comment = "";
+   if(!HistorySelectByPosition(positionId)) return 0;
+   for(int i = 0; i < HistoryDealsTotal(); i++)
+   {
+      ulong d = HistoryDealGetTicket(i);
+      if(d == 0) continue;
+      if((ENUM_DEAL_ENTRY)HistoryDealGetInteger(d, DEAL_ENTRY) == DEAL_ENTRY_IN)
+      {
+         comment = HistoryDealGetString(d, DEAL_COMMENT);
+         StringReplace(comment, "|", "-");
+         return HistoryDealGetInteger(d, DEAL_MAGIC);
+      }
+   }
+   return 0;
+}
+
+void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request, const MqlTradeResult &result)
+{
+   if(trans.type != TRADE_TRANSACTION_DEAL_ADD) return;
+   ulong d = trans.deal;
+   if(!HistoryDealSelect(d)) return;
+   ENUM_DEAL_ENTRY en = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(d, DEAL_ENTRY);
+   if(en != DEAL_ENTRY_OUT && en != DEAL_ENTRY_OUT_BY) return;
+   ENUM_DEAL_REASON rs = (ENUM_DEAL_REASON)HistoryDealGetInteger(d, DEAL_REASON);
+   string why = "OTHER";
+   if(rs == DEAL_REASON_CLIENT || rs == DEAL_REASON_MOBILE || rs == DEAL_REASON_WEB) why = "MANUAL";
+   else if(rs == DEAL_REASON_SL) why = "SL";
+   else if(rs == DEAL_REASON_TP) why = "TP";
+   else if(rs == DEAL_REASON_EXPERT) why = "EXPERT";
+   else if(rs == DEAL_REASON_SO) why = "STOPOUT";
+   double profit = HistoryDealGetDouble(d, DEAL_PROFIT) + HistoryDealGetDouble(d, DEAL_SWAP) + HistoryDealGetDouble(d, DEAL_COMMISSION);
+   ulong pid = (ulong)HistoryDealGetInteger(d, DEAL_POSITION_ID);
+   long when = (long)HistoryDealGetInteger(d, DEAL_TIME);
+   string cm;
+   long magic = OpeningMagic(pid, cm);
+   string line = "CLS|" + (string)d + "|" + why + "|" + D(profit, 2) + "|" + (string)when + "|" + (string)magic + "|" + cm;
+   int n = ArraySize(g_closed);
+   if(n >= 30)
+   {
+      for(int i = 1; i < n; i++) g_closed[i - 1] = g_closed[i];
+      n--;
+   }
+   ArrayResize(g_closed, n + 1);
+   g_closed[n] = line;
+}
+
+int OnInit()
+{
+   FolderCreate(InpFolder, FILE_COMMON);
+   g_trade.SetExpertMagicNumber(InpMagic);
+   g_trade.SetDeviationInPoints(30);
+   if(GlobalVariableCheck("PGB_LASTCMD")) g_lastCmd = (long)GlobalVariableGet("PGB_LASTCMD");
+   LoadDay();
+   EventSetTimer(1);
+   Print("PoneglyphBridge started. Mode ", ModeName(), ", max lot ", InpMaxLot, ", max open ", InpMaxOpen, ", daily loss limit ", InpMaxDailyLossPct, " %");
+   return INIT_SUCCEEDED;
+}
+
+void OnDeinit(const int reason)
+{
+   EventKillTimer();
+}
+
+void OnTimer()
+{
+   CheckDay();
+   PollCommands();
+   WriteState();
+}
+
+void OnTick()
+{
+   CheckDay();
+}

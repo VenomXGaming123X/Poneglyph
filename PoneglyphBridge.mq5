@@ -12,7 +12,8 @@ input double InpMaxLot          = 0.10;       // hard limit: biggest lot for one
 input int    InpMaxOpen         = 3;          // hard limit: most open trades of this bot
 input double InpMaxDailyLossPct = 2.0;        // hard limit: closes everything and stops for the day
 input bool   InpAllowReal       = false;      // set true yourself to let this trade a REAL account
-input int    InpBars            = 150;        // price bars sent to Poneglyph (M5)
+input int    InpBars            = 150;        // price bars sent to Poneglyph for each timeframe
+input bool   InpSendNews        = true;       // send the MetaTrader economic calendar to Poneglyph
 input string InpFolder          = "Poneglyph";// folder inside MT5's Common\Files
 
 CTrade   g_trade;
@@ -21,6 +22,8 @@ double   g_dayStart  = 0.0;
 long     g_dayKey    = -1;
 bool     g_dayHalt   = false;
 string   g_closed[];                // newest last: "CLS|ticket|reason|profit|time|magic|comment"
+string   g_newsCache = "";          // "NEWS|utc|currency|importance|name|forecast|previous|actual" lines, refreshed once a minute
+datetime g_newsAt    = 0;
 
 string Fx(const string n){ return InpFolder + "\\" + n; }
 
@@ -100,6 +103,43 @@ string ModeName()
 
 string D(const double v, const int digits){ return DoubleToString(v, digits); }
 
+// MetaTrader 5 has its own economic calendar. Times are sent as UTC so Poneglyph can compare them with its clock.
+void BuildNews()
+{
+   if(!InpSendNews) { g_newsCache = ""; return; }
+   if(g_newsAt != 0 && TimeCurrent() - g_newsAt < 60) return;
+   g_newsAt = TimeCurrent();
+   g_newsCache = "";
+   long off = (long)(TimeTradeServer() - TimeGMT());
+   off = ((off + 450) / 900) * 900;
+   string cur[2];
+   cur[0] = SymbolInfoString(_Symbol, SYMBOL_CURRENCY_BASE);
+   cur[1] = SymbolInfoString(_Symbol, SYMBOL_CURRENCY_PROFIT);
+   for(int c = 0; c < 2; c++)
+   {
+      if(c == 1 && cur[1] == cur[0]) break;
+      if(StringLen(cur[c]) != 3) continue;
+      MqlCalendarValue v[];
+      int n = CalendarValueHistory(v, TimeTradeServer() - 3 * 3600, TimeTradeServer() + 36 * 3600, NULL, cur[c]);
+      if(n <= 0) continue;
+      for(int i = 0; i < n && i < 80; i++)
+      {
+         MqlCalendarEvent ev;
+         if(!CalendarEventById(v[i].event_id, ev)) continue;
+         if(ev.importance == CALENDAR_IMPORTANCE_NONE) continue;
+         int imp = 0;
+         if(ev.importance == CALENDAR_IMPORTANCE_HIGH) imp = 2;
+         else if(ev.importance == CALENDAR_IMPORTANCE_MODERATE) imp = 1;
+         string nm = ev.name;
+         StringReplace(nm, "|", "/");
+         string fc = v[i].HasForecastValue() ? DoubleToString(v[i].GetForecastValue(), 3) : "";
+         string pv = v[i].HasPreviousValue() ? DoubleToString(v[i].GetPreviousValue(), 3) : "";
+         string ac = v[i].HasActualValue() ? DoubleToString(v[i].GetActualValue(), 3) : "";
+         g_newsCache += "NEWS|" + (string)((long)v[i].time - off) + "|" + cur[c] + "|" + (string)imp + "|" + nm + "|" + fc + "|" + pv + "|" + ac + "\n";
+      }
+   }
+}
+
 void WriteState()
 {
    string s = "V=1\n";
@@ -132,11 +172,18 @@ void WriteState()
            PositionGetString(POSITION_SYMBOL) + "|" + c + "\n";
    }
    for(int i = 0; i < ArraySize(g_closed); i++) s += g_closed[i] + "\n";
-   MqlRates r[];
-   ArraySetAsSeries(r, false);
-   int got = CopyRates(_Symbol, PERIOD_M5, 1, InpBars, r);
-   for(int i = 0; i < got; i++)
-      s += "BAR|" + (string)(long)r[i].time + "|" + D(r[i].open, _Digits) + "|" + D(r[i].high, _Digits) + "|" + D(r[i].low, _Digits) + "|" + D(r[i].close, _Digits) + "\n";
+   ENUM_TIMEFRAMES tfs[6] = { PERIOD_M1, PERIOD_M5, PERIOD_M15, PERIOD_H1, PERIOD_H4, PERIOD_D1 };
+   int tfMin[6] = { 1, 5, 15, 60, 240, 1440 };
+   for(int k = 0; k < 6; k++)
+   {
+      MqlRates r[];
+      ArraySetAsSeries(r, false);
+      int got = CopyRates(_Symbol, tfs[k], 1, InpBars, r);      // closed candles only, oldest first
+      for(int i = 0; i < got; i++)
+         s += "BARS|" + (string)tfMin[k] + "|" + (string)(long)r[i].time + "|" + D(r[i].open, _Digits) + "|" + D(r[i].high, _Digits) + "|" + D(r[i].low, _Digits) + "|" + D(r[i].close, _Digits) + "\n";
+   }
+   BuildNews();
+   s += g_newsCache;
 
    string tmp = Fx("state.tmp");
    int h = FileOpen(tmp, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);

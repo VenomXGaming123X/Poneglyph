@@ -4,14 +4,15 @@
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "1.00"
+#property version   "1.10"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
-input double InpMaxLot          = 0.10;       // hard limit: biggest lot for one order
-input int    InpMaxOpen         = 3;          // hard limit: most open trades of this bot
-input double InpMaxDailyLossPct = 2.0;        // hard limit: closes everything and stops for the day
-input bool   InpAllowReal       = false;      // set true yourself to let this trade a REAL account
+input double InpMaxLot          = 0.0;        // hard limit: biggest lot for one order (0 = no limit; Poneglyph sends its own limits)
+input int    InpMaxOpen         = 0;          // hard limit: most open trades of this bot (0 = no limit)
+input double InpMaxDailyLossPct = 0.0;        // hard limit: closes everything and stops for the day (0 = no limit)
+input bool   InpAllowReal       = false;      // set true yourself, or confirm inside Poneglyph, to let this trade a REAL account
+input bool   InpRequireSL       = false;      // true = refuse any order that has no stop loss
 input int    InpBars            = 150;        // price bars sent to Poneglyph for each timeframe
 input bool   InpSendNews        = true;       // send the MetaTrader economic calendar to Poneglyph
 input string InpFolder          = "Poneglyph";// folder inside MT5's Common\Files
@@ -24,10 +25,85 @@ bool     g_dayHalt   = false;
 string   g_closed[];                // newest last: "CLS|ticket|reason|profit|time|magic|comment"
 string   g_newsCache = "";          // "NEWS|utc|currency|importance|name|forecast|previous|actual" lines, refreshed once a minute
 datetime g_newsAt    = 0;
+double   g_maxLot    = 0.0;          // effective limits (0 = no limit); Poneglyph changes them with the CFG command and they are remembered
+int      g_maxOpen   = 0;
+double   g_dayLoss   = 0.0;
+bool     g_allowReal = false;
+
+// ---- candles shorter than a minute are built from ticks (MetaTrader 5 has no built-in 10, 15 or 30 second charts)
+struct SecBar { long t; double o, h, l, c; };
+int      g_secTf[3]  = { 10, 15, 30 };
+SecBar   g_sec0[], g_sec1[], g_sec2[];
 
 string Fx(const string n){ return InpFolder + "\\" + n; }
+string D(const double v, const int digits){ return DoubleToString(v, digits); }
 
 long DayKey(){ return (long)(TimeCurrent() / 86400); }
+
+void LoadLimits()
+{
+   g_maxLot = InpMaxLot; g_maxOpen = InpMaxOpen; g_dayLoss = InpMaxDailyLossPct; g_allowReal = InpAllowReal;
+   if(GlobalVariableCheck("PGB_MAXLOT"))  g_maxLot  = GlobalVariableGet("PGB_MAXLOT");
+   if(GlobalVariableCheck("PGB_MAXOPEN")) g_maxOpen = (int)GlobalVariableGet("PGB_MAXOPEN");
+   if(GlobalVariableCheck("PGB_DAYLOSS")) g_dayLoss = GlobalVariableGet("PGB_DAYLOSS");
+}
+
+void PushSec(SecBar &arr[], const long barT, const double price)
+{
+   int n = ArraySize(arr);
+   if(n > 0 && arr[n - 1].t == barT)
+   {
+      if(price > arr[n - 1].h) arr[n - 1].h = price;
+      if(price < arr[n - 1].l) arr[n - 1].l = price;
+      arr[n - 1].c = price;
+      return;
+   }
+   int keep = InpBars + 3;
+   if(n >= keep)
+   {
+      for(int i = 1; i < n; i++) arr[i - 1] = arr[i];
+      n--;
+   }
+   ArrayResize(arr, n + 1);
+   arr[n].t = barT; arr[n].o = price; arr[n].h = price; arr[n].l = price; arr[n].c = price;
+}
+
+void AddPrice(const long sec, const double price)
+{
+   if(price <= 0.0) return;
+   PushSec(g_sec0, (sec / g_secTf[0]) * g_secTf[0], price);
+   PushSec(g_sec1, (sec / g_secTf[1]) * g_secTf[1], price);
+   PushSec(g_sec2, (sec / g_secTf[2]) * g_secTf[2], price);
+}
+
+// fills the second-candles from recent ticks, so Poneglyph does not have to wait many minutes after a restart
+void BackfillSec()
+{
+   long nowMs = (long)TimeCurrent() * 1000;
+   long fromMs = nowMs - (long)(InpBars + 3) * 30 * 1000;
+   MqlTick t[];
+   int got = CopyTicksRange(_Symbol, t, COPY_TICKS_ALL, (ulong)fromMs, (ulong)nowMs);
+   if(got <= 0) return;
+   for(int i = 0; i < got; i++)
+   {
+      double pr = t[i].bid > 0.0 ? t[i].bid : t[i].last;
+      AddPrice((long)(t[i].time_msc / 1000), pr);
+   }
+}
+
+string SecLines(SecBar &arr[], const int key, const int sec)
+{
+   string s = "";
+   long curBar = ((long)TimeCurrent() / sec) * sec;
+   int n = ArraySize(arr);
+   int start = n - InpBars - 1; if(start < 0) start = 0;
+   for(int i = start; i < n; i++)
+   {
+      if(arr[i].t >= curBar) continue;                         // the candle that is still forming is not sent
+      s += "BARS|" + (string)key + "|" + (string)arr[i].t + "|" + D(arr[i].o, _Digits) + "|" + D(arr[i].h, _Digits) + "|" + D(arr[i].l, _Digits) + "|" + D(arr[i].c, _Digits) + "\n";
+   }
+   return s;
+}
 
 void LoadDay()
 {
@@ -77,7 +153,7 @@ void CheckDay()
 {
    if(DayKey() != g_dayKey) LoadDay();
    double eq = AccountInfoDouble(ACCOUNT_EQUITY);
-   if(!g_dayHalt && g_dayStart > 0.0 && (g_dayStart - eq) / g_dayStart * 100.0 >= InpMaxDailyLossPct)
+   if(!g_dayHalt && g_dayLoss > 0.0 && g_dayStart > 0.0 && (g_dayStart - eq) / g_dayStart * 100.0 >= g_dayLoss)
    {
       g_dayHalt = true;
       GlobalVariableSet("PGB_HALT", 1.0);
@@ -89,7 +165,7 @@ void CheckDay()
 bool LiveAllowed()
 {
    ENUM_ACCOUNT_TRADE_MODE m = (ENUM_ACCOUNT_TRADE_MODE)AccountInfoInteger(ACCOUNT_TRADE_MODE);
-   if(m == ACCOUNT_TRADE_MODE_REAL) return InpAllowReal;
+   if(m == ACCOUNT_TRADE_MODE_REAL) return g_allowReal;
    return true;
 }
 
@@ -101,13 +177,12 @@ string ModeName()
    return "DEMO";
 }
 
-string D(const double v, const int digits){ return DoubleToString(v, digits); }
 
 // MetaTrader 5 has its own economic calendar. Times are sent as UTC so Poneglyph can compare them with its clock.
 void BuildNews()
 {
    if(!InpSendNews) { g_newsCache = ""; return; }
-   if(g_newsAt != 0 && TimeCurrent() - g_newsAt < 60) return;
+   if(g_newsAt != 0 && TimeCurrent() - g_newsAt < 10) return;     // refreshed every 10 seconds so a released figure reaches Poneglyph quickly
    g_newsAt = TimeCurrent();
    g_newsCache = "";
    long off = (long)(TimeTradeServer() - TimeGMT());
@@ -148,6 +223,15 @@ void WriteState()
    s += "SYMBOL=" + _Symbol + "\n";
    s += "EQUITY=" + D(AccountInfoDouble(ACCOUNT_EQUITY), 2) + "\n";
    s += "BALANCE=" + D(AccountInfoDouble(ACCOUNT_BALANCE), 2) + "\n";
+   s += "MARGIN=" + D(AccountInfoDouble(ACCOUNT_MARGIN), 2) + "\n";
+   s += "FREEMARGIN=" + D(AccountInfoDouble(ACCOUNT_MARGIN_FREE), 2) + "\n";
+   s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
+   s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
+   s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
+   string syms = "";
+   int ns = SymbolsTotal(true);
+   for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
+   s += "SYMS=" + syms + "\n";
    s += "BID=" + D(SymbolInfoDouble(_Symbol, SYMBOL_BID), _Digits) + "\n";
    s += "ASK=" + D(SymbolInfoDouble(_Symbol, SYMBOL_ASK), _Digits) + "\n";
    s += "SPREAD=" + (string)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD) + "\n";
@@ -182,6 +266,9 @@ void WriteState()
       for(int i = 0; i < got; i++)
          s += "BARS|" + (string)tfMin[k] + "|" + (string)(long)r[i].time + "|" + D(r[i].open, _Digits) + "|" + D(r[i].high, _Digits) + "|" + D(r[i].low, _Digits) + "|" + D(r[i].close, _Digits) + "\n";
    }
+   s += SecLines(g_sec0, 10010, g_secTf[0]);
+   s += SecLines(g_sec1, 10015, g_secTf[1]);
+   s += SecLines(g_sec2, 10030, g_secTf[2]);
    BuildNews();
    s += g_newsCache;
 
@@ -205,25 +292,25 @@ string DoOpen(string &p[])
 {
    if(g_dayHalt) return "ERR|daily loss limit reached";
    if(!LiveAllowed()) return "ERR|real account not allowed: set InpAllowReal to true in the EA inputs";
-   if(OwnCount() >= InpMaxOpen) return "ERR|too many open trades";
+   if(g_maxOpen > 0 && OwnCount() >= g_maxOpen) return "ERR|too many open trades";
    if(ArraySize(p) < 6) return "ERR|bad command";
    bool buy = (p[2] == "BUY");
    double lots = StringToDouble(p[3]);
    double sl = StringToDouble(p[4]);
    double tp = StringToDouble(p[5]);
    string cm = ArraySize(p) > 6 ? p[6] : "PG";
-   if(sl <= 0.0) return "ERR|a stop loss is required";
+   if(InpRequireSL && sl <= 0.0) return "ERR|a stop loss is required";
    double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
    double vmin = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
    double vmax = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
-   if(lots > InpMaxLot) lots = InpMaxLot;
+   if(g_maxLot > 0.0 && lots > g_maxLot) lots = g_maxLot;
    if(lots > vmax) lots = vmax;
    if(step > 0.0) lots = MathFloor(lots / step + 0.000000001) * step;
    if(lots < vmin) return "ERR|lot is below the broker minimum";
    double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK), bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
-   if(buy && sl >= bid) return "ERR|stop loss is on the wrong side";
-   if(!buy && sl <= ask) return "ERR|stop loss is on the wrong side";
-   sl = NormalizeDouble(sl, _Digits);
+   if(sl > 0.0 && buy && sl >= bid) return "ERR|stop loss is on the wrong side";
+   if(sl > 0.0 && !buy && sl <= ask) return "ERR|stop loss is on the wrong side";
+   sl = (sl > 0.0) ? NormalizeDouble(sl, _Digits) : 0.0;
    tp = (tp > 0.0) ? NormalizeDouble(tp, _Digits) : 0.0;
    bool ok = buy ? g_trade.Buy(lots, _Symbol, 0.0, sl, tp, cm) : g_trade.Sell(lots, _Symbol, 0.0, sl, tp, cm);
    if(ok) return "OK|opened " + (string)lots;
@@ -264,6 +351,16 @@ void PollCommands()
          res = g_trade.PositionClose(t) ? "OK|closed" : "ERR|" + g_trade.ResultRetcodeDescription();
       }
       else if(act == "PING") res = "OK|alive";
+      else if(act == "CFG" && cnt >= 6)
+      {
+         // CFG|maxLot|maxOpen|dailyLossPct|allowReal   (0 = no limit; a value below 0 keeps the current one)
+         double v1 = StringToDouble(p[2]); double v2 = StringToDouble(p[3]); double v3 = StringToDouble(p[4]); double v4 = StringToDouble(p[5]);
+         if(v1 >= 0.0){ g_maxLot = v1; GlobalVariableSet("PGB_MAXLOT", v1); }
+         if(v2 >= 0.0){ g_maxOpen = (int)v2; GlobalVariableSet("PGB_MAXOPEN", v2); }
+         if(v3 >= 0.0){ g_dayLoss = v3; GlobalVariableSet("PGB_DAYLOSS", v3); }
+         if(v4 >= 0.0) g_allowReal = (v4 > 0.5) || InpAllowReal;
+         res = "OK|limits updated";
+      }
       string parts[];
       StringSplit(res, '|', parts);
       Ack(id, parts[0], ArraySize(parts) > 1 ? parts[1] : "");
@@ -324,9 +421,11 @@ int OnInit()
    g_trade.SetExpertMagicNumber(InpMagic);
    g_trade.SetDeviationInPoints(30);
    if(GlobalVariableCheck("PGB_LASTCMD")) g_lastCmd = (long)GlobalVariableGet("PGB_LASTCMD");
+   LoadLimits();
    LoadDay();
+   BackfillSec();
    EventSetTimer(1);
-   Print("PoneglyphBridge started. Mode ", ModeName(), ", max lot ", InpMaxLot, ", max open ", InpMaxOpen, ", daily loss limit ", InpMaxDailyLossPct, " %");
+   Print("PoneglyphBridge 1.10 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 
@@ -337,6 +436,7 @@ void OnDeinit(const int reason)
 
 void OnTimer()
 {
+   AddPrice((long)TimeCurrent(), SymbolInfoDouble(_Symbol, SYMBOL_BID));
    CheckDay();
    PollCommands();
    WriteState();
@@ -344,5 +444,6 @@ void OnTimer()
 
 void OnTick()
 {
+   AddPrice((long)TimeCurrent(), SymbolInfoDouble(_Symbol, SYMBOL_BID));
    CheckDay();
 }

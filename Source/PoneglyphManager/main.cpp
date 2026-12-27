@@ -1391,7 +1391,7 @@ static void LoungeSend(){
     if(low=="evolve brain"||low=="evolve"){ LoungeEvolve(); return; }
     if(low.compare(0,13,"evolve folder")==0){ EvolveFolderCmd(q.substr(13)); return; }
     if(low=="help"||low=="help me"||low=="commands"){ LoungeAppend("You: "+q+"\nOpen the Help button (CHAT row) and pick a topic, or type  help commands ,  help teaching ,  help training ,  help code ,  help files  or  help evolve .\n\n"); return; }
-    if(low.rfind("help ",0)==0){ static const char* hk[6]={"command","teach","train","code","file","evolve"}; for(int k=0;k<kTrTfN;k++) if(low.find(hk[k])!=std::string::npos){ ShowHelpTopic(k); LoungeAppend("You: "+q+"\nShowing the Help card for that topic.\n\n"); return; } }
+    if(low.rfind("help ",0)==0){ static const char* hk[6]={"command","teach","train","code","file","evolve"}; for(int k=0;k<6;k++) if(low.find(hk[k])!=std::string::npos){ ShowHelpTopic(k); LoungeAppend("You: "+q+"\nShowing the Help card for that topic.\n\n"); return; } }
     if(low=="train brain now"||low=="train now"||low=="train brain"){ LoungeAppend("You: "+q+"\nStarting one Train Brain Now pass.\n\n"); LoungeTrain(); return; }
     if(low=="train brain indefinitely"||low=="train indefinitely"||low=="train forever"||low=="start training loop"){ LoungeAppend("You: "+q+"\n"); StartTrainLoop(); return; }
     if(low=="stop training"||low=="stop training loop"||low=="stop indefinite training"||low=="stop brain training"){ LoungeAppend("You: "+q+"\n"); StopTrainLoop(); return; }
@@ -2426,7 +2426,7 @@ static void OpenDropdown(int id){
     if(TrIsDdId(id)){ TrDdFill(id,d); if(d.items.empty()) return; } else switch(id){
     case C_RES: for(auto& r:kRes) d.items.push_back(r.label); d.sel=ResIndex(); break;
     case C_MSAA: d.items={L"Off",L"2x",L"4x",L"8x",L"16x"}; for(int k=0;k<5;k++) if(kMsaa[k]==g_opt.msaa) d.sel=k; break;
-    case C_SHADOW: d.items={L"Game default",L"512",L"1024",L"2048",L"4096",L"8192"}; for(int k=0;k<kTrTfN;k++) if(kShadow[k]==g_opt.shadow) d.sel=k; break;
+    case C_SHADOW: d.items={L"Game default",L"512",L"1024",L"2048",L"4096",L"8192"}; for(int k=0;k<6;k++) if(kShadow[k]==g_opt.shadow) d.sel=k; break;
     case C_SUMMARY: d.items={L"Every 5 seconds",L"Every 10 seconds",L"Every 30 seconds",L"Every 60 seconds"}; for(int k=0;k<4;k++) if(kSummary[k]==g_summarySecs) d.sel=k; break;
     case C_LOGLEVEL: for(int k=0;k<4;k++) d.items.push_back(W(kLogNames[k])); d.sel=g_logLevel; break;
     case C_THEME: for(int k=0;k<kThemeCount;k++) d.items.push_back(kThemes[k].name); d.sel=g_theme; break;

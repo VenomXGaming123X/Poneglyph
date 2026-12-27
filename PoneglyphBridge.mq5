@@ -4,7 +4,7 @@
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "1.10"
+#property version   "1.30"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -13,7 +13,7 @@ input int    InpMaxOpen         = 0;          // hard limit: most open trades of
 input double InpMaxDailyLossPct = 0.0;        // hard limit: closes everything and stops for the day (0 = no limit)
 input bool   InpAllowReal       = false;      // set true yourself, or confirm inside Poneglyph, to let this trade a REAL account
 input bool   InpRequireSL       = false;      // true = refuse any order that has no stop loss
-input int    InpBars            = 150;        // price bars sent to Poneglyph for each timeframe
+input int    InpBars            = 300;        // price bars sent to Poneglyph for each timeframe
 input bool   InpSendNews        = true;       // send the MetaTrader economic calendar to Poneglyph
 input string InpFolder          = "Poneglyph";// folder inside MT5's Common\Files
 
@@ -33,7 +33,13 @@ bool     g_allowReal = false;
 // ---- candles shorter than a minute are built from ticks (MetaTrader 5 has no built-in 10, 15 or 30 second charts)
 struct SecBar { long t; double o, h, l, c; };
 int      g_secTf[3]  = { 10, 15, 30 };
-SecBar   g_sec0[], g_sec1[], g_sec2[];
+SecBar   g_sec0[], g_sec1[], g_sec2[], g_sec5[];
+
+// ---- other symbols Poneglyph scans (set with the WL command, remembered in Poneglyph\wl.txt)
+class CExt { public: string name; SecBar s0[], s1[], s2[], s5[]; };
+CExt    *g_ext[];
+int      g_wlKeys[];
+string   g_wlText = "", g_wlKeysText = "";
 
 string Fx(const string n){ return InpFolder + "\\" + n; }
 string D(const double v, const int digits){ return DoubleToString(v, digits); }
@@ -74,6 +80,7 @@ void AddPrice(const long sec, const double price)
    PushSec(g_sec0, (sec / g_secTf[0]) * g_secTf[0], price);
    PushSec(g_sec1, (sec / g_secTf[1]) * g_secTf[1], price);
    PushSec(g_sec2, (sec / g_secTf[2]) * g_secTf[2], price);
+   PushSec(g_sec5, (sec / 5) * 5, price);
 }
 
 // fills the second-candles from recent ticks, so Poneglyph does not have to wait many minutes after a restart
@@ -89,6 +96,129 @@ void BackfillSec()
       double pr = t[i].bid > 0.0 ? t[i].bid : t[i].last;
       AddPrice((long)(t[i].time_msc / 1000), pr);
    }
+}
+
+void AddPriceX(CExt *e, const long sec, const double price)
+{
+   if(price <= 0.0) return;
+   PushSec(e.s0, (sec / g_secTf[0]) * g_secTf[0], price);
+   PushSec(e.s1, (sec / g_secTf[1]) * g_secTf[1], price);
+   PushSec(e.s2, (sec / g_secTf[2]) * g_secTf[2], price);
+   PushSec(e.s5, (sec / 5) * 5, price);
+}
+
+void BackfillExt(CExt *e)
+{
+   long nowMs = (long)TimeCurrent() * 1000;
+   long fromMs = nowMs - (long)(InpBars + 3) * 30 * 1000;
+   MqlTick t[];
+   int got = CopyTicksRange(e.name, t, COPY_TICKS_ALL, (ulong)fromMs, (ulong)nowMs);
+   for(int i = 0; i < got; i++)
+      AddPriceX(e, (long)(t[i].time_msc / 1000), t[i].bid > 0.0 ? t[i].bid : t[i].last);
+}
+
+string SecLinesX(SecBar &arr[], const string nm, const int key, const int sec, const int dg)
+{
+   string s = "";
+   long curBar = ((long)TimeCurrent() / sec) * sec;
+   int n = ArraySize(arr);
+   int start = n - InpBars - 1; if(start < 0) start = 0;
+   for(int i = start; i < n; i++)
+   {
+      if(arr[i].t >= curBar) continue;
+      s += "XBARS|" + nm + "|" + (string)key + "|" + (string)arr[i].t + "|" + DoubleToString(arr[i].o, dg) + "|" + DoubleToString(arr[i].h, dg) + "|" + DoubleToString(arr[i].l, dg) + "|" + DoubleToString(arr[i].c, dg) + "\n";
+   }
+   return s;
+}
+
+void FreeExt()
+{
+   for(int i = 0; i < ArraySize(g_ext); i++) if(CheckPointer(g_ext[i]) == POINTER_DYNAMIC) delete g_ext[i];
+   ArrayResize(g_ext, 0);
+}
+
+void LoadWl()
+{
+   string syms = "", keys = "";
+   int h = FileOpen(Fx("wl.txt"), FILE_READ | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(h != INVALID_HANDLE)
+   {
+      if(!FileIsEnding(h)) syms = FileReadString(h);
+      if(!FileIsEnding(h)) keys = FileReadString(h);
+      FileClose(h);
+   }
+   g_wlText = syms; g_wlKeysText = keys;
+   string k[]; int nk = StringSplit(keys, ',', k);
+   ArrayResize(g_wlKeys, 0);
+   for(int i = 0; i < nk; i++) { int v = (int)StringToInteger(k[i]); if(v > 0) { int n = ArraySize(g_wlKeys); ArrayResize(g_wlKeys, n + 1); g_wlKeys[n] = v; } }
+   string sy[]; int ns = StringSplit(syms, ',', sy);
+   CExt *keep[]; ArrayResize(keep, 0);
+   for(int i = 0; i < ns && ArraySize(keep) < 12; i++)
+   {
+      string nm = sy[i]; StringTrimLeft(nm); StringTrimRight(nm);
+      if(nm == "" || nm == _Symbol) continue;
+      if(!SymbolSelect(nm, true)) continue;
+      CExt *e = NULL;
+      for(int j = 0; j < ArraySize(g_ext); j++) if(g_ext[j] != NULL && g_ext[j].name == nm) { e = g_ext[j]; g_ext[j] = NULL; break; }
+      if(e == NULL) { e = new CExt; e.name = nm; BackfillExt(e); }
+      int n = ArraySize(keep); ArrayResize(keep, n + 1); keep[n] = e;
+   }
+   for(int j = 0; j < ArraySize(g_ext); j++) if(g_ext[j] != NULL && CheckPointer(g_ext[j]) == POINTER_DYNAMIC) delete g_ext[j];
+   ArrayResize(g_ext, ArraySize(keep));
+   for(int i = 0; i < ArraySize(keep); i++) g_ext[i] = keep[i];
+}
+
+void SaveWl(const string syms, const string keys)
+{
+   int h = FileOpen(Fx("wl.txt"), FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(h == INVALID_HANDLE) return;
+   FileWriteString(h, syms + "\n" + keys + "\n");
+   FileClose(h);
+   LoadWl();
+}
+
+ENUM_TIMEFRAMES KeyToTf(const int key)
+{
+   if(key == 1) return PERIOD_M1;
+   if(key == 3) return PERIOD_M3;
+   if(key == 5) return PERIOD_M5;
+   if(key == 15) return PERIOD_M15;
+   if(key == 60) return PERIOD_H1;
+   if(key == 240) return PERIOD_H4;
+   if(key == 1440) return PERIOD_D1;
+   return PERIOD_CURRENT;
+}
+
+string ExtLines()
+{
+   string s = "";
+   for(int q = 0; q < ArraySize(g_ext); q++)
+   {
+      CExt *e = g_ext[q];
+      if(e == NULL) continue;
+      string n = e.name;
+      int dg = (int)SymbolInfoInteger(n, SYMBOL_DIGITS);
+      s += "XSYM|" + n + "|" + DoubleToString(SymbolInfoDouble(n, SYMBOL_BID), dg) + "|" + DoubleToString(SymbolInfoDouble(n, SYMBOL_ASK), dg) + "|" +
+           (string)SymbolInfoInteger(n, SYMBOL_SPREAD) + "|" + DoubleToString(SymbolInfoDouble(n, SYMBOL_TRADE_TICK_SIZE), 8) + "|" + DoubleToString(SymbolInfoDouble(n, SYMBOL_TRADE_TICK_VALUE), 8) + "|" +
+           DoubleToString(SymbolInfoDouble(n, SYMBOL_VOLUME_MIN), 4) + "|" + DoubleToString(SymbolInfoDouble(n, SYMBOL_VOLUME_MAX), 4) + "|" + DoubleToString(SymbolInfoDouble(n, SYMBOL_VOLUME_STEP), 4) + "|" +
+           DoubleToString(SymbolInfoDouble(n, SYMBOL_POINT), 8) + "\n";
+      for(int k = 0; k < ArraySize(g_wlKeys); k++)
+      {
+         int key = g_wlKeys[k];
+         if(key == 10010) { s += SecLinesX(e.s0, n, key, g_secTf[0], dg); continue; }
+         if(key == 10015) { s += SecLinesX(e.s1, n, key, g_secTf[1], dg); continue; }
+         if(key == 10030) { s += SecLinesX(e.s2, n, key, g_secTf[2], dg); continue; }
+         if(key == 10005) { s += SecLinesX(e.s5, n, key, 5, dg); continue; }
+         ENUM_TIMEFRAMES tf = KeyToTf(key);
+         if(tf == PERIOD_CURRENT) continue;
+         MqlRates r[];
+         ArraySetAsSeries(r, false);
+         int got = CopyRates(n, tf, 1, InpBars, r);
+         for(int i = 0; i < got; i++)
+            s += "XBARS|" + n + "|" + (string)key + "|" + (string)(long)r[i].time + "|" + DoubleToString(r[i].open, dg) + "|" + DoubleToString(r[i].high, dg) + "|" + DoubleToString(r[i].low, dg) + "|" + DoubleToString(r[i].close, dg) + "\n";
+      }
+   }
+   return s;
 }
 
 string SecLines(SecBar &arr[], const int key, const int sec)
@@ -228,6 +358,7 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
+   s += "EAVER=1.30\n";
    string syms = "";
    int ns = SymbolsTotal(true);
    for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
@@ -256,9 +387,9 @@ void WriteState()
            PositionGetString(POSITION_SYMBOL) + "|" + c + "\n";
    }
    for(int i = 0; i < ArraySize(g_closed); i++) s += g_closed[i] + "\n";
-   ENUM_TIMEFRAMES tfs[6] = { PERIOD_M1, PERIOD_M5, PERIOD_M15, PERIOD_H1, PERIOD_H4, PERIOD_D1 };
-   int tfMin[6] = { 1, 5, 15, 60, 240, 1440 };
-   for(int k = 0; k < 6; k++)
+   ENUM_TIMEFRAMES tfs[7] = { PERIOD_M1, PERIOD_M3, PERIOD_M5, PERIOD_M15, PERIOD_H1, PERIOD_H4, PERIOD_D1 };
+   int tfMin[7] = { 1, 3, 5, 15, 60, 240, 1440 };
+   for(int k = 0; k < 7; k++)
    {
       MqlRates r[];
       ArraySetAsSeries(r, false);
@@ -269,6 +400,8 @@ void WriteState()
    s += SecLines(g_sec0, 10010, g_secTf[0]);
    s += SecLines(g_sec1, 10015, g_secTf[1]);
    s += SecLines(g_sec2, 10030, g_secTf[2]);
+   s += SecLines(g_sec5, 10005, 5);
+   s += ExtLines();
    BuildNews();
    s += g_newsCache;
 
@@ -291,7 +424,7 @@ void Ack(const long id, const string result, const string text)
 string DoOpen(string &p[])
 {
    if(g_dayHalt) return "ERR|daily loss limit reached";
-   if(!LiveAllowed()) return "ERR|real account not allowed: set InpAllowReal to true in the EA inputs";
+   if(!LiveAllowed()) return "ERR|real account not allowed: confirm it inside Poneglyph or set InpAllowReal to true";
    if(g_maxOpen > 0 && OwnCount() >= g_maxOpen) return "ERR|too many open trades";
    if(ArraySize(p) < 6) return "ERR|bad command";
    bool buy = (p[2] == "BUY");
@@ -299,21 +432,24 @@ string DoOpen(string &p[])
    double sl = StringToDouble(p[4]);
    double tp = StringToDouble(p[5]);
    string cm = ArraySize(p) > 6 ? p[6] : "PG";
+   string sym = (ArraySize(p) > 7 && StringLen(p[7]) > 0) ? p[7] : _Symbol;
+   if(!SymbolSelect(sym, true)) return "ERR|symbol " + sym + " is not available";
+   int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
    if(InpRequireSL && sl <= 0.0) return "ERR|a stop loss is required";
-   double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
-   double vmin = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
-   double vmax = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
+   double step = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
+   double vmin = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+   double vmax = SymbolInfoDouble(sym, SYMBOL_VOLUME_MAX);
    if(g_maxLot > 0.0 && lots > g_maxLot) lots = g_maxLot;
    if(lots > vmax) lots = vmax;
    if(step > 0.0) lots = MathFloor(lots / step + 0.000000001) * step;
    if(lots < vmin) return "ERR|lot is below the broker minimum";
-   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK), bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   double ask = SymbolInfoDouble(sym, SYMBOL_ASK), bid = SymbolInfoDouble(sym, SYMBOL_BID);
    if(sl > 0.0 && buy && sl >= bid) return "ERR|stop loss is on the wrong side";
    if(sl > 0.0 && !buy && sl <= ask) return "ERR|stop loss is on the wrong side";
-   sl = (sl > 0.0) ? NormalizeDouble(sl, _Digits) : 0.0;
-   tp = (tp > 0.0) ? NormalizeDouble(tp, _Digits) : 0.0;
-   bool ok = buy ? g_trade.Buy(lots, _Symbol, 0.0, sl, tp, cm) : g_trade.Sell(lots, _Symbol, 0.0, sl, tp, cm);
-   if(ok) return "OK|opened " + (string)lots;
+   sl = (sl > 0.0) ? NormalizeDouble(sl, dg) : 0.0;
+   tp = (tp > 0.0) ? NormalizeDouble(tp, dg) : 0.0;
+   bool ok = buy ? g_trade.Buy(lots, sym, 0.0, sl, tp, cm) : g_trade.Sell(lots, sym, 0.0, sl, tp, cm);
+   if(ok) return "OK|opened " + (string)lots + " " + sym;
    return "ERR|" + (string)g_trade.ResultRetcode() + " " + g_trade.ResultRetcodeDescription();
 }
 
@@ -351,6 +487,12 @@ void PollCommands()
          res = g_trade.PositionClose(t) ? "OK|closed" : "ERR|" + g_trade.ResultRetcodeDescription();
       }
       else if(act == "PING") res = "OK|alive";
+      else if(act == "WL")
+      {
+         // WL|sym1,sym2,...|key1,key2,...   the other symbols to scan and the candle sizes to send for them
+         SaveWl(cnt > 2 ? p[2] : "", cnt > 3 ? p[3] : "");
+         res = "OK|symbols updated";
+      }
       else if(act == "CFG" && cnt >= 6)
       {
          // CFG|maxLot|maxOpen|dailyLossPct|allowReal   (0 = no limit; a value below 0 keeps the current one)
@@ -404,7 +546,7 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
    long when = (long)HistoryDealGetInteger(d, DEAL_TIME);
    string cm;
    long magic = OpeningMagic(pid, cm);
-   string line = "CLS|" + (string)d + "|" + why + "|" + D(profit, 2) + "|" + (string)when + "|" + (string)magic + "|" + cm;
+   string line = "CLS|" + (string)d + "|" + why + "|" + D(profit, 2) + "|" + (string)when + "|" + (string)magic + "|" + cm + "|" + HistoryDealGetString(d, DEAL_SYMBOL);
    int n = ArraySize(g_closed);
    if(n >= 30)
    {
@@ -424,19 +566,22 @@ int OnInit()
    LoadLimits();
    LoadDay();
    BackfillSec();
+   LoadWl();
    EventSetTimer(1);
-   Print("PoneglyphBridge 1.10 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+   Print("PoneglyphBridge 1.20 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 
 void OnDeinit(const int reason)
 {
    EventKillTimer();
+   FreeExt();
 }
 
 void OnTimer()
 {
    AddPrice((long)TimeCurrent(), SymbolInfoDouble(_Symbol, SYMBOL_BID));
+   for(int q = 0; q < ArraySize(g_ext); q++) if(g_ext[q] != NULL) AddPriceX(g_ext[q], (long)TimeCurrent(), SymbolInfoDouble(g_ext[q].name, SYMBOL_BID));
    CheckDay();
    PollCommands();
    WriteState();

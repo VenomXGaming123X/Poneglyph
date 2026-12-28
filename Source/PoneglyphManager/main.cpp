@@ -4672,7 +4672,7 @@ static void TrSyncWl(){ static std::string last; static ULONGLONG at=0; std::str
 static void TrSyncCfg(){ static std::string last; static ULONGLONG at=0; double ml=g_tc.maxLot>=1e5?0.0:g_tc.maxLot; double mo=g_tc.maxOpen>=1000000000?0.0:(double)g_tc.maxOpen; double dl=g_tc.dailyLossPct>=1e8?0.0:g_tc.dailyLossPct; int ar=(g_ts.real&&g_trRealOk)?1:0;
     std::string sig=TrFmt(ml,4)+"|"+TrFmt(mo,0)+"|"+TrFmt(dl,3)+"|"+std::to_string(ar)+"|"+std::to_string(g_trHold?1:0)+"|"+std::to_string(g_trTrail?1:0); ULONGLONG now=GetTickCount64(); if(sig==last&&now-at<120000ull) return; last=sig; at=now; TrSendLine(std::to_string(TrNewId())+"|CFG|"+sig+"\n"); }
 static std::set<std::string> g_trXWarned;
-static void TrFixPoll(); static void TrWatchdog(); static void TrBridgeUpdateTick(); static void TrFixTick(bool connected); static void TrFixStart(bool manual); static void TrStartStop();
+static void TrFixPoll(); static void TrWatchdog(); static void TrAudit(); static void TrBridgeUpdateTick(); static void TrFixTick(bool connected); static void TrFixStart(bool manual); static void TrStartStop();
 // Decides for the symbol that is currently swapped into g_ts.
 static void TrDecideSymbol(bool isChart){
     for(int k=0;k<kTrTfN;k++){ int tm=kTrTfs[k].min; std::string lk=g_ts.symbol+"|"+std::to_string(tm); bool on=((g_tc.tfMask>>k)&1)!=0; auto it=g_ts.tf.find(tm);
@@ -4692,7 +4692,7 @@ static void TrTick(){
     if(!dir.empty()&&fs::exists(sp,ec)){ auto lw=fs::last_write_time(sp,ec); if(!ec){ auto age=fs::file_time_type::clock::now()-lw; fresh=age<std::chrono::seconds(12); g_trAgeMs=(long long)std::chrono::duration_cast<std::chrono::milliseconds>(age).count(); } }
     g_trConn=false; if(fresh){ TrState s=TrParse(TrReadAll(sp)); if(s.ok){ g_ts=s; g_trConn=true; } }
     if(!g_trConn){ if(g_tc.mode==1) g_trWhy="MetaTrader 5 is not answering (the bridge is not running)"; TrFixPoll(); TrFixTick(false); TrRefresh(); return; }
-    TrSetupPoll(); TrFixPoll(); TrFixTick(true); TrSyncCfg(); TrSyncWl(); TrTrainTick(); TrBridgeUpdateTick(); TrWatchdog(); if(g_trLastSym!=g_ts.symbol){ g_trLastSym=g_ts.symbol; TrSave(); }
+    TrSetupPoll(); TrFixPoll(); TrFixTick(true); TrSyncCfg(); TrSyncWl(); TrTrainTick(); TrBridgeUpdateTick(); TrWatchdog(); TrAudit(); if(g_trLastSym!=g_ts.symbol){ g_trLastSym=g_ts.symbol; TrSave(); }
     TrNewsKick(false); TrAiMaybeAsk(); for(auto& nsym:TrTargets()) TrWithSym(nsym,[&]{ TrNewsWatch(); });
     if(g_trRemember&&g_ts.login>0){ std::string a=std::to_string(g_ts.login)+(g_ts.server.empty()?std::string():"@"+g_ts.server)+" ("+g_ts.mode+")"; if(std::find(g_trAccts.begin(),g_trAccts.end(),a)==g_trAccts.end()){ g_trAccts.push_back(a); if(g_trAccts.size()>30) g_trAccts.erase(g_trAccts.begin()); TrSave(); } }
     if(g_trPending.dir!=0&&GetTickCount64()-g_trPending.at>180000ull){ g_trPending.dir=0; TrLog("The waiting setup was too old and was dropped."); }
@@ -4721,11 +4721,12 @@ static std::string TrTrailSummary(){
     t+=std::string("holding time rule ")+(g_trHold?"on":"off")+", smart trailing stop "+(g_trTrail?"on":"off")+". "; if(!n) return t+"No bot trade is open.\n";
     t+=std::to_string(n)+" bot trade(s): "+std::to_string(hold)+" holding, "+std::to_string(trail)+" trailing, "+std::to_string(wait)+" waiting for profit"+(bad?", "+std::to_string(bad)+" refused by the broker (see the Hold column)":"")+". Checked on every tick by the bridge.\n"; return t; }
 static std::string TrSurgeText(){ if(!g_trSurge) return std::string(); std::string t; for(auto& kv:g_ts.surge) if(kv.second.active) t+=(t.empty()?"":", ")+kv.first+" (volume x"+TrFmt(kv.second.ratio,1)+(kv.second.dir>0?" rising":" falling")+")"; return t.empty()?std::string():"VOLUME SURGE: "+t+". Scalping entries are paused: scalping is too risky during a one-directional volume surge.\n"; }
+static std::string g_trHealth;
 static std::string TrDash(){
     std::string t; double fl=0; int own=0; for(auto& p:g_ts.pos){ fl+=p.profit; if(p.magic==kTrMagic) own++; }
     if(!g_trConn) t+="METATRADER 5:  not connected.\nOpen the Setup tab and follow the 4 steps. The bridge must be running on a chart.\n\n";
     else { auto mv=[](double v,int d){ return v<0?std::string("-"):TrFmt(v,d); }; t+=std::string("METATRADER 5:  connected   ")+g_ts.mode+" account"+(g_ts.login>0?"  #"+std::to_string(g_ts.login)+(g_ts.server.empty()?std::string():" @ "+g_ts.server):std::string())+"   "+g_ts.symbol+"\nBalance "+TrFmt(g_ts.balance,2)+"    Equity "+TrFmt(g_ts.equity,2)+"    Floating "+TrFmt(fl,2)+"\nMargin "+mv(g_ts.margin,2)+"    Free margin "+mv(g_ts.freeMargin,2)+"    Margin level "+(g_ts.marginLevel<=0?std::string("-"):TrFmt(g_ts.marginLevel,0)+" %")+"    Spread "+TrFmt(g_ts.spread,0)+" pts\nOpen trades: "+std::to_string(g_ts.pos.size())+" (bot: "+std::to_string(own)+")\n\n"; }
-    t+=TrTrailSummary(); t+=TrSurgeText();
+    t+=TrTrailSummary(); t+=TrSurgeText(); if(!g_trHealth.empty()) t+="Health: "+g_trHealth;
     { std::string sc; for(auto& q:TrTargets()) sc+=(sc.empty()?"":", ")+q; t+="Symbols the bot scans: "+sc+((g_trWl.empty()||g_trWl.count(g_ts.symbol))?std::string():"   (the MetaTrader chart shows "+g_ts.symbol+", which is not on your list, so it is ignored)")+"\n"; }
     t+="Poneglyph BOT:  "; if(g_tg.paused) t+="PAUSED - "+g_tg.pauseWhy; else if(g_tc.mode==1) t+="TRADING"+std::string(g_ts.real?" (REAL money)":" (demo money)"); else t+="WATCH ONLY - it shows what it would do and places no orders";
     { std::string tfs; for(int k=0;k<kTrTfN;k++) if((g_tc.tfMask>>k)&1) tfs+=(tfs.empty()?"":", ")+std::string(kTrTfs[k].name); t+="\nActive timeframes: "+tfs+"\n"; }
@@ -5215,6 +5216,18 @@ static void TrFixPoll(){ std::vector<std::string> v; { std::lock_guard<std::mute
 // Runs every tick. 'connected' false = the bridge is silent; true = it answers but Algo Trading is off. Only while the bot is switched on.
 static void TrFixTick(bool connected){ static ULONGLONG since=0, lastTry=0; ULONGLONG now=GetTickCount64(); bool bad=!connected||!g_ts.algoOk; if(!bad||g_tc.mode!=1||!g_trFixConsent||g_trFixBusy){ since=0; return; } if(!since) since=now;
     if(now-since>60000ull&&now-lastTry>600000ull){ lastTry=now; TrFixStart(false); } }
+// Sogeking's regular check (every 15 s): link to MetaTrader 5, news feed (a sign the internet works), Local AI, and every open bot trade. Each problem is reported once in the log.
+static void TrAudit(){
+    static ULONGLONG at=0; static std::set<std::string> told; static int prevConn=-1; ULONGLONG now=GetTickCount64(); if(now-at<15000ull) return; at=now; std::string h;
+    auto alert=[&](const std::string& k,const std::string& m){ if(told.insert(k).second) TrLog("Sogeking check: "+m); };
+    if(prevConn!=-1&&prevConn!=(g_trConn?1:0)) TrLog(g_trConn?"Sogeking check: the link to MetaTrader 5 is back.":"Sogeking check: the link to MetaTrader 5 is DOWN. Open trades keep their stop loss and take profit inside MetaTrader 5."); prevConn=g_trConn?1:0;
+    h+=std::string("MetaTrader 5 link: ")+(g_trConn?"up":"DOWN");
+    if(g_tc.useWeb){ long long age=g_trNewsAt>0?(long long)time(nullptr)-g_trNewsAt:-1; h+="   News feed: "+(age<0?std::string("not read yet"):age<=1800?"fresh ("+std::to_string(age/60)+" min ago)":std::string("STALE, the internet or the news sources may be down")); if(age>1800) alert("news"+std::to_string(age/3600),"the news feed has not updated for over 30 minutes. Check the internet connection."); }
+    h+=std::string("   Local AI: ")+(LocalAiReady()?"ready":"not running");
+    int bad=0; if(g_trConn){ if(!TrBridgeNew()) alert("oldbridge","the bridge in MetaTrader 5 is old and does not trail stops. Press 'Set up the bridge for me'.");
+        for(auto& p:g_ts.pos){ if(p.magic!=kTrMagic) continue; std::string tk=std::to_string(p.ticket); if(p.sl<=0){ bad++; alert("nosl"+tk,"trade "+tk+" ("+p.symbol+") has no stop loss."); }
+            auto it=g_ts.trl.find(p.ticket); if(it!=g_ts.trl.end()&&!it->second.note.empty()&&it->second.note!="moved"){ bad++; alert("ref"+tk+it->second.note,"trade "+tk+": "+it->second.note); } } }
+    h+="   Trades needing attention: "+std::to_string(bad)+"\n"; g_trHealth=h; }
 // Poneglyph steps in: a bot trade that has been in profit for a while without its stop loss reaching break-even gets the stop moved by Poneglyph itself.
 static void TrWatchdog(){
     if(!g_trConn||!g_trTrail||!TrBridgeNew()) return; static std::map<long long,ULONGLONG> since, sent; ULONGLONG now=GetTickCount64();

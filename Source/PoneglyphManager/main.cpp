@@ -4780,13 +4780,42 @@ static std::string g_trBrainMsg; static ULONGLONG g_trBrainAt=0;
 static void TrBrainStage(const std::string& m){ g_trBrainMsg=m; g_trBrainAt=GetTickCount64(); TrLog("Brain update: "+m); }
 // The live state of the Brain update, shown on the Dashboard and in the Journal.
 static std::string TrBrainStatus(){ std::string t; if(!g_trBrainMsg.empty()){ long long ago=(long long)((GetTickCount64()-g_trBrainAt)/1000ull); t="Brain update: "+g_trBrainMsg+" ("+(ago<90?std::to_string(ago)+" s":std::to_string(ago/60)+" min")+" ago)"; } if(g_memBusy) t+=std::string(t.empty()?"":"   ")+"GitHub sync is running..."; if(t.empty()) return t; return t+"\n"; }
+static std::string g_trCheck;
+// The bars Poneglyph holds for a symbol, preferring one timeframe (null when there are not enough bars yet).
+static const std::vector<TrBar>* TrBarsOf(const std::string& sym,int pref){
+    const std::map<int,std::vector<TrBar>>* m=nullptr; if(sym==g_ts.symbol) m=&g_ts.tf; else { auto x=g_ts.x.find(sym); if(x!=g_ts.x.end()) m=&x->second.tf; }
+    if(!m||m->empty()) return nullptr; int ks[3]={pref,5,1}; for(int k:ks){ auto i=m->find(k); if(i!=m->end()&&i->second.size()>=40) return &i->second; }
+    for(auto& q:*m) if(q.second.size()>=40) return &q.second; return nullptr; }
+// Sogeking re-checks the numbers behind every signal: the candles must make sense, ADX is worked out a second way, ATR is recomputed,
+// and every indicator is run twice (same answer, and only -1, 0 or +1). One symbol per call, so the screen never stalls.
+static void TrCrossCheck(){
+    static ULONGLONG at=0; static size_t rot=0; static std::map<std::string,std::string> res; static std::set<std::string> told; ULONGLONG now=GetTickCount64(); if(now-at<20000ull) return; at=now;
+    std::vector<std::string> tg=TrTargets(); if(tg.empty()) return; std::string sym=tg[rot++%tg.size()]; const std::vector<TrBar>* bp=TrBarsOf(sym,15); if(!bp){ res[sym]="waiting for candles"; }
+    else { const std::vector<TrBar>& b=*bp; int bad=0; std::string why;
+        for(size_t i=0;i<b.size();i++){ const TrBar& x=b[i]; bool ok=std::isfinite(x.o)&&std::isfinite(x.h)&&std::isfinite(x.l)&&std::isfinite(x.c)&&x.h>=x.l&&x.o<=x.h+1e-9&&x.o>=x.l-1e-9&&x.c<=x.h+1e-9&&x.c>=x.l-1e-9&&(i==0||x.t>b[i-1].t); if(!ok){ bad++; if(why.empty()) why="candle "+std::to_string(i)+" is not valid"; } }
+        double pdi,mdi,adx; TrDmi(b,pdi,mdi,adx); double a2=TrAdx(b); if(adx>=0&&a2>=0&&std::fabs(adx-a2)>1e-6){ bad++; why="ADX disagrees ("+TrFmt(adx,3)+" vs "+TrFmt(a2,3)+")"; }
+        { double s2=0; size_t n=b.size(); for(size_t i=n-14;i<n;i++) s2+=std::max(b[i].h-b[i].l,std::max(std::fabs(b[i].h-b[i-1].c),std::fabs(b[i].l-b[i-1].c))); double a1=TrAtr(b); if(std::fabs(a1-s2/14.0)>1e-9*std::max(1.0,std::fabs(a1))){ bad++; why="ATR disagrees"; } }
+        if(bad==0){ double atr=TrAtr(b); for(int i=0;i<kTrIndN;i++){ int v1=kTrInd[i].fn(b,atr), v2=kTrInd[i].fn(b,atr); if(v1!=v2||v1<-1||v1>1){ bad++; why=std::string(kTrInd[i].name)+" gave an unstable answer"; break; } } }
+        if(bad==0) res[sym]="ok"; else { res[sym]=std::to_string(bad)+" problem(s): "+why; if(told.insert(sym+why).second) TrLog("Sogeking check: "+sym+": "+why+". Entries on this symbol are less reliable until the data is clean."); } }
+    std::string t; int okn=0,badn=0; for(auto& kv:res){ if(kv.second=="ok") okn++; else if(kv.second!="waiting for candles") badn++; }
+    t="Indicator check: "+std::to_string(okn)+" symbol(s) clean, "+std::to_string(badn)+" with problems"; for(auto& kv:res) if(kv.second!="ok"&&kv.second!="waiting for candles") t+="   ["+kv.first+": "+kv.second+"]"; g_trCheck=t+"   (candles, ADX, ATR and all "+std::to_string(kTrIndN)+" indicators re-computed; Local AI is not used for arithmetic)\n"; }
+// A short plain-language brief for one symbol, built from the live candles. The "large players" line is only a proxy:
+// MetaTrader gives tick volume, not real whale or order-book data, so a one-sided volume surge is the closest honest signal.
+static std::string TrBrief(const std::string& sym){
+    const std::vector<TrBar>* bp=TrBarsOf(sym,15); if(!bp) return sym+": waiting for candles\n"; const std::vector<TrBar>& b=*bp; size_t n=b.size();
+    int td=TrTrendDir(b); double pdi,mdi,adx; TrDmi(b,pdi,mdi,adx); double a1=TrAtr(b); std::vector<TrBar> old(b.begin(),b.end()-14); double a0=old.size()>20?TrAtr(old):0; double vr=(a0>1e-12)?a1/a0:1.0;
+    double spr=0; if(sym==g_ts.symbol) spr=g_ts.spread; else { auto x=g_ts.x.find(sym); if(x!=g_ts.x.end()) spr=x->second.spread; }
+    std::string t=sym+": "+(td>0?"rising":td<0?"falling":"sideways")+", "+(adx<0?std::string("trend strength unknown"):adx>=25?"strong trend (ADX "+TrFmt(adx,0)+")":adx>=18?"mild trend (ADX "+TrFmt(adx,0)+")":"weak trend (ADX "+TrFmt(adx,0)+")")+", volatility "+(vr>1.3?"high":vr<0.75?"low":"normal")+" ("+TrFmt(vr,1)+"x)";
+    if(spr>0) t+=", spread "+TrFmt(spr,0); auto sg=g_ts.surge.find(sym); if(sg!=g_ts.surge.end()&&sg->second.ratio>=2.0) t+=", LARGE-PLAYER ACTIVITY (proxy): volume x"+TrFmt(sg->second.ratio,1)+(sg->second.dir>0?" buying":sg->second.dir<0?" selling":"");
+    else t+=", no unusual volume"; (void)n; return t+"\n"; }
+static std::string TrBriefAll(){ std::string t; int c=0; for(auto& q:TrTargets()){ if(c++>=6) break; t+=TrBrief(q); } return t.empty()?t:"MARKET BRIEF (live candles, computed on your PC):\n"+t; }
 static std::string g_trHealth;
 static std::string TrDash(){
     std::string t; double fl=0; int own=0; for(auto& p:g_ts.pos){ fl+=p.profit; if(p.magic==kTrMagic) own++; }
     if(!g_trConn) t+="METATRADER 5:  not connected.\nOpen the Setup tab and follow the 4 steps. The bridge must be running on a chart.\n\n";
     else { auto mv=[](double v,int d){ return v<0?std::string("-"):TrFmt(v,d); }; t+=std::string("METATRADER 5:  connected   ")+g_ts.mode+" account"+(g_ts.login>0?"  #"+std::to_string(g_ts.login)+(g_ts.server.empty()?std::string():" @ "+g_ts.server):std::string())+"   "+g_ts.symbol+"\nBalance "+TrFmt(g_ts.balance,2)+"    Equity "+TrFmt(g_ts.equity,2)+"    Floating "+TrFmt(fl,2)+"\nMargin "+mv(g_ts.margin,2)+"    Free margin "+mv(g_ts.freeMargin,2)+"    Margin level "+(g_ts.marginLevel<=0?std::string("-"):TrFmt(g_ts.marginLevel,0)+" %")+"    Spread "+TrFmt(g_ts.spread,0)+" pts\nOpen trades: "+std::to_string(g_ts.pos.size())+" (bot: "+std::to_string(own)+")\n\n"; }
-    t+=TrTrailSummary(); t+=TrSurgeText(); if(!g_trHealth.empty()) t+="Health: "+g_trHealth; t+=TrBrainStatus();
-    { std::string sc; for(auto& q:TrTargets()) sc+=(sc.empty()?"":", ")+q; t+="Symbols the bot scans: "+sc+((g_trWl.empty()||g_trWl.count(g_ts.symbol))?std::string():"   (the MetaTrader chart shows "+g_ts.symbol+", which is not on your list, so it is ignored)")+"\n"; }
+    t+=TrTrailSummary(); t+=TrSurgeText(); if(!g_trHealth.empty()) t+="Health: "+g_trHealth; t+=g_trCheck; t+=TrBrainStatus();
+    { std::string sc; for(auto& q:TrTargets()) sc+=(sc.empty()?"":", ")+q; t+=TrBriefAll(); t+="Symbols the bot scans: "+sc+((g_trWl.empty()||g_trWl.count(g_ts.symbol))?std::string():"   (the MetaTrader chart shows "+g_ts.symbol+", which is not on your list, so it is ignored)")+"\n"; }
     t+="Poneglyph BOT:  "; if(g_tg.paused) t+="PAUSED - "+g_tg.pauseWhy; else if(g_tc.mode==1) t+="TRADING"+std::string(g_ts.real?" (REAL money)":" (demo money)"); else t+="WATCH ONLY - it shows what it would do and places no orders";
     { std::string tfs; for(int k=0;k<kTrTfN;k++) if((g_tc.tfMask>>k)&1) tfs+=(tfs.empty()?"":", ")+std::string(kTrTfs[k].name); t+="\nActive timeframes: "+tfs+"\n"; }
     { std::string src; double bi=TrBiasNow(src); std::string blk=g_tc.newsBlock?TrNewsBlock(TrAllEvents(),(long long)time(nullptr),g_tc.newsBefore,g_tc.newsAfter,TrSymCur(g_ts.symbol)):std::string(); t+=blk.empty()?std::string("News: quiet. "):"News: STAY OUT - "+blk+". "; char bb[96]; std::snprintf(bb,sizeof bb,"News mood %+.2f (%s)\n",bi,src.c_str()); t+=bb; }
@@ -5290,10 +5319,10 @@ static void TrAudit(){
     int bad=0; if(g_trConn){ if(!TrBridgeNew()) alert("oldbridge","the bridge in MetaTrader 5 is old and does not trail stops. Press 'Set up the bridge for me'.");
         for(auto& p:g_ts.pos){ if(p.magic!=kTrMagic) continue; std::string tk=std::to_string(p.ticket); if(p.sl<=0){ bad++; alert("nosl"+tk,"trade "+tk+" ("+p.symbol+") has no stop loss."); }
             auto it=g_ts.trl.find(p.ticket); if(it!=g_ts.trl.end()&&!it->second.note.empty()&&it->second.note!="moved"){ bad++; alert("ref"+tk+it->second.note,"trade "+tk+": "+it->second.note); } } }
-    h+="   Trades needing attention: "+std::to_string(bad)+"\n"; g_trHealth=h; }
+    h+="   Trades needing attention: "+std::to_string(bad)+"\n"; g_trHealth=h; TrCrossCheck(); }
 // Poneglyph steps in: a bot trade that has been in profit for a while without its stop loss reaching break-even gets the stop moved by Poneglyph itself.
 static void TrWatchdog(){
-    if(!g_trConn||!g_trTrail||!TrBridgeNew()) return; static std::map<long long,ULONGLONG> since, sent; ULONGLONG now=GetTickCount64();
+    if(!g_trConn||!g_trTrail||atof(g_ts.eaVer.c_str())<1.795) return; static std::map<long long,ULONGLONG> since, sent; ULONGLONG now=GetTickCount64();
     for(auto& p:g_ts.pos){ if(p.magic!=kTrMagic||p.sl<=0) continue; bool buy=(p.type==0); bool unsafe=buy?(p.sl<p.open):(p.sl>p.open);
         if(p.profit<=0||!unsafe){ since.erase(p.ticket); continue; } auto it=since.find(p.ticket); if(it==since.end()){ since[p.ticket]=now; continue; }
         int key=TrKeyOf(p.comment); ULONGLONG wait=(key==10005||key==10010||key==10015)?15000ull:(key==10030||key==1||key==3)?60000ull:240000ull; if(now-it->second<wait) continue;

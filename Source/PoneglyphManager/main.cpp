@@ -31,6 +31,7 @@
 #include <set>
 #include <thread>
 #include <mutex>
+#include <memory>
 #include <map>
 #include <fstream>
 #include <algorithm>
@@ -3378,16 +3379,29 @@ static void TrCalAdd(TrCal& a,const TrCal& b){ a.n+=b.n; a.w+=b.w; a.sumR+=b.sum
 static double TrExpect(const TrCal& c){ return c.sumR/(c.n+20.0); }
 // Lower end of the 95% Wilson interval for the win rate.
 static double TrWilsonLow(int w,int n){ if(n<=0) return 0; const double z=1.96; double p=(double)w/n, d=1+z*z/n; return (p+z*z/(2*n)-z*std::sqrt(p*(1-p)/n+z*z/(4.0*n*n)))/d; }
-// One simulated trade from the close of candle i. The stop is checked first when both are inside one candle. False = not finished yet.
-static bool TrOutcome(const std::vector<TrBar>& b,size_t i,int dir,double slDist,double tpDist,double& r,size_t& exitAt){
-    const size_t horizon=40; if(dir==0||slDist<=0||i>=b.size()) return false; const double e=b[i].c;
-    for(size_t j=i+1;j<b.size()&&j<=i+horizon;j++){ double adverse=dir>0?e-b[j].l:b[j].h-e, favour=dir>0?b[j].h-e:e-b[j].l;
-        if(adverse>=slDist){ r=-1.0; exitAt=j; return true; } if(favour>=tpDist){ r=tpDist/slDist; exitAt=j; return true; } }
-    if(i+horizon<b.size()){ r=(b[i+horizon].c-e)*dir/slDist; exitAt=i+horizon; return true; } return false; }
-// Replays the held candles without overlapping trades and files each result under the regime it started in.
-static void TrCalReplay(const std::vector<TrBar>& b,const TrCfg& c,TrCal out[4]){
-    for(size_t i=80;i+1<b.size();i++){ std::vector<TrBar> pre(b.begin(),b.begin()+(long)i+1); TrSignal sg=TrDecide(pre,c); if(sg.dir==0) continue;
-        double r=0; size_t ex=i; if(!TrOutcome(b,i,sg.dir,sg.slDist,sg.tpDist,r,ex)) continue; TrCal& k=out[TrRegime(pre)]; k.n++; if(r>0) k.w++; k.sumR+=r; i=ex; } }
+// The bridge's holding times and trailing step sizes (keep these the same as HoldSecs and StepFor in the bridge).
+static int TrHoldSecsOf(int key){ switch(key){ case 10005: return 10; case 10010: return 15; case 10015: return 20; case 10030: return 35; case 1: case 3: case 5: return 300; case 15: return 900; case 60: return 3600; case 240: return 14400; case 1440: return 86400; default: return 0; } }
+static double TrStepROf(int key){ return (key==10005||key==10010||key==10015)?0.3:0.5; }
+struct TrExitRules{ double spread=0; int tfSec=0, holdSecs=0; double stepR=0; bool trail=false; };   // spread is a price distance
+// One simulated trade from the close of candle i, closed the way the bot closes it. Candles are bid prices, so a buy pays the spread on entry
+// and a sell pays it on exit. Inside one candle the stop is checked first. The stop is only moved on candle closes. False = not finished yet.
+static bool TrOutcome(const std::vector<TrBar>& b,size_t i,int dir,double slDist,double tpDist,double& r,size_t& exitAt,const TrExitRules& x=TrExitRules()){
+    const size_t horizon=40; if(dir==0||slDist<=0||i>=b.size()) return false; const double spr=x.spread, e=dir>0?b[i].c+spr:b[i].c; double stopR=-1.0; bool waited=false;
+    for(size_t j=i+1;j<b.size()&&j<=i+horizon;j++){
+        if(x.tfSec>0&&b[j].t-b[j-1].t>std::max(3600,10*x.tfSec)) return false;   // a gap in the history: the trade cannot be followed across it
+        double adverse=dir>0?e-b[j].l:(b[j].h+spr)-e, favour=dir>0?b[j].h-e:e-(b[j].l+spr), now=(dir>0?b[j].c-e:e-(b[j].c+spr))/slDist;
+        if(adverse>=-stopR*slDist){ r=stopR; exitAt=j; return true; } if(favour>=tpDist){ r=tpDist/slDist; exitAt=j; return true; }
+        const long long age=(long long)(j-i)*x.tfSec;
+        if(x.holdSecs>0&&age>=x.holdSecs){ if(waited&&favour>0){ r=0.02; exitAt=j; return true; } if(!waited&&now>0){ r=now; exitAt=j; return true; } waited=true; continue; }   // holding time over: close as soon as it is in profit
+        if(x.trail&&now>0){ double lock=-1.0; if(x.stepR>0){ int n=(int)std::floor(now/x.stepR+1e-9); if(n>=1) lock=std::min(n*x.stepR,now-1.2*spr/slDist); } if(lock<=0&&now>=0.3&&now-1.2*spr/slDist>spr/slDist) lock=spr/slDist; if(lock>stopR&&lock>0) stopR=lock; } }
+    if(i+horizon<b.size()){ r=(dir>0?b[i+horizon].c-e:e-(b[i+horizon].c+spr))/slDist; exitAt=i+horizon; return true; } return false; }
+// Replays the history without overlapping trades. Each decision sees only the last 300 candles, the same as the live bot.
+static void TrCalReplay(const std::vector<TrBar>& b,const TrCfg& c,TrCal out[4],const TrExitRules& x=TrExitRules()){
+    for(size_t i=80;i+1<b.size();i++){ const size_t from=i+1>300?i+1-300:0; std::vector<TrBar> pre(b.begin()+(long)from,b.begin()+(long)i+1); TrSignal sg=TrDecide(pre,c); if(sg.dir==0) continue;
+        double r=0; size_t ex=i; if(!TrOutcome(b,i,sg.dir,sg.slDist,sg.tpDist,r,ex,x)) continue; TrCal& k=out[TrRegime(pre)]; k.n++; if(r>0) k.w++; k.sumR+=r; i=ex; } }
+// Adds newly received candles to the history Poneglyph keeps (the bridge only sends the last 300).
+static void TrHistMerge(std::vector<TrBar>& h,const std::vector<TrBar>& fresh,size_t cap){
+    if(fresh.empty()) return; while(!h.empty()&&h.back().t>=fresh.front().t) h.pop_back(); h.insert(h.end(),fresh.begin(),fresh.end()); if(h.size()>cap) h.erase(h.begin(),h.end()-(long)cap); }
 
 // Lot size: from risk % of equity and the stop distance (or a fixed lot), snapped to the broker's step and clamped to the owner's limits.
 // Returns 0 when the smallest allowed lot would risk more than twice the chosen risk (then the trade is skipped, not forced).
@@ -4778,22 +4792,41 @@ static void TrFixPoll(); static void TrWatchdog(); static void TrAudit(); static
 // Decides for the symbol that is currently swapped into g_ts.
 // ---- Expected-value gate: a trade is only allowed when signals like it have earned more than the spread costs.
 static std::map<std::string,TrCal> g_trCal; static std::string g_trMathLast; static std::set<std::string> g_trCalDone;
-// One symbol per call: every 5 s until all are measured, then once a minute.
+// Candle history: up to 1500 candles per symbol and timeframe, kept in trading_history.tsv so it survives a restart.
+static std::map<std::string,std::vector<TrBar>> g_trHist;
+static std::string TrHistKey(const std::string& sym,int tf){ return g_ts.server+"\t"+sym+"\t"+std::to_string(tf); }
+static void TrHistLoad(){ std::ifstream f(appDataDir()/"trading_history.tsv"); std::string line;
+    while(std::getline(f,line)){ std::vector<std::string> v=TrSplit(line,'\t'); if(v.size()<8) continue; TrBar b; b.t=std::strtoll(v[3].c_str(),nullptr,10); b.o=TrNum(v,4); b.h=TrNum(v,5); b.l=TrNum(v,6); b.c=TrNum(v,7); auto& h=g_trHist[v[0]+"\t"+v[1]+"\t"+v[2]]; if(h.empty()||b.t>h.back().t) h.push_back(b); } }
+static void TrHistSave(){ fs::path p=appDataDir()/"trading_history.tsv", tmp=appDataDir()/"trading_history.tmp"; { std::ofstream f(tmp,std::ios::trunc); if(!f) return; char n[200];
+        for(auto& q:g_trHist) for(auto& b:q.second){ std::snprintf(n,sizeof n,"\t%lld\t%.10g\t%.10g\t%.10g\t%.10g\n",b.t,b.o,b.h,b.l,b.c); f<<q.first<<n; } } std::error_code ec; fs::rename(tmp,p,ec); }
+// The replay runs on its own thread with copies of the data, so the window never stalls. One symbol at a time.
+struct TrCalJob{ std::string sym; TrCfg cfg; std::vector<std::pair<int,std::vector<TrBar>>> tfs; std::vector<TrExitRules> rules; std::map<std::string,TrCal> out; };
+static std::mutex g_trCalMu; static std::shared_ptr<TrCalJob> g_trCalResult; static std::atomic<bool> g_trCalBusy{false};
+static void TrCalWork(std::shared_ptr<TrCalJob> j){
+    for(size_t k=0;k<j->tfs.size();k++){ TrCal rg[4]; TrCalReplay(j->tfs[k].second,j->cfg,rg,j->rules[k]); std::string base=j->sym+"|"+std::to_string(j->tfs[k].first)+"|"; for(int r=0;r<4;r++){ j->out[base+std::to_string(r)]=rg[r]; TrCalAdd(j->out[base+"*"],rg[r]); TrCalAdd(j->out[j->sym+"|*|*"],rg[r]); } }
+    { std::lock_guard<std::mutex> lk(g_trCalMu); g_trCalResult=j; } g_trCalBusy=false; }
+// Every 5 s until all symbols are measured, then once a minute.
 static void TrCalibTick(){
-    static ULONGLONG at=0; static size_t rot=0; ULONGLONG now=GetTickCount64(); if(!g_tc.math||!g_trConn||now<at) return; std::vector<std::string> tg=TrTargets(); if(tg.empty()) return;
-    at=now+(g_trCalDone.size()>=tg.size()?60000ull:5000ull); std::string sym=tg[rot++%tg.size()]; TrCfg c=TrCfgFor(sym); std::map<std::string,TrCal> fresh; int bars=0;
-    TrWithSym(sym,[&]{ for(int k=0;k<kTrTfN;k++){ if(!((g_tc.tfMask>>k)&1)) continue; auto it=g_ts.tf.find(kTrTfs[k].min); if(it==g_ts.tf.end()||it->second.size()<82) continue; bars+=(int)it->second.size();
-        TrCal rg[4]; TrCalReplay(it->second,c,rg); std::string base=sym+"|"+std::to_string(kTrTfs[k].min)+"|"; for(int r=0;r<4;r++){ fresh[base+std::to_string(r)]=rg[r]; TrCalAdd(fresh[base+"*"],rg[r]); TrCalAdd(fresh[sym+"|*|*"],rg[r]); } } });
-    if(!bars) return; for(auto i=g_trCal.begin();i!=g_trCal.end();){ if(i->first.rfind(sym+"|",0)==0) i=g_trCal.erase(i); else ++i; } for(auto& q:fresh) g_trCal[q.first]=q.second; g_trCalDone.insert(sym); }
+    static ULONGLONG at=0, savedAt=0; static size_t rot=0; static bool loaded=false; ULONGLONG now=GetTickCount64();
+    std::shared_ptr<TrCalJob> done; { std::lock_guard<std::mutex> lk(g_trCalMu); done.swap(g_trCalResult); }
+    if(done){ for(auto i=g_trCal.begin();i!=g_trCal.end();){ if(i->first.rfind(done->sym+"|",0)==0) i=g_trCal.erase(i); else ++i; } for(auto& q:done->out) g_trCal[q.first]=q.second; g_trCalDone.insert(done->sym); }
+    if(!g_tc.math||!g_trConn||g_trCalBusy||now<at) return; std::vector<std::string> tg=TrTargets(); if(tg.empty()) return;
+    if(!loaded){ loaded=true; TrHistLoad(); savedAt=now; }
+    at=now+(g_trCalDone.size()>=tg.size()?60000ull:5000ull); std::string sym=tg[rot++%tg.size()]; auto job=std::make_shared<TrCalJob>(); job->sym=sym; job->cfg=TrCfgFor(sym);
+    TrWithSym(sym,[&]{ for(int k=0;k<kTrTfN;k++){ if(!((g_tc.tfMask>>k)&1)) continue; int key=kTrTfs[k].min; auto it=g_ts.tf.find(key); if(it==g_ts.tf.end()||it->second.empty()) continue;
+        std::vector<TrBar>& h=g_trHist[TrHistKey(sym,key)]; TrHistMerge(h,it->second,1500); if(h.size()<82) continue;
+        TrExitRules x; x.spread=g_ts.spread*g_ts.sp.point; x.tfSec=TrTfSec(key); x.holdSecs=g_trHold?TrHoldSecsOf(key):0; x.stepR=TrStepROf(key); x.trail=g_trTrail; job->tfs.push_back({key,h}); job->rules.push_back(x); } });
+    if(now-savedAt>600000ull){ savedAt=now; TrHistSave(); }
+    if(job->tfs.empty()) return; g_trCalBusy=true; std::thread(TrCalWork,job).detach(); }
 // Empty = allowed (the reason text then carries the numbers). Runs with the symbol's data loaded in g_ts.
 static std::string TrMathGate(const std::string& sym,int tf,const std::vector<TrBar>& b,TrSignal& sg){
     const int reg=TrRegime(b); std::string keys[3]={sym+"|"+std::to_string(tf)+"|"+std::to_string(reg),sym+"|"+std::to_string(tf)+"|*",sym+"|*|*"}; const TrCal* c=nullptr; int used=0;
     for(int i=0;i<3;i++){ auto it=g_trCal.find(keys[i]); if(it!=g_trCal.end()&&it->second.n>=20){ c=&it->second; used=i; break; } }
     std::string head=sym+" "+TrTfShort(tf)+" "+TrRegimeName(reg)+": "; if(!c){ g_trMathLast=head+"not enough past signals to judge (20 needed), the gate stays open"; return std::string(); }
-    double cost=(sg.slDist>0)?g_ts.spread*g_ts.sp.point/sg.slDist:0.0, ev=TrExpect(*c)-cost;
+    double ev=TrExpect(*c);   // the replay already paid the spread and used the same holding and trailing rules
     char m[200]; std::snprintf(m,sizeof m,"expected %+.2fR after spread (%d past signals%s, won %d%%, at least %d%% likely)",ev,c->n,used==0?"":used==1?" of any regime":" of all timeframes",(int)(100.0*c->w/c->n+0.5),(int)(100.0*TrWilsonLow(c->w,c->n)+0.5));
     g_trMathLast=head+m; if(ev<=0) return std::string(m); sg.ev=ev; sg.why+="  ["+std::string(m)+"]"; return std::string(); }
-static std::string TrMathText(){ if(!g_tc.math) return std::string("Math layer: off\n"); std::string t="Math layer: regime weighting and expected-value gate on, "+std::to_string(g_trCalDone.size())+" symbol(s) measured"; if(!g_trMathLast.empty()) t+="\n   last check: "+g_trMathLast; return t+"\n"; }
+static std::string TrMathText(){ if(!g_tc.math) return std::string("Math layer: off\n"); std::string t="Math layer: regime weighting and expected-value gate on, "+std::to_string(g_trCalDone.size())+" symbol(s) measured (replay includes spread, holding time and step trailing)"; if(!g_trMathLast.empty()) t+="\n   last check: "+g_trMathLast; return t+"\n"; }
 static void TrDecideSymbol(bool isChart){
     for(int k=0;k<kTrTfN;k++){ int tm=kTrTfs[k].min; std::string lk=g_ts.symbol+"|"+std::to_string(tm); bool on=((g_tc.tfMask>>k)&1)!=0; auto it=g_ts.tf.find(tm);
         if(it==g_ts.tf.end()||it->second.empty()){ if(on&&isChart) g_trTfWhy[tm]="waiting for MetaTrader 5 to send these candles"; continue; }

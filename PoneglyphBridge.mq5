@@ -4,7 +4,7 @@
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "1.50"
+#property version   "1.60"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -16,6 +16,7 @@ input bool   InpRequireSL       = false;      // true = refuse any order that ha
 input int    InpBars            = 300;        // price bars sent to Poneglyph for each timeframe
 input bool   InpSendNews        = true;       // send the MetaTrader economic calendar to Poneglyph
 input string InpFolder          = "Poneglyph";// folder inside MT5's Common\Files
+input bool   InpStyleCharts     = true;       // give every chart the bot trades on the chart look Poneglyph installed (VenomXTrading template)
 
 CTrade   g_trade;
 long     g_lastCmd   = 0;
@@ -30,6 +31,9 @@ int      g_maxOpen   = 0;
 double   g_dayLoss   = 0.0;
 bool     g_allowReal = false;
 bool     g_hold = true;
+bool     g_trail = true;
+string   g_trlText = "";      // one TRL line per open bot trade for Poneglyph: state, age, holding time, seconds to the next trailing check, note
+string SurgeLines();
 double   g_token = 0.0;
 
 // ---- candles shorter than a minute are built from ticks (MetaTrader 5 has no built-in 10, 15 or 30 second charts)
@@ -54,8 +58,9 @@ void LoadLimits()
    if(GlobalVariableCheck("PGB_MAXLOT"))  g_maxLot  = GlobalVariableGet("PGB_MAXLOT");
    if(GlobalVariableCheck("PGB_MAXOPEN")) g_maxOpen = (int)GlobalVariableGet("PGB_MAXOPEN");
    if(GlobalVariableCheck("PGB_DAYLOSS")) g_dayLoss = GlobalVariableGet("PGB_DAYLOSS");
-   g_hold = true;
+   g_hold = true; g_trail = true;
    if(GlobalVariableCheck("PGB_HOLD"))    g_hold = GlobalVariableGet("PGB_HOLD") > 0.5;
+   if(GlobalVariableCheck("PGB_TRAIL"))   g_trail = GlobalVariableGet("PGB_TRAIL") > 0.5;
 }
 
 void PushSec(SecBar &arr[], const long barT, const double price)
@@ -362,7 +367,7 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
-   s += "EAVER=1.50\n";
+   s += "EAVER=1.60\n";
    string syms = "";
    int ns = SymbolsTotal(true);
    for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
@@ -385,11 +390,16 @@ void WriteState()
       if(t == 0) continue;
       string c = PositionGetString(POSITION_COMMENT);
       StringReplace(c, "|", "-");
+      int pd = (int)SymbolInfoInteger(PositionGetString(POSITION_SYMBOL), SYMBOL_DIGITS);
       s += "POS|" + (string)t + "|" + (string)PositionGetInteger(POSITION_TYPE) + "|" + D(PositionGetDouble(POSITION_VOLUME), 2) + "|" +
-           D(PositionGetDouble(POSITION_PRICE_OPEN), _Digits) + "|" + D(PositionGetDouble(POSITION_SL), _Digits) + "|" + D(PositionGetDouble(POSITION_TP), _Digits) + "|" +
+           D(PositionGetDouble(POSITION_PRICE_OPEN), pd) + "|" + D(PositionGetDouble(POSITION_SL), pd) + "|" + D(PositionGetDouble(POSITION_TP), pd) + "|" +
            D(PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP), 2) + "|" + (string)PositionGetInteger(POSITION_MAGIC) + "|" +
            PositionGetString(POSITION_SYMBOL) + "|" + c + "\n";
    }
+   s += g_trlText;
+   s += SurgeLines();
+   s += "HOLDRULE=" + (g_hold ? "1" : "0") + "\n";
+   s += "TRAILRULE=" + (g_trail ? "1" : "0") + "\n";
    for(int i = 0; i < ArraySize(g_closed); i++) s += g_closed[i] + "\n";
    ENUM_TIMEFRAMES tfs[7] = { PERIOD_M1, PERIOD_M3, PERIOD_M5, PERIOD_M15, PERIOD_H1, PERIOD_H4, PERIOD_D1 };
    int tfMin[7] = { 1, 3, 5, 15, 60, 240, 1440 };
@@ -506,6 +516,7 @@ void PollCommands()
          if(v3 >= 0.0){ g_dayLoss = v3; GlobalVariableSet("PGB_DAYLOSS", v3); }
          if(v4 >= 0.0) g_allowReal = (v4 > 0.5) || InpAllowReal;
          if(cnt >= 7){ double v5 = StringToDouble(p[6]); if(v5 >= 0.0){ g_hold = (v5 > 0.5); GlobalVariableSet("PGB_HOLD", v5); } }
+         if(cnt >= 8){ double v6 = StringToDouble(p[7]); if(v6 >= 0.0){ g_trail = (v6 > 0.5); GlobalVariableSet("PGB_TRAIL", v6); } }
          res = "OK|limits updated";
       }
       string parts[];
@@ -596,37 +607,68 @@ double RiskOf(const ulong t, const bool buy, const double open, const double sl,
 
 // Automatic Smart Trailing Stop: the stop loss only ever moves toward the price, never away. The gap behind the price is 0.8 x risk at first,
 // 0.6 x risk once the trade is one risk in profit and 0.4 x risk after two, and never closer than the broker allows. The take profit stays.
-void SmartTrail(const ulong t, const string sym, const bool buy, const double open, const double sl, const double tp, const double risk)
+// Returns "" when there is nothing to do, "MOVED" when the stop loss was moved, or the broker's reason when the move was refused.
+string SmartTrail(const ulong t, const string sym, const bool buy, const double open, const double sl, const double tp, const double risk)
 {
    double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
    int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
    double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
    double price = buy ? bid : ask;
    double d = buy ? price - open : open - price;
-   if(d <= 0.0 || risk <= 0.0) return;
+   if(d <= 0.0 || risk <= 0.0) return "";
    double gap = (d < risk) ? 0.8 * risk : ((d < 2.0 * risk) ? 0.6 * risk : 0.4 * risk);
    double minDist = MathMax((double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL) * pt, ask - bid) * 1.2;
    if(gap < minDist) gap = minDist;
    double cand = NormalizeDouble(buy ? price - gap : price + gap, dg);
    if(buy)
    {
-      if(sl > 0.0 && cand <= sl + 0.05 * risk) return;
-      if(cand >= price - minDist) return;
+      if(sl > 0.0 && cand <= sl + 0.05 * risk) return "";
+      if(cand >= price - minDist) return "";
    }
    else
    {
-      if(sl > 0.0 && cand >= sl - 0.05 * risk) return;
-      if(cand <= price + minDist) return;
+      if(sl > 0.0 && cand >= sl - 0.05 * risk) return "";
+      if(cand <= price + minDist) return "";
    }
-   if(g_trade.PositionModify(t, cand, tp)) Print("PoneglyphBridge: smart trailing stop moved the stop loss of trade ", t, " to ", DoubleToString(cand, dg), ".");
+   if(g_trade.PositionModify(t, cand, tp)){ Print("PoneglyphBridge: smart trailing stop moved the stop loss of trade ", t, " to ", DoubleToString(cand, dg), "."); return "MOVED"; }
+   uint rc = g_trade.ResultRetcode();
+   if(rc == TRADE_RETCODE_NO_CHANGES) return "";
+   return "the broker refused the new stop (" + (string)rc + " " + g_trade.ResultRetcodeDescription() + ")";
 }
 
-// Fast candle sizes (5 s to 3 min): the trade is held for its holding time with the stop loss and take profit in place. Once the time is up
-// and the trade is in profit the smart trailing stop starts; if it is not in profit yet it keeps holding until it hits the stop loss or turns profitable.
-// Higher candle sizes (5 min to 1 day): the smart trailing stop runs every 2 minutes from the start of the trade.
+string g_nT[];                // last refusal text per trade, so it is reported once and shown next to the trade
+string g_nM[];
+uint   g_lastMgr = 0;
+
+string NoteGet(const ulong t)
+{
+   string k = (string)t;
+   for(int i = 0; i < ArraySize(g_nT); i++) if(g_nT[i] == k) return g_nM[i];
+   return "";
+}
+
+void NoteSet(const ulong t, const string m)
+{
+   string k = (string)t;
+   for(int i = 0; i < ArraySize(g_nT); i++) if(g_nT[i] == k){ g_nM[i] = m; return; }
+   if(m == "") return;
+   int n = ArraySize(g_nT);
+   if(n > 80){ ArrayResize(g_nT, 0); ArrayResize(g_nM, 0); n = 0; }
+   ArrayResize(g_nT, n + 1); ArrayResize(g_nM, n + 1);
+   g_nT[n] = k; g_nM[n] = m;
+}
+
+// Holding time rule and smart trailing stop are two separate switches (both on by default).
+// Fast candle sizes (5 s to 3 min): holding rule on = the stop loss and take profit stay and trailing waits for the holding time; once it is over and the
+// trade is in profit the smart trailing stop follows the price on every tick; not in profit yet = keep holding until the stop loss, or until it turns profitable.
+// Holding rule off = trailing starts the moment the trade is in profit. Higher candle sizes (5 min to 1 day): trailing is checked every 2 minutes while in profit.
+// Runs on every tick of the chart symbol and every second for all other symbols.
 void ManageHold()
 {
-   if(!g_hold) return;
+   uint nowMs = GetTickCount();
+   if(nowMs - g_lastMgr < 200) return;
+   g_lastMgr = nowMs;
+   string txt = "";
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong t = PositionGetTicket(i);
@@ -636,32 +678,80 @@ void ManageHold()
       int last = -1;
       int d = StringFind(cm, "-", 0);
       while(d >= 0){ last = d; d = StringFind(cm, "-", d + 1); }
-      if(last < 0) continue;
-      int key = (int)StringToInteger(StringSubstr(cm, last + 1));
+      int key = (last < 0) ? 0 : (int)StringToInteger(StringSubstr(cm, last + 1));
       int hold = HoldSecs(key);
-      if(hold <= 0) continue;
       string sym = PositionGetString(POSITION_SYMBOL);
       bool buy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
       double open = PositionGetDouble(POSITION_PRICE_OPEN), sl = PositionGetDouble(POSITION_SL), tp = PositionGetDouble(POSITION_TP);
       double risk = RiskOf(t, buy, open, sl, tp);
-      if(risk <= 0.0) continue;
       double profit = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+      long age = (long)(TimeCurrent() - (datetime)PositionGetInteger(POSITION_TIME));
+      if(age < 0) age = 0;
       bool higher = (key == 5 || key == 15 || key == 60 || key == 240 || key == 1440);
-      if(higher)
+      string state = "";
+      long nextS = 0;
+      string res = "";
+      if(hold <= 0) state = "NOTF";
+      else if(!g_trail) state = "OFF";
+      else if(risk <= 0.0) state = "NOSTOP";
+      else if(higher)
       {
          string gt = "PGB_T_" + (string)t;
          double lastT = GlobalVariableCheck(gt) ? GlobalVariableGet(gt) : 0.0;
-         if((double)TimeCurrent() - lastT < 120.0) continue;
-         GlobalVariableSet(gt, (double)TimeCurrent());
-         if(profit > 0.0) SmartTrail(t, sym, buy, open, sl, tp, risk);
+         long since = (long)((double)TimeCurrent() - lastT);
+         if(profit <= 0.0) state = "WAITPROFIT";
+         else if(since < 120){ state = "EVERY2MIN"; nextS = 120 - since; }
+         else
+         {
+            GlobalVariableSet(gt, (double)TimeCurrent());
+            res = SmartTrail(t, sym, buy, open, sl, tp, risk);
+            state = "EVERY2MIN"; nextS = 120;
+         }
       }
       else
       {
-         long age = (long)(TimeCurrent() - (datetime)PositionGetInteger(POSITION_TIME));
-         if(age < hold || profit <= 0.0) continue;
-         SmartTrail(t, sym, buy, open, sl, tp, risk);
+         if(g_hold && age < hold){ state = "HOLD"; nextS = hold - age; }
+         else if(profit <= 0.0) state = "WAITPROFIT";
+         else { state = "TRAIL"; res = SmartTrail(t, sym, buy, open, sl, tp, risk); }
       }
+      if(res == "MOVED") NoteSet(t, "");
+      else if(res != ""){ if(NoteGet(t) != res) Print("PoneglyphBridge: trailing stop of trade ", t, ": ", res); NoteSet(t, res); }
+      string note = NoteGet(t);
+      StringReplace(note, "|", "-");
+      txt += "TRL|" + (string)t + "|" + state + "|" + (string)age + "|" + (string)hold + "|" + (string)nextS + "|" + (res == "MOVED" ? "moved" : note) + "\n";
    }
+   g_trlText = txt;
+}
+
+// ---- volume surge: tick volume of the last minute against the 20 minutes before it, and whether the price moved one way for three minutes
+string SurgeLine(const string sym)
+{
+   long v[];
+   double c[];
+   if(CopyTickVolume(sym, PERIOD_M1, 0, 23, v) < 23) return "";
+   if(CopyClose(sym, PERIOD_M1, 0, 6, c) < 6) return "";
+   double avg = 0.0;
+   for(int i = 1; i <= 20; i++) avg += (double)v[i];
+   avg /= 20.0;
+   if(avg <= 0.0) return "";
+   double cur = (double)v[22];
+   datetime t0 = (datetime)SeriesInfoInteger(sym, PERIOD_M1, SERIES_LASTBAR_DATE);
+   long el = (long)(TimeCurrent() - t0);
+   if(el >= 15) cur = cur * 60.0 / (double)el;
+   double top = MathMax((double)v[21], cur);
+   double ratio = top / avg;
+   int dir = 0;
+   if(c[5] > c[4] && c[4] > c[3] && c[3] > c[2]) dir = 1;
+   else if(c[5] < c[4] && c[4] < c[3] && c[3] < c[2]) dir = -1;
+   int active = (ratio >= 3.0 && dir != 0) ? 1 : 0;
+   return "SURGE|" + sym + "|" + DoubleToString(ratio, 2) + "|" + (string)dir + "|" + (string)active + "\n";
+}
+
+string SurgeLines()
+{
+   string s = SurgeLine(_Symbol);
+   for(int q = 0; q < ArraySize(g_ext); q++) if(g_ext[q] != NULL) s += SurgeLine(g_ext[q].name);
+   return s;
 }
 
 int OnInit()
@@ -680,7 +770,7 @@ int OnInit()
    g_token = (double)MathRand() * 32768.0 + (double)MathRand() + 1.0;
    GlobalVariableSet("PGB_OWNER", g_token);
    EventSetTimer(1);
-   Print("PoneglyphBridge 1.50 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+   Print("PoneglyphBridge 1.60 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 
@@ -688,6 +778,72 @@ void OnDeinit(const int reason)
 {
    EventKillTimer();
    FreeExt();
+}
+
+// ---- chart look: the template Poneglyph installed is applied once to every chart that shows a symbol the bot trades (also charts opened later)
+string   g_tplDone   = "";
+bool     g_ownStyled = false;
+datetime g_lastStyle = 0;
+
+bool IsTradedSym(const string s)
+{
+   if(s == _Symbol) return true;
+   for(int q = 0; q < ArraySize(g_ext); q++) if(g_ext[q] != NULL && g_ext[q].name == s) return true;
+   return false;
+}
+
+// The chart this bridge runs on is styled property by property: applying a template here could unload the bridge itself.
+void StyleOwnChart()
+{
+   long c = ChartID();
+   ChartSetInteger(c, CHART_MODE, CHART_CANDLES);
+   ChartSetInteger(c, CHART_COLOR_BACKGROUND, 0);
+   ChartSetInteger(c, CHART_COLOR_FOREGROUND, 16777215);
+   ChartSetInteger(c, CHART_COLOR_GRID, 12632256);
+   ChartSetInteger(c, CHART_COLOR_VOLUME, 16776960);
+   ChartSetInteger(c, CHART_COLOR_CHART_UP, 3329330);
+   ChartSetInteger(c, CHART_COLOR_CHART_DOWN, 255);
+   ChartSetInteger(c, CHART_COLOR_CHART_LINE, 16777215);
+   ChartSetInteger(c, CHART_COLOR_CANDLE_BULL, 3329330);
+   ChartSetInteger(c, CHART_COLOR_CANDLE_BEAR, 255);
+   ChartSetInteger(c, CHART_COLOR_BID, 65535);
+   ChartSetInteger(c, CHART_COLOR_ASK, 65535);
+   ChartSetInteger(c, CHART_COLOR_LAST, 65535);
+   ChartSetInteger(c, CHART_COLOR_STOP_LEVEL, 17919);
+   ChartSetInteger(c, CHART_SHOW_GRID, false);
+   ChartSetInteger(c, CHART_SHOW_BID_LINE, true);
+   ChartSetInteger(c, CHART_SHOW_ASK_LINE, true);
+   ChartSetInteger(c, CHART_SHOW_LAST_LINE, false);
+   ChartSetInteger(c, CHART_SHOW_TRADE_LEVELS, true);
+   ChartSetInteger(c, CHART_SHIFT, true);
+   bool have = false;
+   int n = ChartIndicatorsTotal(c, 0);
+   for(int i = 0; i < n; i++) if(StringFind(ChartIndicatorName(c, 0, i), "AMA") >= 0) have = true;
+   if(!have)
+   {
+      int h = iAMA(_Symbol, _Period, 10, 2, 30, 0, PRICE_CLOSE);
+      if(h != INVALID_HANDLE) ChartIndicatorAdd(c, 0, h);
+   }
+   ChartRedraw(c);
+}
+
+void StyleCharts()
+{
+   if(!InpStyleCharts) return;
+   datetime now = TimeLocal();
+   if(now - g_lastStyle < 5) return;
+   g_lastStyle = now;
+   if(!g_ownStyled){ g_ownStyled = true; StyleOwnChart(); }
+   long own = ChartID();
+   for(long c = ChartFirst(); c >= 0; c = ChartNext(c))
+   {
+      if(c == own) continue;
+      string key = ";" + (string)c + ";";
+      if(StringFind(g_tplDone, key) >= 0) continue;
+      if(!IsTradedSym(ChartSymbol(c))) continue;
+      g_tplDone += key;
+      if(!ChartApplyTemplate(c, "VenomXTrading.tpl")) Print("PoneglyphBridge: the chart template could not be applied to ", ChartSymbol(c), " (error ", GetLastError(), ")");
+   }
 }
 
 void OnTimer()
@@ -703,6 +859,7 @@ void OnTimer()
    CheckDay();
    ManageHold();
    PollCommands();
+   StyleCharts();
    WriteState();
 }
 
@@ -710,4 +867,5 @@ void OnTick()
 {
    AddPrice((long)TimeCurrent(), SymbolInfoDouble(_Symbol, SYMBOL_BID));
    CheckDay();
+   ManageHold();
 }

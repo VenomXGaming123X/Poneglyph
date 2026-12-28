@@ -4757,7 +4757,7 @@ static bool TrTryOpen(const TrSignal& sg,int tfMin){
     if(why.empty()&&g_trQual){ std::vector<std::pair<std::string,int>> op; for(auto& ps:g_ts.pos) if(ps.magic==kTrMagic) op.push_back({ps.symbol,ps.type==0?1:-1}); why=TrExposureWhy(op,g_ts.symbol,sg.dir); }
     if(!why.empty()){ g_trWhy=tfn+": a "+dn+" setup was skipped: "+why; TrLog(g_trWhy); return false; }
     double rr=0, lots=TrLot(g_ts.equity,g_tc,g_ts.sp,sg.slDist,rr); if(lots<=0){ g_trWhy=tfn+": a "+dn+" setup was skipped: the smallest lot would risk too much"; TrLog(g_trWhy); return false; }
-    if(g_tc.math&&g_tc.lotFixed<=0){ std::string dw; double fac=TrDefensive(g_tg,sg.ev,dw); double small=TrScaleLot(lots,fac,g_ts.sp,g_tc.minLot); if(small<lots){ rr*=small/lots; lots=small; TrLog("Smaller size ("+TrFmt(lots,2)+" lot) because "+dw+"."); } }
+    if(g_tc.math&&g_tc.lotFixed<=0){ std::string dw; double fac=TrDefensive(g_tg,sg.ev,dw); double trimmedLot=TrScaleLot(lots,fac,g_ts.sp,g_tc.minLot); if(trimmedLot<lots){ rr*=trimmedLot/lots; lots=trimmedLot; TrLog("Smaller size ("+TrFmt(lots,2)+" lot) because "+dw+"."); } }
     double entry=sg.dir>0?g_ts.ask:g_ts.bid; double sl=sg.slDist>0?entry-sg.dir*sg.slDist:0.0, tp=sg.tpDist>0?entry+sg.dir*sg.tpDist:0.0;
     std::string code=sg.code; { auto cv=TrSplit(code,'-'); if(cv.size()>=3){ int fixed=6+(int)cv[0].size()+(int)cv[2].size()+(int)std::to_string(tfMin).size(); int room=std::max(1,31-fixed); if((int)cv[1].size()>room) cv[1].resize((size_t)room); code=cv[0]+"-"+cv[1]+"-"+cv[2]; } }
     TrSendLine(TrCmdOpen(TrNewId(),sg.dir,lots,sl,tp,"PG-"+code+"-"+std::to_string(tfMin),g_ts.symbol)); g_tg.tradesToday++;

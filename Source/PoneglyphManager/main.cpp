@@ -2253,7 +2253,9 @@ static bool g_dwmRound=false;   // true when Windows 11 draws the rounded window
 static void FocusRing(HDC dc,RECT r){ InflateRect(&r,-S(2),-S(2)); if(!aa::Outline(dc,r,T().accent,S(6),std::max(1.5f,(float)S(2)*0.8f))){ InflateRect(&r,-S(1),-S(1)); DrawFocusRect(dc,&r); } }
 static void RoundPanel(HDC dc,RECT r,COLORREF top,COLORREF bot,COLORREF border,int rad=0){
     if(!rad) rad=S(10);
-    if(aa::Rounded(dc,r,top,bot,border,rad)) return;   // smooth edges; plain GDI below is the fallback
+    const int hh=r.bottom-r.top; const bool glass=hh>=S(20);
+    if(glass){ if(rad>=S(6)) rad=std::max(rad,std::min(S(18),hh)); if(top==bot){ top=Mix(top,RGB(255,255,255),0.09); bot=Mix(bot,RGB(0,0,0),0.12); } }
+    if(aa::Rounded(dc,r,top,bot,border,rad)){ if(glass&&r.right-r.left>rad+S(4)){ RECT hl={r.left+rad/2,r.top+1,r.right-rad/2,r.top+2}; Fill(dc,hl,Mix(top,RGB(255,255,255),0.16)); } return; }   // smooth edges; plain GDI below is the fallback
     HRGN rg=CreateRoundRectRgn(r.left,r.top,r.right+1,r.bottom+1,rad,rad);
     SelectClipRgn(dc,rg);
     if(top==bot) Fill(dc,r,top); else VGrad(dc,r,top,bot);
@@ -2263,12 +2265,12 @@ static void RoundPanel(HDC dc,RECT r,COLORREF top,COLORREF bot,COLORREF border,i
 // Action button: dark rounded face with a visible border. primary = accent fill; outline = accent border (key buttons and hover).
 static void Chrome(HDC dc,RECT r,bool pressed,bool selected,bool disabled,bool primary=false,bool outline=false,float hv=-1.0f){
     bool hi=selected||primary; float h=hv>=0.0f?hv:(outline?1.0f:0.0f);
-    COLORREF base=hi?T().accent:Mix(T().panelLo,T().panelHi,h*0.35);   // hover = a lighter surface step
+    COLORREF base=hi?T().accent:Mix(Mix(T().panelLo,T().panelHi,0.25+h*0.45),T().accent,h*0.10);   // hover = a lighter surface step
     COLORREF top=Mix(base,RGB(255,255,255),hi?0.05:0.0);
     if(pressed) top=Mix(base,RGB(0,0,0),0.14);
     if(disabled) top=Mix(top,T().bg,0.65);
-    COLORREF brd=hi?Mix(T().accent,RGB(255,255,255),0.20):Mix(Mix(T().border,T().panelHi,0.35),T().accent,h);
-    RoundPanel(dc,r,top,top,brd,S(6));
+    COLORREF brd=hi?Mix(T().accent,RGB(255,255,255),0.20):Mix(Mix(T().border,T().accent,0.22),T().accent,h);
+    RoundPanel(dc,r,top,top,brd,S(10));
 }
 // Windows 11: rounded window corners + a soft border in the theme's own border/frame blend. Windows 10 ignores this and keeps the square window.
 static void ApplyWindowShape(){
@@ -2351,7 +2353,7 @@ static void DrawHero(DRAWITEMSTRUCT* d){
 static int g_homeTotal=0;
 static void PillDraw(HDC dc,int x,int y,const std::wstring& t,COLORREF c){
     SelectObject(dc,g_fSmall); SIZE sz{}; GetTextExtentPoint32W(dc,t.c_str(),(int)t.size(),&sz); RECT r={x,y,x+sz.cx+S(20),y+sz.cy+S(4)};
-    HPEN p=CreatePen(PS_SOLID,1,c); HGDIOBJ op=SelectObject(dc,p),ob=SelectObject(dc,GetStockObject(NULL_BRUSH)); RoundRect(dc,r.left,r.top,r.right,r.bottom,r.bottom-r.top,r.bottom-r.top); SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(p);
+    HPEN p=CreatePen(PS_SOLID,1,c); HGDIOBJ op=SelectObject(dc,p),ob=SelectObject(dc,GetStockObject(NULL_BRUSH)); if(!aa::Outline(dc,r,c,r.bottom-r.top,1.0f)) RoundRect(dc,r.left,r.top,r.right,r.bottom,r.bottom-r.top,r.bottom-r.top); SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(p);
     SetTextColor(dc,c); DrawTextW(dc,t.c_str(),-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
 }
 static int TextH(HDC dc,const std::wstring& t,int w,HFONT f){ RECT q={0,0,std::max(10,w),0}; SelectObject(dc,f); DrawTextW(dc,t.c_str(),-1,&q,DT_CALCRECT|DT_WORDBREAK); return (int)(q.bottom-q.top); }
@@ -2760,7 +2762,7 @@ static void DrawOwnerBase(DRAWITEMSTRUCT* d){
     if(id>=H_SEC1&&id<=H_SEC4){ Fill(dc,r,T().bg); SelectObject(dc,g_fBold); SetTextColor(dc,T().accent); RECT htr=r; htr.left+=S(2); DrawTextW(dc,txt,-1,&htr,DT_LEFT|DT_VCENTER|DT_SINGLELINE); SIZE sz{}; GetTextExtentPoint32W(dc,txt,(int)wcslen(txt),&sz);
         HPEN lp=CreatePen(PS_SOLID,1,T().border); HGDIOBJ op2=SelectObject(dc,lp); int ly=(r.top+r.bottom)/2; MoveToEx(dc,r.left+S(2)+sz.cx+S(12),ly,nullptr); LineTo(dc,r.right-S(2),ly); SelectObject(dc,op2); DeleteObject(lp); return; }
     if(tog){ Fill(dc,r,T().bg); RECT bx={r.left+S(4),r.top+(r.bottom-r.top-S(22))/2,r.left+S(42),0}; bx.bottom=bx.top+S(22); bool on=g_toggle[id];
-        HBRUSH bg=CreateSolidBrush(on?T().accent:T().sidebar); HPEN pen=CreatePen(PS_SOLID,1,on?T().accent:(hot?T().accent:T().border)); HGDIOBJ op=SelectObject(dc,pen),ob=SelectObject(dc,bg); RoundRect(dc,bx.left,bx.top,bx.right,bx.bottom,S(22),S(22)); SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(pen); DeleteObject(bg);
+        HBRUSH bg=CreateSolidBrush(on?T().accent:T().sidebar); HPEN pen=CreatePen(PS_SOLID,1,on?T().accent:(hot?T().accent:T().border)); HGDIOBJ op=SelectObject(dc,pen),ob=SelectObject(dc,bg); RoundPanel(dc,bx,on?T().accent:T().sidebar,on?T().accent:T().sidebar,on?T().accent:(hot?T().accent:T().border),S(22)); SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(pen); DeleteObject(bg);
         int kn=S(16), kx=on?bx.right-kn-S(3):bx.left+S(3); HBRUSH kb=CreateSolidBrush(on?T().accentText:T().dim); HPEN kp=CreatePen(PS_NULL,0,0); op=SelectObject(dc,kp); ob=SelectObject(dc,kb); Ellipse(dc,kx,bx.top+S(3),kx+kn,bx.top+S(3)+kn); SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(kb); DeleteObject(kp);
         RECT tr=r; tr.left=bx.right+S(12); SelectObject(dc,g_fBody); SetTextColor(dc,hot?T().accent:T().text); DrawTextW(dc,txt,-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE); if(d->itemState&ODS_FOCUS) FocusRing(dc,r); return; }
     if(nav){
@@ -3133,6 +3135,7 @@ static void PaintMain(HDC dc,RECT rc){
     FillRect(dc,&rc,g_brBg); int tb=TB(), sw=S(216), tabBar=S(62);
     RECT side={0,tb,sw,rc.bottom}; Fill(dc,side,T().sidebar);
         RECT tabs={sw,tb,rc.right,tb+tabBar}; Fill(dc,tabs,Mix(T().sidebar,T().panelLo,0.5)); HPEN fp=CreatePen(PS_SOLID,1,Mix(T().border,T().panelHi,0.25)); HGDIOBJ op=SelectObject(dc,fp); MoveToEx(dc,sw,tb+tabBar,nullptr); LineTo(dc,rc.right,tb+tabBar); SelectObject(dc,op); DeleteObject(fp);
+        { RECT g1={sw,tb+tabBar-1,sw+(rc.right-sw)/3,tb+tabBar+1}; Fill(dc,g1,T().accent); }
     HPEN p2=CreatePen(PS_SOLID,1,Mix(T().border,T().panelHi,0.25)); op=SelectObject(dc,p2); MoveToEx(dc,sw,tb,nullptr); LineTo(dc,sw,rc.bottom); SelectObject(dc,op); DeleteObject(p2);
     SetBkMode(dc,TRANSPARENT); SelectObject(dc,g_fTitle); SetTextColor(dc,T().text); bool hasLogo=DrawSidebarLogo(dc,S(12),tb+S(8),S(60)); int tx=hasLogo?S(74):S(20); RECT tr={tx,tb+S(10),sw,tb+S(46)};
     SelectObject(dc,(hasLogo&&g_fBrand)?g_fBrand:g_fTitle); { SIZE bsz{}; GetTextExtentPoint32W(dc,L"PONEGLYPH",9,&bsz); if(hasLogo&&g_fBrand&&bsz.cx>sw-tx-S(6)) SelectObject(dc,g_fTitle); }   /* Cinzel only beside the logo; plain title font if it would not fit */ DrawTextW(dc,L"PONEGLYPH",-1,&tr,DT_LEFT|DT_SINGLELINE|DT_VCENTER);
@@ -5615,7 +5618,7 @@ static void HudPaint(HDC dc,RECT rc){
         y+=S(24);
         // readings: four mini charts
         { bool ag[4]={false,false,false,false}; double bs[4]={0,0,0,0}; double pos=0.5; if(rd.ok){ pos=(rd.px-rd.lo)/std::max(1e-12,rd.hi-rd.lo); ag[0]=std::fabs(rd.trend)>0.3; bs[0]=std::min(1.0,std::fabs(rd.trend)/1.5); ag[1]=pos<0.2||pos>0.8; bs[1]=std::min(1.0,std::fabs(pos-0.5)*2.0); ag[2]=rd.rsi>55.0||rd.rsi<45.0; bs[2]=std::min(1.0,std::fabs(rd.rsi-50.0)/25.0); double ra=rd.atrAvg>1e-12?rd.atr/rd.atrAvg:1.0; ag[3]=ra>0.9; bs[3]=std::min(1.0,ra/1.5); }
-          int agree=0; for(int i=0;i<4;i++) if(ag[i]) agree++; RECT rl={X+S(6),y,X+cw/2,y+S(18)}; HudTxt(dc,"Readings  -  live market, all indicators",rl,kHMut,g_hudFS,DT_LEFT|DT_VCENTER|DT_SINGLELINE); RECT rr={X+cw/2,y,W0-X-S(6),y+S(18)}; HudTxt(dc,HudVoteText(tfm),rr,kHTxt,g_hudFB,DT_RIGHT|DT_VCENTER|DT_SINGLELINE); y+=S(22);
+          int agree=0; for(int i=0;i<4;i++) if(ag[i]) agree++; RECT rl={X+S(6),y,X+cw/2,y+S(18)}; HudTxt(dc,"Readings",rl,kHMut,g_hudFS,DT_LEFT|DT_VCENTER|DT_SINGLELINE); RECT rr={X+cw/2,y,W0-X-S(6),y+S(18)}; HudTxt(dc,HudVoteText(tfm),rr,kHTxt,g_hudFB,DT_RIGHT|DT_VCENTER|DT_SINGLELINE); y+=S(22);
           std::string names[4]={std::string("Trend - ")+HudTfName(tfm),"Levels","Momentum - RSI","Range - ATR"}; int tw=(cw-S(8))/2, th=S(60);
           for(int i=0;i<4;i++){ int cx=X+(i%2)*(tw+S(8)), cy=y+(i/2)*(th+S(8)); RECT r={cx,cy,cx+tw,cy+th}; HudBox(dc,r,ag[i]?kHSur:kHBg,ag[i]?Mix(kHBrd,kHGold,0.6):kHBrd,S(14)); RECT a={r.left+S(10),r.top+S(5),r.right-S(30),r.top+S(21)}; HudTxt(dc,names[i],a,ag[i]?kHTxt:kHMut,g_hudFS,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
             if(ag[i]){ int ccx=r.right-S(16), ccy=r.top+S(13); HudDot(dc,ccx,ccy,S(7),kHGold); HudLine(dc,ccx-S(3),ccy,ccx-S(1),ccy+S(3),kHBg,S(2)); HudLine(dc,ccx-S(1),ccy+S(3),ccx+S(4),ccy-S(3),kHBg,S(2)); }

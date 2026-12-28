@@ -4,7 +4,7 @@
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "1.90"
+#property version   "1.91"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -32,6 +32,7 @@ double   g_dayLoss   = 0.0;
 bool     g_allowReal = false;
 bool     g_hold = true;
 bool     g_trail = true;
+bool     g_run = true;       // let a trade that is in profit when its holding time ends keep running with a profit locked
 string   g_trlText = "";      // one TRL line per open bot trade for Poneglyph: state, age, holding time, seconds to the next trailing check, note
 string SurgeLines();
 double   g_token = 0.0;
@@ -58,7 +59,8 @@ void LoadLimits()
    if(GlobalVariableCheck("PGB_MAXLOT"))  g_maxLot  = GlobalVariableGet("PGB_MAXLOT");
    if(GlobalVariableCheck("PGB_MAXOPEN")) g_maxOpen = (int)GlobalVariableGet("PGB_MAXOPEN");
    if(GlobalVariableCheck("PGB_DAYLOSS")) g_dayLoss = GlobalVariableGet("PGB_DAYLOSS");
-   g_hold = true; g_trail = true;
+   g_hold = true; g_trail = true; g_run = true;
+   if(GlobalVariableCheck("PGB_LETRUN"))  g_run = GlobalVariableGet("PGB_LETRUN") > 0.5;
    if(GlobalVariableCheck("PGB_HOLD"))    g_hold = GlobalVariableGet("PGB_HOLD") > 0.5;
    if(GlobalVariableCheck("PGB_TRAIL"))   g_trail = GlobalVariableGet("PGB_TRAIL") > 0.5;
 }
@@ -367,7 +369,7 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
-   s += "EAVER=1.90\n";
+   s += "EAVER=1.91\n";
    string syms = "";
    int ns = SymbolsTotal(true);
    for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
@@ -400,6 +402,7 @@ void WriteState()
    s += SurgeLines();
    s += "HOLDRULE=" + (g_hold ? "1" : "0") + "\n";
    s += "TRAILRULE=" + (g_trail ? "1" : "0") + "\n";
+   s += "RUNRULE=" + (g_run ? "1" : "0") + "\n";
    for(int i = 0; i < ArraySize(g_closed); i++) s += g_closed[i] + "\n";
    ENUM_TIMEFRAMES tfs[7] = { PERIOD_M1, PERIOD_M3, PERIOD_M5, PERIOD_M15, PERIOD_H1, PERIOD_H4, PERIOD_D1 };
    int tfMin[7] = { 1, 3, 5, 15, 60, 240, 1440 };
@@ -532,6 +535,7 @@ void PollCommands()
          if(v4 >= 0.0) g_allowReal = (v4 > 0.5) || InpAllowReal;
          if(cnt >= 7){ double v5 = StringToDouble(p[6]); if(v5 >= 0.0){ g_hold = (v5 > 0.5); GlobalVariableSet("PGB_HOLD", v5); } }
          if(cnt >= 8){ double v6 = StringToDouble(p[7]); if(v6 >= 0.0){ g_trail = (v6 > 0.5); GlobalVariableSet("PGB_TRAIL", v6); } }
+         if(cnt >= 9){ double v7 = StringToDouble(p[8]); if(v7 >= 0.0){ g_run = (v7 > 0.5); GlobalVariableSet("PGB_LETRUN", v7); } }
          res = "OK|limits updated";
       }
       string parts[];
@@ -736,6 +740,27 @@ void NoteSet(const ulong t, const string m)
 // trade is in profit the smart trailing stop follows the price on every tick; not in profit yet = keep holding until the stop loss, or until it turns profitable.
 // Holding rule off = trailing starts the moment the trade is in profit. Higher candle sizes (5 min to 1 day): trailing is checked every 2 minutes while in profit.
 // Runs on every tick of the chart symbol and every second for all other symbols.
+// Puts the stop where the trade keeps a profit: half of what it is making now, never less than one spread.
+// "OK" = the stop already keeps a profit, "MOVED" = placed now, "" = the profit is still too small or the broker refused.
+string RunLock(const ulong t, const string sym, const bool buy, const double open, const double sl, const double tp)
+{
+   if(buy && sl > open) return "OK";
+   if(!buy && sl > 0.0 && sl < open) return "OK";
+   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+   int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
+   double d = buy ? bid - open : open - ask;
+   double spr = ask - bid;
+   double minDist = MathMax((double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL) * pt, spr) * 1.2;
+   double off = MathMax(0.5 * d, spr);
+   if(off <= 0.0 || off > d - minDist) return "";
+   double cand = NormalizeDouble(buy ? open + off : open - off, dg);
+   if(buy && cand <= open) return "";
+   if(!buy && cand >= open) return "";
+   if(g_trade.PositionModify(t, cand, tp)){ Print("PoneglyphBridge: holding time over, trade ", t, " keeps running with a profit locked at ", DoubleToString(cand, dg), "."); return "MOVED"; }
+   return "";
+}
+
 void ManageHold()
 {
    uint nowMs = GetTickCount();
@@ -765,8 +790,25 @@ void ManageHold()
       long nextS = 0;
       string res = "";
       long every = TrailEvery(key);
+      string gr = "PGB_RUN_" + (string)t;     // the trade was let run after its holding time
+      string gw = "PGB_WAIT_" + (string)t;    // the trade was not in profit when its holding time ended
+      bool running = GlobalVariableCheck(gr);
+      if(hold > 0 && g_hold && age >= hold && !running && profit > 0.0 && g_run && g_trail && risk > 0.0 && !GlobalVariableCheck(gw))
+      {
+         string lk = RunLock(t, sym, buy, open, sl, tp);
+         if(lk != "")
+         {
+            running = true;
+            GlobalVariableSet(gr, 1.0);
+            if(lk == "MOVED")
+            {
+               res = "MOVED";
+               if(PositionSelectByTicket(t)) sl = PositionGetDouble(POSITION_SL);
+            }
+         }
+      }
       if(hold <= 0) state = "NOTF";
-      else if(g_hold && age >= hold)
+      else if(g_hold && age >= hold && !running)
       {
          // holding time is over: close at once, but only in profit; otherwise keep holding with the stop loss until it hits or the trade turns profitable
          if(profit > 0.0)
@@ -775,14 +817,18 @@ void ManageHold()
             if(g_trade.PositionClose(t)){ res = "CLOSED"; Print("PoneglyphBridge: holding time over, trade ", t, " closed in profit."); }
             else res = "the broker refused the profit exit (" + (string)g_trade.ResultRetcode() + " " + g_trade.ResultRetcodeDescription() + ")";
          }
-         else state = "WAITPROFIT";
+         else
+         {
+            GlobalVariableSet(gw, 1.0);
+            state = "WAITPROFIT";
+         }
       }
       else
       {
          bool holding = g_hold;
          if(!g_trail) state = "OFF";
          else if(risk <= 0.0) state = "NOSTOP";
-         else if(profit <= 0.0) state = holding ? "HOLD" : "WAITPROFIT";
+         else if(profit <= 0.0) state = running ? "RUN" : (holding ? "HOLD" : "WAITPROFIT");
          else
          {
             string gt = "PGB_T_" + (string)t;
@@ -791,16 +837,18 @@ void ManageHold()
             if(since >= every)
             {
                GlobalVariableSet(gt, (double)TimeCurrent());
+               string moved = res;
                res = StepTrail(t, sym, buy, open, sl, tp, risk, StepFor(key));
                if(res == "")
                {
                   if(PositionSelectByTicket(t)) sl = PositionGetDouble(POSITION_SL);
                   res = BreakEvenLock(t, sym, buy, open, sl, tp, risk);
                }
+               if(res == "") res = moved;
                nextS = every;
             }
             else nextS = every - since;
-            state = holding ? "HOLD" : "TRAIL";
+            state = running ? "RUN" : (holding ? "HOLD" : "TRAIL");
          }
          if(state == "HOLD" && profit > 0.0) nextS = hold - age;
          else if(state == "HOLD") nextS = hold - age;
@@ -864,12 +912,14 @@ int OnInit()
    BackfillSec();
    GlobalVariablesDeleteAll("PGB_R_", TimeCurrent() - 7 * 86400);
    GlobalVariablesDeleteAll("PGB_T_", TimeCurrent() - 7 * 86400);
+   GlobalVariablesDeleteAll("PGB_RUN_", TimeCurrent() - 7 * 86400);
+   GlobalVariablesDeleteAll("PGB_WAIT_", TimeCurrent() - 7 * 86400);
    LoadWl();
    MathSrand((int)(GetTickCount() + (uint)(ChartID() % 100000)));
    g_token = (double)MathRand() * 32768.0 + (double)MathRand() + 1.0;
    GlobalVariableSet("PGB_OWNER", g_token);
    EventSetTimer(1);
-   Print("PoneglyphBridge 1.90 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+   Print("PoneglyphBridge 1.91 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 

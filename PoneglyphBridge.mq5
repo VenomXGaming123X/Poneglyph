@@ -4,7 +4,7 @@
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "1.60"
+#property version   "1.70"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -367,7 +367,7 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
-   s += "EAVER=1.60\n";
+   s += "EAVER=1.70\n";
    string syms = "";
    int ns = SymbolsTotal(true);
    for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
@@ -499,6 +499,21 @@ void PollCommands()
       {
          ulong t = (ulong)StringToInteger(p[2]);
          res = g_trade.PositionClose(t) ? "OK|closed" : "ERR|" + g_trade.ResultRetcodeDescription();
+      }
+      else if(act == "MODSL" && cnt >= 4)
+      {
+         // MODSL|ticket|newStop   Poneglyph stepping in: the stop loss may only move toward the price, never away
+         ulong t = (ulong)StringToInteger(p[2]);
+         double nsl = StringToDouble(p[3]);
+         if(!PositionSelectByTicket(t) || PositionGetInteger(POSITION_MAGIC) != InpMagic) res = "ERR|no such bot trade";
+         else
+         {
+            bool buy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+            double cur = PositionGetDouble(POSITION_SL);
+            bool better = (cur <= 0.0) ? true : (buy ? nsl > cur : nsl < cur);
+            if(!better) res = "ERR|stop is already at least as close";
+            else res = g_trade.PositionModify(t, nsl, PositionGetDouble(POSITION_TP)) ? "OK|stop moved" : "ERR|" + g_trade.ResultRetcodeDescription();
+         }
       }
       else if(act == "PING") res = "OK|alive";
       else if(act == "WL")
@@ -636,6 +651,35 @@ string SmartTrail(const ulong t, const string sym, const bool buy, const double 
    return "the broker refused the new stop (" + (string)rc + " " + g_trade.ResultRetcodeDescription() + ")";
 }
 
+// Once a trade is 0.3 x risk in profit its stop loss is moved to the entry price plus the spread, so it can no longer end as a loss.
+// The move waits if the price is too close for the broker; it is tried again at the next check.
+string BreakEvenLock(const ulong t, const string sym, const bool buy, const double open, const double sl, const double tp, const double risk)
+{
+   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+   int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
+   double price = buy ? bid : ask;
+   double d = buy ? price - open : open - price;
+   if(risk <= 0.0 || d < 0.3 * risk) return "";
+   double spr = ask - bid;
+   double minDist = MathMax((double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL) * pt, spr) * 1.2;
+   double target = NormalizeDouble(buy ? open + spr : open - spr, dg);
+   if(buy){ if(sl > 0.0 && sl >= target - 0.5 * pt) return ""; if(target >= price - minDist) return ""; }
+   else   { if(sl > 0.0 && sl <= target + 0.5 * pt) return ""; if(target <= price + minDist) return ""; }
+   if(g_trade.PositionModify(t, target, tp)){ Print("PoneglyphBridge: trade ", t, " is in profit, stop loss moved to break-even plus spread (", DoubleToString(target, dg), ")."); return "MOVED"; }
+   uint rc = g_trade.ResultRetcode();
+   if(rc == TRADE_RETCODE_NO_CHANGES) return "";
+   return "the broker refused the break-even stop (" + (string)rc + " " + g_trade.ResultRetcodeDescription() + ")";
+}
+
+// How often an open trade that is in profit gets its trailing stop updated: 2 s for 5/10/15 s candles, 15 s for 30 s/1 min/3 min, 1 min for 5 min and up.
+int TrailEvery(const int key)
+{
+   if(key == 10005 || key == 10010 || key == 10015) return 2;
+   if(key == 10030 || key == 1 || key == 3) return 15;
+   return 60;
+}
+
 string g_nT[];                // last refusal text per trade, so it is reported once and shown next to the trade
 string g_nM[];
 uint   g_lastMgr = 0;
@@ -691,28 +735,35 @@ void ManageHold()
       string state = "";
       long nextS = 0;
       string res = "";
+      long every = TrailEvery(key);
       if(hold <= 0) state = "NOTF";
       else if(!g_trail) state = "OFF";
       else if(risk <= 0.0) state = "NOSTOP";
-      else if(higher)
-      {
-         string gt = "PGB_T_" + (string)t;
-         double lastT = GlobalVariableCheck(gt) ? GlobalVariableGet(gt) : 0.0;
-         long since = (long)((double)TimeCurrent() - lastT);
-         if(profit <= 0.0) state = "WAITPROFIT";
-         else if(since < 120){ state = "EVERY2MIN"; nextS = 120 - since; }
-         else
-         {
-            GlobalVariableSet(gt, (double)TimeCurrent());
-            res = SmartTrail(t, sym, buy, open, sl, tp, risk);
-            state = "EVERY2MIN"; nextS = 120;
-         }
-      }
       else
       {
-         if(g_hold && age < hold){ state = "HOLD"; nextS = hold - age; }
-         else if(profit <= 0.0) state = "WAITPROFIT";
-         else { state = "TRAIL"; res = SmartTrail(t, sym, buy, open, sl, tp, risk); }
+         bool holding = (g_hold && !higher && age < hold);
+         if(profit <= 0.0) state = holding ? "HOLD" : "WAITPROFIT";
+         else
+         {
+            string gt = "PGB_T_" + (string)t;
+            double lastT = GlobalVariableCheck(gt) ? GlobalVariableGet(gt) : 0.0;
+            long since = (long)((double)TimeCurrent() - lastT);
+            if(since >= every)
+            {
+               GlobalVariableSet(gt, (double)TimeCurrent());
+               res = BreakEvenLock(t, sym, buy, open, sl, tp, risk);
+               if(res == "" && !holding)
+               {
+                  if(PositionSelectByTicket(t)) sl = PositionGetDouble(POSITION_SL);
+                  res = SmartTrail(t, sym, buy, open, sl, tp, risk);
+               }
+               nextS = every;
+            }
+            else nextS = every - since;
+            state = holding ? "HOLD" : "TRAIL";
+            if(holding) nextS = hold - age;
+         }
+         if(state == "HOLD" && profit <= 0.0) nextS = hold - age;
       }
       if(res == "MOVED") NoteSet(t, "");
       else if(res != ""){ if(NoteGet(t) != res) Print("PoneglyphBridge: trailing stop of trade ", t, ": ", res); NoteSet(t, res); }
@@ -770,7 +821,7 @@ int OnInit()
    g_token = (double)MathRand() * 32768.0 + (double)MathRand() + 1.0;
    GlobalVariableSet("PGB_OWNER", g_token);
    EventSetTimer(1);
-   Print("PoneglyphBridge 1.60 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+   Print("PoneglyphBridge 1.70 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 

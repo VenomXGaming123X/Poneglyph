@@ -805,8 +805,9 @@ void ManageHold()
          if(state == "HOLD" && profit > 0.0) nextS = hold - age;
          else if(state == "HOLD") nextS = hold - age;
       }
-      if(res == "MOVED") GlobalVariableSet("PGB_M_" + (string)t, (double)TimeCurrent());
       if(res == "MOVED" || res == "CLOSED") NoteSet(t, "");
+      else if(res != ""){ if(NoteGet(t) != res) Print("PoneglyphBridge: trailing stop of trade ", t, ": ", res); NoteSet(t, res); }
+      if(res == "MOVED") GlobalVariableSet("PGB_M_" + (string)t, (double)TimeCurrent());
       double pxn = buy ? SymbolInfoDouble(sym, SYMBOL_BID) : SymbolInfoDouble(sym, SYMBOL_ASK);
       double curR = (risk > 0.0) ? (buy ? pxn - open : open - pxn) / risk : 0.0;
       double slNow = sl;
@@ -814,7 +815,6 @@ void ManageHold()
       double lockR = (risk > 0.0 && slNow > 0.0) ? (buy ? slNow - open : open - slNow) / risk : 0.0;
       string gm = "PGB_M_" + (string)t;
       long ago = GlobalVariableCheck(gm) ? (long)(TimeCurrent() - (datetime)GlobalVariableGet(gm)) : -1;
-      else if(res != ""){ if(NoteGet(t) != res) Print("PoneglyphBridge: trailing stop of trade ", t, ": ", res); NoteSet(t, res); }
       string note = NoteGet(t);
       StringReplace(note, "|", "-");
       txt += "TRL|" + (string)t + "|" + state + "|" + (string)age + "|" + (string)hold + "|" + (string)nextS + "|" + (res == "MOVED" ? "moved" : (res == "CLOSED" ? "closed" : note)) + "|" + DoubleToString(curR, 2) + "|" + DoubleToString(lockR, 2) + "|" + DoubleToString(StepFor(key), 1) + "|" + (string)ago + "\n";

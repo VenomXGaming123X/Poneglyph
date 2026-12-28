@@ -42,6 +42,7 @@
 #include <cstring>
 #include "theme.hpp"
 #include "resource.h"
+#include "overlay_web.hpp"
 #include "poneglyph/util.hpp"
 #include "poneglyph/ini.hpp"
 #include "poneglyph/log.hpp"
@@ -3373,10 +3374,8 @@ static std::string TrExposureWhy(const std::vector<std::pair<std::string,int>>& 
     const std::string* cur=nullptr; if(sb*dir>=2) cur=&b; else if(-sq*dir>=2) cur=&q; if(!cur) return std::string();
     return "two open trades already lean the same way on "+*cur+", a third would stack the same risk"; }
 // ---- Calibration: what did signals like this one really earn? Results are in R (1R = the stop distance).
-struct TrCal{ int n=0,w=0; double sumR=0,sumR2=0; };
-static void TrCalAdd(TrCal& a,const TrCal& b){ a.n+=b.n; a.w+=b.w; a.sumR+=b.sumR; a.sumR2+=b.sumR2; }
-// Clearly losing = at least 30 results and even the optimistic end of the 95% range of the average is below zero.
-static bool TrClearlyLosing(const TrCal& c){ if(c.n<30) return false; double m=c.sumR/c.n, var=std::max(0.0,c.sumR2/c.n-m*m); return m+1.96*std::sqrt(var/c.n)<0; }
+struct TrCal{ int n=0,w=0; double sumR=0; };
+static void TrCalAdd(TrCal& a,const TrCal& b){ a.n+=b.n; a.w+=b.w; a.sumR+=b.sumR; }
 // Expected R with shrinkage: 20 imaginary break-even trades are added, so a short lucky run is not believed.
 static double TrExpect(const TrCal& c){ return c.sumR/(c.n+20.0); }
 // Lower end of the 95% Wilson interval for the win rate.
@@ -3404,7 +3403,7 @@ static bool TrOutcome(const std::vector<TrBar>& b,size_t i,int dir,double slDist
 // Replays the history without overlapping trades. Each decision sees only the last 300 candles, the same as the live bot.
 static void TrCalReplay(const std::vector<TrBar>& b,const TrCfg& c,TrCal out[4],const TrExitRules& x=TrExitRules()){
     for(size_t i=80;i+1<b.size();i++){ const size_t from=i+1>300?i+1-300:0; std::vector<TrBar> pre(b.begin()+(long)from,b.begin()+(long)i+1); TrSignal sg=TrDecide(pre,c); if(sg.dir==0) continue;
-        double r=0; size_t ex=i; if(!TrOutcome(b,i,sg.dir,sg.slDist,sg.tpDist,r,ex,x)) continue; TrCal& k=out[TrRegime(pre)]; k.n++; if(r>0) k.w++; k.sumR+=r; k.sumR2+=r*r; i=ex; } }
+        double r=0; size_t ex=i; if(!TrOutcome(b,i,sg.dir,sg.slDist,sg.tpDist,r,ex,x)) continue; TrCal& k=out[TrRegime(pre)]; k.n++; if(r>0) k.w++; k.sumR+=r; i=ex; } }
 // Adds newly received candles to the history Poneglyph keeps (the bridge only sends the last 300).
 static void TrHistMerge(std::vector<TrBar>& h,const std::vector<TrBar>& fresh,size_t cap){
     if(fresh.empty()) return; while(!h.empty()&&h.back().t>=fresh.front().t) h.pop_back(); h.insert(h.end(),fresh.begin(),fresh.end()); if(h.size()>cap) h.erase(h.begin(),h.end()-(long)cap); }
@@ -4751,42 +4750,18 @@ static std::string TrGateWhy(const TrSignal& sg){
     if(why.empty()&&g_tc.useBias&&(TrIsGold(g_ts.symbol)||(TrRelFresh()&&g_ts.symbol==g_trRelSym))){ std::string src; double bi=TrBiasNow(src); std::string v=TrBiasVeto(bi,sg.dir,true); if(!v.empty()) why=v+" (from "+src+")"; }
     if(why.empty()&&!g_trWl.empty()&&!g_trWl.count(g_ts.symbol)) why="the symbol "+g_ts.symbol+" is not in your selected list";
     return why; }
-static bool TrWithSym(const std::string& sym,const std::function<void()>& fn);
-static std::vector<std::string> TrTargets();
-// Why nothing is being traded: the last refused entry, how often each reason came up since the last order, and what is blocking right now.
-static std::map<std::string,ULONGLONG> g_trCool; static std::map<std::string,int> g_trSkips; static std::string g_trLastSkip; static ULONGLONG g_trLastSkipAt=0, g_trLastOrderAt=0;
-static void TrNoteSkip(const std::string& line,const std::string& why){ g_trLastSkip=line; g_trLastSkipAt=GetTickCount64(); size_t p=why.find(" ("); g_trSkips[p==std::string::npos?why:why.substr(0,p)]++; }
-// Blocks that apply before any signal appears, checked with the symbol's data in g_ts. tag = short text for the overlay.
-static std::string TrBlockNow(int tfm,std::string* tag){
-    auto say=[&](const std::string& t,const std::string& l){ if(tag) *tag=t; return l; };
-    TrGuard g=g_tg; int own=0; for(auto& p:g_ts.pos) if(p.magic==kTrMagic) own++;
-    std::string a=TrAllow(g,g_tc,g_ts.t,g_ts.t/86400,(int)((g_ts.t/3600)%24),g_ts.equity,own,g_ts.spread); if(!a.empty()) return say("Blocked: "+a,a);
-    if(!g_ts.algoOk) return say("Blocked: Algo Trading is off","Algo Trading is switched off in MetaTrader 5");
-    if(!g_ts.liveOk||(g_ts.real&&!g_trRealOk)) return say("Blocked: real account not allowed","the real account is not allowed or not confirmed");
-    auto it=g_ts.tf.find(tfm); if(it!=g_ts.tf.end()&&it->second.size()>=20){ double stop=g_tc.slAtr*TrAtr(it->second); if(stop>0&&!TrSpreadOk(g_ts.spread,g_ts.sp.point,stop,g_tc.maxSpreadShare)){ double sp=g_ts.spread*g_ts.sp.point; std::string pct=std::to_string((int)(100.0*sp/stop+0.5));
-                return say("Blocked: spread is "+pct+"% of a "+TrTfShort(tfm)+" stop","the spread ("+TrFmt(sp,2)+") is "+pct+"% of a "+TrTfShort(tfm)+" stop ("+TrFmt(stop,2)+"), the limit is "+std::to_string((int)(100.0*g_tc.maxSpreadShare+0.5))+"%. Every "+TrTfShort(tfm)+" entry is refused: use a longer timeframe for this symbol"); } } }
-    auto lo=g_trCool.find(g_ts.symbol); ULONGLONG now=GetTickCount64(); if(lo!=g_trCool.end()&&now<lo->second) return say("Cooling down "+std::to_string((lo->second-now)/1000ull+1ull)+" s","cooling down after the last trade");
-    if(tag) tag->clear(); return std::string(); }
-static std::string TrWhyNot(){
-    std::string t="WHY NO TRADE\n"; int rows=0; for(auto& sym:TrTargets()) TrWithSym(sym,[&]{ for(int k=0;k<kTrTfN&&rows<14;k++){ if(!((g_tc.tfMask>>k)&1)) continue; std::string b=TrBlockNow(kTrTfs[k].min,nullptr); if(!b.empty()){ t+="  "+sym+" "+TrTfShort(kTrTfs[k].min)+": "+b+"\n"; rows++; } } });
-    if(!rows) t+="  Nothing is blocking. The bot is waiting for enough indicators to agree on a new candle.\n";
-    if(!g_trLastSkip.empty()) t+="  Last refused entry ("+std::to_string((GetTickCount64()-g_trLastSkipAt)/1000ull)+" s ago): "+g_trLastSkip+"\n";
-    if(!g_trSkips.empty()){ t+="  Refused since the last order:"; for(auto& q:g_trSkips) t+="  "+q.first+" x"+std::to_string(q.second)+";"; t+="\n"; }
-    return t; }
-// Every 5 minutes without an order, the reasons are written to the log (no pop-up).
-static void TrIdleTick(){ static ULONGLONG said=0; ULONGLONG now=GetTickCount64(); if(g_tc.mode!=1){ said=now; return; } if(!said) said=now; if(now-said<300000ull||(g_trLastOrderAt&&now-g_trLastOrderAt<300000ull)) return; said=now; TrLog("No order for 5 minutes. "+TrWhyNot()); }
 static bool TrTryOpen(const TrSignal& sg,int tfMin){
     const char* dn=sg.dir>0?"BUY":"SELL"; std::string tfn=g_ts.symbol+" "+TrTfShort(tfMin); std::string why=TrGateWhy(sg);
     if(why.empty()&&g_trSurge&&TrTfSec(tfMin)<=900){ auto sv=g_ts.surge.find(g_ts.symbol); if(sv!=g_ts.surge.end()&&sv->second.active){ why="volume surge on "+g_ts.symbol+" (x"+TrFmt(sv->second.ratio,1)+", one direction): scalping is too risky right now"; static ULONGLONG said=0; ULONGLONG nw=GetTickCount64(); if(nw-said>60000ull){ said=nw; TrLog("VOLUME SURGE on "+g_ts.symbol+": all scalping entries are paused until it calms down."); } } }
     if(why.empty()&&g_trQual){ for(auto& ps:g_ts.pos) if(ps.magic==kTrMagic&&ps.symbol==g_ts.symbol){ why="the bot already has a trade open on "+g_ts.symbol; break; }
-        auto lo=g_trCool.find(g_ts.symbol); ULONGLONG nowt=GetTickCount64(); if(why.empty()&&lo!=g_trCool.end()&&nowt<lo->second) why="it is cooling down after the last trade on "+g_ts.symbol+" ("+std::to_string((lo->second-nowt)/1000ull+1ull)+" s left)"; }
+        static std::map<std::string,ULONGLONG> lastOpen; ULONGLONG nowt=GetTickCount64(); ULONGLONG cd=std::max<ULONGLONG>(15000ull,3000ull*(ULONGLONG)TrTfSec(tfMin)); auto lo=lastOpen.find(g_ts.symbol); if(why.empty()&&lo!=lastOpen.end()&&nowt-lo->second<cd) why="it is cooling down after the last trade on "+g_ts.symbol; if(why.empty()) lastOpen[g_ts.symbol]=nowt; }
     if(why.empty()&&g_trQual){ std::vector<std::pair<std::string,int>> op; for(auto& ps:g_ts.pos) if(ps.magic==kTrMagic) op.push_back({ps.symbol,ps.type==0?1:-1}); why=TrExposureWhy(op,g_ts.symbol,sg.dir); }
-    if(!why.empty()){ g_trWhy=tfn+": a "+dn+" setup was skipped: "+why; TrNoteSkip(g_trWhy,why); TrLog(g_trWhy); return false; }
-    double rr=0, lots=TrLot(g_ts.equity,g_tc,g_ts.sp,sg.slDist,rr); if(lots<=0){ g_trWhy=tfn+": a "+dn+" setup was skipped: the smallest lot would risk too much"; TrNoteSkip(g_trWhy,"the smallest lot would risk too much"); TrLog(g_trWhy); return false; }
-    if(g_tc.math&&g_tc.lotFixed<=0){ std::string dw; double fac=TrDefensive(g_tg,sg.ev,dw); double small=TrScaleLot(lots,fac,g_ts.sp,g_tc.minLot); if(small<lots){ rr*=small/lots; lots=small; TrLog("Smaller size ("+TrFmt(lots,2)+" lot) because "+dw+"."); } }
+    if(!why.empty()){ g_trWhy=tfn+": a "+dn+" setup was skipped: "+why; TrLog(g_trWhy); return false; }
+    double rr=0, lots=TrLot(g_ts.equity,g_tc,g_ts.sp,sg.slDist,rr); if(lots<=0){ g_trWhy=tfn+": a "+dn+" setup was skipped: the smallest lot would risk too much"; TrLog(g_trWhy); return false; }
+    if(g_tc.math&&g_tc.lotFixed<=0){ std::string dw; double fac=TrDefensive(g_tg,sg.ev,dw); double trimmedLot=TrScaleLot(lots,fac,g_ts.sp,g_tc.minLot); if(trimmedLot<lots){ rr*=trimmedLot/lots; lots=trimmedLot; TrLog("Smaller size ("+TrFmt(lots,2)+" lot) because "+dw+"."); } }
     double entry=sg.dir>0?g_ts.ask:g_ts.bid; double sl=sg.slDist>0?entry-sg.dir*sg.slDist:0.0, tp=sg.tpDist>0?entry+sg.dir*sg.tpDist:0.0;
     std::string code=sg.code; { auto cv=TrSplit(code,'-'); if(cv.size()>=3){ int fixed=6+(int)cv[0].size()+(int)cv[2].size()+(int)std::to_string(tfMin).size(); int room=std::max(1,31-fixed); if((int)cv[1].size()>room) cv[1].resize((size_t)room); code=cv[0]+"-"+cv[1]+"-"+cv[2]; } }
-    TrSendLine(TrCmdOpen(TrNewId(),sg.dir,lots,sl,tp,"PG-"+code+"-"+std::to_string(tfMin),g_ts.symbol)); g_tg.tradesToday++; g_trCool[g_ts.symbol]=GetTickCount64()+std::max<ULONGLONG>(15000ull,3000ull*(ULONGLONG)TrTfSec(tfMin)); g_trLastOrderAt=GetTickCount64(); g_trSkips.clear();
+    TrSendLine(TrCmdOpen(TrNewId(),sg.dir,lots,sl,tp,"PG-"+code+"-"+std::to_string(tfMin),g_ts.symbol)); g_tg.tradesToday++;
     g_trWhy=tfn+": "+dn+" sent: "+sg.why; TrLog(tfn+" "+dn+" "+TrFmt(lots,2)+" lot, stop "+TrFmt(sl,2)+", target "+TrFmt(tp,2)+", risk "+TrFmt(rr,2)+" %. Reason: "+sg.why); g_hudSigSym=g_ts.symbol; return true; }
 // The bot can scan several symbols: the bridge sends candles for every symbol in the selected list, and the decision code runs once per symbol with that symbol's data swapped in.
 static void TrSwapSym(TrXSym& xs){ std::swap(g_ts.symbol,xs.symbol); std::swap(g_ts.bid,xs.bid); std::swap(g_ts.ask,xs.ask); std::swap(g_ts.spread,xs.spread); std::swap(g_ts.sp,xs.sp); std::swap(g_ts.tf,xs.tf); }
@@ -4906,7 +4881,7 @@ static std::string TrMathGate(const std::string& sym,int tf,const std::vector<Tr
     std::string head=sym+" "+TrTfShort(tf)+" "+TrRegimeName(reg)+": "; if(!c){ g_trMathLast=head+"not enough past signals to judge (20 needed), the gate stays open"; return std::string(); }
     double ev=TrExpect(*c);   // the replay already paid the spread and used the same holding and trailing rules
     char m[200]; std::snprintf(m,sizeof m,"expected %+.2fR after spread (%d past signals%s, won %d%%, at least %d%% likely)",ev,c->n,used==0?"":used==1?" of any regime":" of all timeframes",(int)(100.0*c->w/c->n+0.5),(int)(100.0*TrWilsonLow(c->w,c->n)+0.5));
-    g_trMathLast=head+m; if(TrClearlyLosing(*c)) return std::string("signals like this have clearly lost: ")+m; sg.ev=ev;   // a thin or slightly negative estimate only makes the trade smaller sg.why+="  ["+std::string(m)+"]"; return std::string(); }
+    g_trMathLast=head+m; if(ev<=0) return std::string(m); sg.ev=ev; sg.why+="  ["+std::string(m)+"]"; return std::string(); }
 static std::string TrMathText(){ if(!g_tc.math) return std::string("Math layer: off\n"); std::string t="Math layer: regime weighting and expected-value gate on, "+std::to_string(g_trCalDone.size())+" symbol(s) measured (replay includes spread, holding time and step trailing)"; if(!g_trMathLast.empty()) t+="\n   last check: "+g_trMathLast; return t+"\n"; }
 static void TrDecideSymbol(bool isChart){
     for(int k=0;k<kTrTfN;k++){ int tm=kTrTfs[k].min; std::string lk=g_ts.symbol+"|"+std::to_string(tm); bool on=((g_tc.tfMask>>k)&1)!=0; auto it=g_ts.tf.find(tm);
@@ -4934,7 +4909,7 @@ static void TrTick(){
     if(!dir.empty()&&fs::exists(sp,ec)){ auto lw=fs::last_write_time(sp,ec); if(!ec){ auto age=fs::file_time_type::clock::now()-lw; fresh=age<std::chrono::seconds(12); g_trAgeMs=(long long)std::chrono::duration_cast<std::chrono::milliseconds>(age).count(); } }
     g_trConn=false; if(fresh){ TrState s=TrParse(TrReadAll(sp)); if(s.ok){ g_ts=s; g_trConn=true; } }
     if(!g_trConn){ if(g_tc.mode==1) g_trWhy="MetaTrader 5 is not answering (the bridge is not running)"; TrFixPoll(); TrFixTick(false); TrRefresh(); return; }
-    TrGuardTick(); TrSetupPoll(); TrFixPoll(); TrFixTick(true); TrSyncCfg(); TrSyncWl(); TrTrainTick(); TrBridgeUpdateTick(); TrWatchdog(); TrAudit(); TrCalibTick(); TrIdleTick(); if(g_trLastSym!=g_ts.symbol){ g_trLastSym=g_ts.symbol; TrSave(); }
+    TrGuardTick(); TrSetupPoll(); TrFixPoll(); TrFixTick(true); TrSyncCfg(); TrSyncWl(); TrTrainTick(); TrBridgeUpdateTick(); TrWatchdog(); TrAudit(); TrCalibTick(); if(g_trLastSym!=g_ts.symbol){ g_trLastSym=g_ts.symbol; TrSave(); }
     TrNewsKick(false); TrAiMaybeAsk(); for(auto& nsym:TrTargets()) TrWithSym(nsym,[&]{ TrNewsWatch(); });
     if(g_trRemember&&g_ts.login>0){ std::string a=std::to_string(g_ts.login)+(g_ts.server.empty()?std::string():"@"+g_ts.server)+" ("+g_ts.mode+")"; if(std::find(g_trAccts.begin(),g_trAccts.end(),a)==g_trAccts.end()){ g_trAccts.push_back(a); if(g_trAccts.size()>30) g_trAccts.erase(g_trAccts.begin()); TrSave(); } }
     if(g_trPending.dir!=0&&GetTickCount64()-g_trPending.at>180000ull){ g_trPending.dir=0; TrLog("The waiting setup was too old and was dropped."); }
@@ -5013,7 +4988,7 @@ static std::string TrDash(){
     t+="Poneglyph BOT:  "; if(g_tg.paused) t+="PAUSED - "+g_tg.pauseWhy; else if(g_tc.mode==1) t+="TRADING"+std::string(g_ts.real?" (REAL money)":" (demo money)"); else t+="WATCH ONLY - it shows what it would do and places no orders";
     { std::string tfs; for(int k=0;k<kTrTfN;k++) if((g_tc.tfMask>>k)&1) tfs+=(tfs.empty()?"":", ")+std::string(kTrTfs[k].name); t+="\nActive timeframes: "+tfs+"\n"; }
     { std::string src; double bi=TrBiasNow(src); std::string blk=g_tc.newsBlock?TrNewsBlock(TrAllEvents(),(long long)time(nullptr),g_tc.newsBefore,g_tc.newsAfter,TrSymCur(g_ts.symbol)):std::string(); t+=blk.empty()?std::string("News: quiet. "):"News: STAY OUT - "+blk+". "; char bb[96]; std::snprintf(bb,sizeof bb,"News mood %+.2f (%s)\n",bi,src.c_str()); t+=bb; }
-    t+="Last decision: "+g_trWhy+"\n"; t+=TrWhyNot();
+    t+="Last decision: "+g_trWhy+"\n";
     if(g_ts.dayHalt||g_tg.dayHalt) t+="Today: daily loss limit reached. No new trades until tomorrow.\n"; else if(g_tg.dayStartEq>0&&g_trConn) t+="Today: "+std::to_string(g_tg.tradesToday)+" trade(s) sent, equity change "+TrFmt(g_ts.equity-g_tg.dayStartEq,2)+" (limit "+TrFmt(g_tc.dailyLossPct,1)+" % loss)\n";
     t+="\nWHAT JUST HAPPENED\n"; int n=0; for(size_t i=g_trLog.size();i-->0&&n<12;n++) t+=g_trLog[i]+"\n"; if(g_trLog.empty()) t+="(nothing yet)\n";
     t+="\nIf you close a trade yourself in MetaTrader 5, the bot pauses on its own. Press Resume to let it trade again."; if(g_trPending.dir!=0) t="WAITING FOR YOU: "+std::string(g_trPending.dir>0?"BUY":"SELL")+" on "+TrTfShort(g_trPending.tf)+" ("+g_trPending.sg.why+"). Press Execute in the overlay.\n\n"+t; if(!g_trScanText.empty()&&GetTickCount64()-g_trScanAt<120000ull) t=g_trScanText+"------------------------------\n"+t; return t; }
@@ -5552,15 +5527,15 @@ static std::vector<std::pair<RECT,int>> g_hudHit;
 static const COLORREF kHGrn=RGB(16,185,129), kHRed=RGB(239,68,68);
 static void HudBox(HDC dc,RECT r,COLORREF fill,COLORREF line,int rad,int pw=1){
     HBRUSH b=CreateSolidBrush(fill); HPEN p=(line==CLR_NONE)?CreatePen(PS_NULL,0,0):CreatePen(PS_SOLID,pw,line);
-    HGDIOBJ ob=SelectObject(dc,b), op=SelectObject(dc,p); RoundRect(dc,r.left,r.top,r.right,r.bottom,rad,rad); SelectObject(dc,ob); SelectObject(dc,op); DeleteObject(b); DeleteObject(p); }
+    HGDIOBJ ob=SelectObject(dc,b), op=SelectObject(dc,p); hudweb::RoundRect(dc,r.left,r.top,r.right,r.bottom,rad,rad); SelectObject(dc,ob); SelectObject(dc,op); DeleteObject(b); DeleteObject(p); }
 static void HudTxt(HDC dc,const std::string& s,RECT r,COLORREF c,HFONT f,UINT fmt){
-    SelectObject(dc,f); SetTextColor(dc,c); SetBkMode(dc,TRANSPARENT); std::wstring w=W(s); DrawTextW(dc,w.c_str(),-1,&r,fmt|DT_NOPREFIX); }
+    SelectObject(dc,f); SetTextColor(dc,c); SetBkMode(dc,TRANSPARENT); std::wstring w=W(s); hudweb::DrawTextW(dc,w.c_str(),-1,&r,fmt|DT_NOPREFIX); }
 static void HudDot(HDC dc,int cx,int cy,int rad,COLORREF c){
-    HBRUSH b=CreateSolidBrush(c); HPEN p=CreatePen(PS_NULL,0,0); HGDIOBJ ob=SelectObject(dc,b), op=SelectObject(dc,p); Ellipse(dc,cx-rad,cy-rad,cx+rad,cy+rad); SelectObject(dc,ob); SelectObject(dc,op); DeleteObject(b); DeleteObject(p); }
+    HBRUSH b=CreateSolidBrush(c); HPEN p=CreatePen(PS_NULL,0,0); HGDIOBJ ob=SelectObject(dc,b), op=SelectObject(dc,p); hudweb::Ellipse(dc,cx-rad,cy-rad,cx+rad,cy+rad); SelectObject(dc,ob); SelectObject(dc,op); DeleteObject(b); DeleteObject(p); }
 static void HudLine(HDC dc,int x1,int y1,int x2,int y2,COLORREF c,int w){
-    HPEN p=CreatePen(PS_SOLID,w,c); HGDIOBJ op=SelectObject(dc,p); MoveToEx(dc,x1,y1,nullptr); LineTo(dc,x2,y2); SelectObject(dc,op); DeleteObject(p); }
+    HPEN p=CreatePen(PS_SOLID,w,c); HGDIOBJ op=SelectObject(dc,p); MoveToEx(dc,x1,y1,nullptr); hudweb::LineTo(dc,x2,y2); SelectObject(dc,op); DeleteObject(p); }
 static void HudTri(HDC dc,POINT a,POINT b,POINT c,COLORREF col){
-    POINT t[3]={a,b,c}; HBRUSH br=CreateSolidBrush(col); HPEN p=CreatePen(PS_NULL,0,0); HGDIOBJ ob=SelectObject(dc,br), op=SelectObject(dc,p); Polygon(dc,t,3); SelectObject(dc,ob); SelectObject(dc,op); DeleteObject(br); DeleteObject(p); }
+    POINT t[3]={a,b,c}; HBRUSH br=CreateSolidBrush(col); HPEN p=CreatePen(PS_NULL,0,0); HGDIOBJ ob=SelectObject(dc,br), op=SelectObject(dc,p); hudweb::Polygon(dc,t,3); SelectObject(dc,ob); SelectObject(dc,op); DeleteObject(br); DeleteObject(p); }
 static std::string HudTfName(int m){ if(m>=10000) return std::to_string(m-10000)+"s"; return m==1?"M1":m==5?"M5":m==15?"M15":m==60?"H1":m==240?"H4":"D1"; }
 static std::string TrBadge(const std::string& sym){ std::string b; for(char c:sym){ if(std::isalpha((unsigned char)c)) b+=(char)std::toupper((unsigned char)c); if(b.size()>=3) break; } return b.empty()?std::string("-"):b; }
 static int HudTf(){ for(int k=0;k<kTrTfN;k++) if((g_tc.tfMask>>k)&1) return kTrTfs[k].min; return 15; }
@@ -5576,19 +5551,19 @@ static HFONT g_hudFMed=nullptr;
 static void HudSpark(HDC dc,RECT r,const std::vector<double>& d,COLORREF c,int w,bool glow){
     if(d.size()<2||r.right<=r.left||r.bottom<=r.top) return; double lo=1e300,hi=-1e300; for(double x:d){ lo=std::min(lo,x); hi=std::max(hi,x); } if(hi-lo<1e-12) hi=lo+1e-6;
     std::vector<POINT> pt; pt.reserve(d.size()); for(size_t i=0;i<d.size();i++){ POINT q; q.x=r.left+(LONG)((double)(r.right-r.left)*(double)i/(double)(d.size()-1)); q.y=r.bottom-(LONG)((double)(r.bottom-r.top)*(d[i]-lo)/(hi-lo)); pt.push_back(q); }
-    if(glow){ HPEN p1=CreatePen(PS_SOLID,w+4,Mix(kHSur,c,0.18)); HGDIOBJ op=SelectObject(dc,p1); Polyline(dc,pt.data(),(int)pt.size()); HPEN p2=CreatePen(PS_SOLID,w+2,Mix(kHSur,c,0.40)); SelectObject(dc,p2); Polyline(dc,pt.data(),(int)pt.size()); SelectObject(dc,op); DeleteObject(p1); DeleteObject(p2); }
-    HPEN p=CreatePen(PS_SOLID,w,c); HGDIOBJ op2=SelectObject(dc,p); Polyline(dc,pt.data(),(int)pt.size()); SelectObject(dc,op2); DeleteObject(p); }
+    if(glow){ HPEN p1=CreatePen(PS_SOLID,w+4,Mix(kHSur,c,0.18)); HGDIOBJ op=SelectObject(dc,p1); hudweb::Polyline(dc,pt.data(),(int)pt.size()); HPEN p2=CreatePen(PS_SOLID,w+2,Mix(kHSur,c,0.40)); SelectObject(dc,p2); hudweb::Polyline(dc,pt.data(),(int)pt.size()); SelectObject(dc,op); DeleteObject(p1); DeleteObject(p2); }
+    HPEN p=CreatePen(PS_SOLID,w,c); HGDIOBJ op2=SelectObject(dc,p); hudweb::Polyline(dc,pt.data(),(int)pt.size()); SelectObject(dc,op2); DeleteObject(p); }
 static void HudPaint(HDC dc,RECT rc){
     g_hudHit.clear(); const ULONGLONG now=GetTickCount64(); const int W0=rc.right, H0=rc.bottom, X=S(12);
-    { HBRUSH bg=CreateSolidBrush(kHBg); FillRect(dc,&rc,bg); DeleteObject(bg); }
-    RECT bar={0,0,W0,S(40)}; { HBRUSH bb=CreateSolidBrush(kHBar); FillRect(dc,&bar,bb); DeleteObject(bb); } HudLine(dc,0,S(40)-1,W0,S(40)-1,kHBrd,1);
+    { HBRUSH bg=CreateSolidBrush(kHBg); hudweb::FillRect(dc,&rc,bg); DeleteObject(bg); }
+    RECT bar={0,0,W0,S(40)}; { HBRUSH bb=CreateSolidBrush(kHBar); hudweb::FillRect(dc,&bar,bb); DeleteObject(bb); } HudLine(dc,0,S(40)-1,W0,S(40)-1,kHBrd,1);
     RECT badge={X,S(10),X+S(26),S(30)}; HudBox(dc,badge,kHGrn,CLR_NONE,S(8)); HudTxt(dc,"PG",badge,RGB(4,23,15),g_hudFB,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     int bx=W0-X-S(24); RECT bClose={bx,S(8),bx+S(24),S(32)}; bx-=S(28); RECT bCol={bx,S(8),bx+S(24),S(32)}; bx-=S(28); RECT bOp={bx,S(8),bx+S(24),S(32)}; bx-=S(28); RECT bPin={bx,S(8),bx+S(24),S(32)};
     g_hudHit.push_back({bPin,1}); g_hudHit.push_back({bOp,2}); g_hudHit.push_back({bCol,3}); g_hudHit.push_back({bClose,4});
     if(g_hudPin) HudBox(dc,bPin,kHSur2,kHBrd,S(8));
     { int cx=(bPin.left+bPin.right)/2, cy=(bPin.top+bPin.bottom)/2; COLORREF c=g_hudPin?kHGrn:kHMut; HudDot(dc,cx,cy-S(3),S(4),c); HudLine(dc,cx,cy,cx,cy+S(7),c,S(2)); }
-    { int cx=(bOp.left+bOp.right)/2, cy=(bOp.top+bOp.bottom)/2, r0=S(6); HPEN p=CreatePen(PS_SOLID,S(1)+1,kHMut); HBRUSH nb=(HBRUSH)GetStockObject(NULL_BRUSH); HGDIOBJ op=SelectObject(dc,p), ob=SelectObject(dc,nb); Ellipse(dc,cx-r0,cy-r0,cx+r0,cy+r0); SelectObject(dc,ob); HBRUSH fb=CreateSolidBrush(kHMut); SelectObject(dc,fb); Pie(dc,cx-r0,cy-r0,cx+r0,cy+r0,cx,cy-r0,cx,cy+r0); SelectObject(dc,ob); SelectObject(dc,op); DeleteObject(fb); DeleteObject(p); }
-    { int cx=(bCol.left+bCol.right)/2, cy=(bCol.top+bCol.bottom)/2; if(g_hudCollapsed){ HPEN p=CreatePen(PS_SOLID,S(1)+1,kHMut); HBRUSH nb=(HBRUSH)GetStockObject(NULL_BRUSH); HGDIOBJ op=SelectObject(dc,p), ob=SelectObject(dc,nb); Rectangle(dc,cx-S(5),cy-S(5),cx+S(5),cy+S(5)); SelectObject(dc,ob); SelectObject(dc,op); DeleteObject(p); } else HudLine(dc,cx-S(6),cy,cx+S(6),cy,kHMut,S(2)); }
+    { int cx=(bOp.left+bOp.right)/2, cy=(bOp.top+bOp.bottom)/2, r0=S(6); HPEN p=CreatePen(PS_SOLID,S(1)+1,kHMut); HBRUSH nb=(HBRUSH)GetStockObject(NULL_BRUSH); HGDIOBJ op=SelectObject(dc,p), ob=SelectObject(dc,nb); hudweb::Ellipse(dc,cx-r0,cy-r0,cx+r0,cy+r0); SelectObject(dc,ob); HBRUSH fb=CreateSolidBrush(kHMut); SelectObject(dc,fb); Pie(dc,cx-r0,cy-r0,cx+r0,cy+r0,cx,cy-r0,cx,cy+r0); SelectObject(dc,ob); SelectObject(dc,op); DeleteObject(fb); DeleteObject(p); }
+    { int cx=(bCol.left+bCol.right)/2, cy=(bCol.top+bCol.bottom)/2; if(g_hudCollapsed){ HPEN p=CreatePen(PS_SOLID,S(1)+1,kHMut); HBRUSH nb=(HBRUSH)GetStockObject(NULL_BRUSH); HGDIOBJ op=SelectObject(dc,p), ob=SelectObject(dc,nb); hudweb::Rectangle(dc,cx-S(5),cy-S(5),cx+S(5),cy+S(5)); SelectObject(dc,ob); SelectObject(dc,op); DeleteObject(p); } else HudLine(dc,cx-S(6),cy,cx+S(6),cy,kHMut,S(2)); }
     { int cx=(bClose.left+bClose.right)/2, cy=(bClose.top+bClose.bottom)/2, d=S(5); HudLine(dc,cx-d,cy-d,cx+d,cy+d,kHMut,S(2)); HudLine(dc,cx-d,cy+d,cx+d,cy-d,kHMut,S(2)); }
     const bool sigNow=HudSignalRecent(); const std::string sigTxt=sigNow?(g_hudSigDir>0?"BUY":"SELL"):"READY"; const COLORREF sigCol=sigNow?(g_hudSigDir>0?kHGrn:kHRed):kHGrn;
     if(g_hudCollapsed){
@@ -5616,10 +5591,15 @@ static void HudPaint(HDC dc,RECT rc){
         y+=S(60);
         // the big analysing panel
         { RECT st={X,y,W0-X,y+S(150)}; HudBox(dc,st,kHSur,Mix(kHBrd,glowC,0.45),S(18)); const bool noteNow=g_hudNoteTick&&now-g_hudNoteTick<9000ull; const bool analysing=g_trConn&&((now-g_hudScanTick<4000ull&&g_hudScanTick!=0)||noteNow);
-          std::string head=sigNow?(g_hudSigDir>0?"Buy":"Sell"):!g_trConn?"Waiting...":analysing?"Analyzing...":"Watching"; std::string sub; if(!g_trConn) sub="Waiting for MetaTrader 5"; else if(sigNow) sub=std::string(g_hudSigDir>0?"Buy":"Sell")+" setup on "+HudTfName(g_hudSigTf?g_hudSigTf:tfm); else if(noteNow) sub=g_hudNote; else { std::string tag; TrBlockNow(tfm,&tag); if(!tag.empty()) sub=tag; else if(analysing) sub="Checking momentum..."; else { auto w=g_trTfWhy.find(tfm); sub=(w!=g_trTfWhy.end()&&!w->second.empty())?w->second:std::string("Waiting for the next candle"); } }
-          { int cx=st.left+S(32), cy=st.top+S(34), r0=S(20); HPEN p=CreatePen(PS_SOLID,S(2),Mix(kHSur,glowC,0.55)); HBRUSH nb=CreateSolidBrush(Mix(kHSur,glowC,0.10)); HGDIOBJ op=SelectObject(dc,p), ob=SelectObject(dc,nb); Ellipse(dc,cx-r0,cy-r0,cx+r0,cy+r0); SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(p); DeleteObject(nb);
+          std::string head=sigNow?(g_hudSigDir>0?"Buy":"Sell"):!g_trConn?"Waiting...":analysing?"Analyzing...":"Watching"; std::string sub; if(!g_trConn) sub="Waiting for MetaTrader 5"; else if(sigNow) sub=std::string(g_hudSigDir>0?"Buy":"Sell")+" setup on "+HudTfName(g_hudSigTf?g_hudSigTf:tfm); else if(noteNow) sub=g_hudNote; else if(analysing) sub="Checking momentum..."; else sub="Monitoring the market";
+          { int cx=st.left+S(32), cy=st.top+S(34), r0=S(20); HPEN p=CreatePen(PS_SOLID,S(2),Mix(kHSur,glowC,0.55)); HBRUSH nb=CreateSolidBrush(Mix(kHSur,glowC,0.10)); HGDIOBJ op=SelectObject(dc,p), ob=SelectObject(dc,nb); hudweb::Ellipse(dc,cx-r0,cy-r0,cx+r0,cy+r0); SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(p); DeleteObject(nb);
             double rot=analysing?(double)(now/5%360)*3.14159265/180.0:1.5707963; for(int a=0;a<3;a++){ double ang=rot+a*2.0943951; HudLine(dc,cx,cy,cx+(int)(S(11)*std::cos(ang)),cy-(int)(S(11)*std::sin(ang)),glowC,S(2)); }
-            if(analysing){ double a0=(double)(now/4%360)*3.14159265/180.0, a1=a0+3.14159265*1.2; HPEN p2=CreatePen(PS_SOLID,S(2),glowC); HGDIOBJ op2=SelectObject(dc,p2); Arc(dc,cx-r0-S(4),cy-r0-S(4),cx+r0+S(4),cy+r0+S(4),cx+(int)((r0+S(4))*std::cos(a0)),cy-(int)((r0+S(4))*std::sin(a0)),cx+(int)((r0+S(4))*std::cos(a1)),cy-(int)((r0+S(4))*std::sin(a1))); SelectObject(dc,op2); DeleteObject(p2); } }
+            if(analysing){ double a0=(double)(now/4%360)*3.14159265/180.0, a1=a0+3.14159265*1.2; HPEN p2=CreatePen(PS_SOLID,S(2),glowC); HGDIOBJ op2=SelectObject(dc,p2); hudweb::Arc(dc,cx-r0-S(4),cy-r0-S(4),cx+r0+S(4),cy+r0+S(4),cx+(int)((r0+S(4))*std::cos(a0)),cy-(int)((r0+S(4))*std::sin(a0)),cx+(int)((r0+S(4))*std::cos(a1)),cy-(int)((r0+S(4))*std::sin(a1))); SelectObject(dc,op2); DeleteObject(p2); } }
+            if(hudweb::rec){ const std::string vt=HudVoteText(tfm); auto num=[&](const char* key){ size_t p=vt.find(key); if(p==std::string::npos) return 0; size_t q=p; while(q>0&&std::isdigit((unsigned char)vt[q-1])) q--; return q<p?std::atoi(vt.c_str()+q):0; };
+                const int up=num(" buy"), dn=num(" sell"), rr=r0+S(4); HPEN pu=CreatePen(PS_SOLID,S(3),kHGrn), pd=CreatePen(PS_SOLID,S(3),kHRed), pn=CreatePen(PS_SOLID,S(3),kHBrd); HGDIOBJ keep=SelectObject(dc,pn);
+                for(int i=0;i<30;i++){ SelectObject(dc,i<up?pu:i>=30-dn?pd:pn); const double t0=(i*12-90+2)*3.14159265/180.0, t1=(i*12-90+10)*3.14159265/180.0;
+                    hudweb::Arc(dc,cx-rr,cy-rr,cx+rr,cy+rr,cx+(int)std::lround(100*rr*std::cos(t1))/100,cy+(int)std::lround(100*rr*std::sin(t1))/100,cx+(int)std::lround(100*rr*std::cos(t0))/100,cy+(int)std::lround(100*rr*std::sin(t0))/100); }
+                SelectObject(dc,keep); DeleteObject(pu); DeleteObject(pd); DeleteObject(pn); } }
           RECT h1={st.left+S(62),st.top+S(12),st.right-S(86),st.top+S(40)}; HudTxt(dc,head,h1,sigNow?sigCol:kHTxt,g_hudFMed,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS); RECT h2={st.left+S(62),st.top+S(40),st.right-S(86),st.top+S(58)}; HudTxt(dc,sub,h2,kHMut,g_hudFS,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
           { std::string pxs=!g_trConn?std::string("-"):TrFmt(g_ts.bid,g_ts.bid>=1000?2:g_ts.bid>=10?3:5); RECT pc={st.right-S(82),st.top+S(14),st.right-S(10),st.top+S(36)}; HudBox(dc,pc,Mix(kHBg,kHRed,0.12),Mix(kHBrd,kHRed,0.55),S(8)); HudTxt(dc,pxs,pc,kHRed,g_hudFS,DT_CENTER|DT_VCENTER|DT_SINGLELINE); }
           RECT sp={st.left+S(10),st.top+S(66),st.right-S(10),st.top+S(122)};
@@ -5674,7 +5654,7 @@ static void HudPaint(HDC dc,RECT rc){
     if(modalUp){
         double k=std::min(1.0,(double)(now-g_hudModalAt)/200.0); int off=(int)((1.0-k)*S(14)); RECT m={X,H0-S(66)+off,W0-X,H0-S(14)+off};
         const bool hi=g_hudSigDir>0; const COLORREF col=hi?kHGrn:kHRed; HudBox(dc,m,RGB(15,19,25),col,S(14),2);
-        int cx=m.left+S(28), oy=(m.top+m.bottom)/2; HPEN p=CreatePen(PS_SOLID,S(2),col); HBRUSH nb=CreateSolidBrush(hi?RGB(14,38,31):RGB(46,20,24)); HGDIOBJ op=SelectObject(dc,p), ob=SelectObject(dc,nb); Ellipse(dc,cx-S(16),oy-S(16),cx+S(16),oy+S(16)); SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(p); DeleteObject(nb);
+        int cx=m.left+S(28), oy=(m.top+m.bottom)/2; HPEN p=CreatePen(PS_SOLID,S(2),col); HBRUSH nb=CreateSolidBrush(hi?RGB(14,38,31):RGB(46,20,24)); HGDIOBJ op=SelectObject(dc,p), ob=SelectObject(dc,nb); hudweb::Ellipse(dc,cx-S(16),oy-S(16),cx+S(16),oy+S(16)); SelectObject(dc,op); SelectObject(dc,ob); DeleteObject(p); DeleteObject(nb);
         if(hi) HudTri(dc,POINT{cx-S(6),oy+S(4)},POINT{cx+S(6),oy+S(4)},POINT{cx,oy-S(6)},col); else HudTri(dc,POINT{cx-S(6),oy-S(4)},POINT{cx+S(6),oy-S(4)},POINT{cx,oy+S(6)},col);
         RECT h1={m.left+S(54),m.top+S(6),m.right-S(10),m.top+S(28)}; HudTxt(dc,std::string(hi?"BUY  ":"SELL  ")+(g_hudSigSym.empty()?std::string():g_hudSigSym+"  ")+HudTfName(g_hudSigTf?g_hudSigTf:tfm),h1,col,g_hudFB,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
         RECT h2={m.left+S(54),m.top+S(28),m.right-S(10),m.bottom-S(6)}; HudTxt(dc,g_hudSigHint,h2,kHMut,g_hudFS,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS); }
@@ -5713,28 +5693,41 @@ static void HudClick(int id,RECT r){
     case 12: if(g_trPending.dir!=0){ TrSignal sg=g_trPending.sg; int tf=g_trPending.tf; std::string ps=g_trPending.sym; g_trPending.dir=0; TrWithSym(ps,[&]{ TrTryOpen(sg,tf); }); } break;
     case 13: g_trPending.dir=0; TrLog("Skipped the waiting setup."); break; }
     if(g_hudWnd) InvalidateRect(g_hudWnd,nullptr,FALSE); }
+// Web look: run the normal overlay drawing off screen, note what it drew and hand that to the page.
+static void HudWebFrame(HWND h){
+    if(!hudweb::ready||!IsWindowVisible(h)) return; RECT rc; GetClientRect(h,&rc); if(rc.right<=0||rc.bottom<=0) return;
+    HDC dc=GetDC(h); HDC mem=CreateCompatibleDC(dc); HBITMAP bm=CreateCompatibleBitmap(dc,rc.right,rc.bottom); HGDIOBJ ob=SelectObject(mem,bm);
+    hudweb::ops.clear(); hudweb::rec=true; HudPaint(mem,rc); hudweb::rec=false; hudweb::Send(rc.right,rc.bottom,kHBg,kHGold);
+    SelectObject(mem,ob); DeleteObject(bm); DeleteDC(mem); ReleaseDC(h,dc); }
+static void HudWebMsg(HWND h,const std::wstring& msg){
+    if(msg==L"ready"){ HudWebFrame(h); return; }
+    wchar_t k=0; int x=0,y=0; if(swscanf(msg.c_str(),L"%lc %d %d",&k,&x,&y)!=3) return;
+    if(k==L'c') PostMessageW(h,WM_LBUTTONUP,0,MAKELPARAM(x,y));
+    else if(k==L'd'&&y<S(40)){ POINT p{x,y}; for(auto& b:g_hudHit) if(b.second<=4&&PtInRect(&b.first,p)) return; POINT sp; GetCursorPos(&sp); ReleaseCapture(); PostMessageW(h,WM_NCLBUTTONDOWN,HTCAPTION,MAKELPARAM(sp.x,sp.y)); } }
 static LRESULT CALLBACK HudProc(HWND h,UINT m,WPARAM w,LPARAM l){
     switch(m){
-    case WM_CREATE: g_hudF=CreateFontW(-S(12),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI"); g_hudFB=CreateFontW(-S(12),0,0,0,FW_BOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI"); g_hudFS=CreateFontW(-S(10),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI"); g_hudFBig=CreateFontW(-S(30),0,0,0,FW_HEAVY,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI"); SetTimer(h,1,400,nullptr); return 0;
+    case WM_CREATE: hudweb::onMsg=HudWebMsg; hudweb::Start(h); g_hudF=CreateFontW(-S(12),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI"); g_hudFB=CreateFontW(-S(12),0,0,0,FW_BOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI"); g_hudFS=CreateFontW(-S(10),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI"); g_hudFBig=CreateFontW(-S(30),0,0,0,FW_HEAVY,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI"); SetTimer(h,1,400,nullptr); return 0;
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_ERASEBKGND: return 1;
+    case WM_SIZE: hudweb::Resize(h); HudWebFrame(h); return 0;
+    case WM_MOVE: hudweb::Moved(); return 0;
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc=BeginPaint(h,&ps); RECT rc; GetClientRect(h,&rc); if(rc.right>0&&rc.bottom>0){ HDC mem=CreateCompatibleDC(dc); HBITMAP bm=CreateCompatibleBitmap(dc,rc.right,rc.bottom); HGDIOBJ ob=SelectObject(mem,bm); HudPaint(mem,rc); BitBlt(dc,0,0,rc.right,rc.bottom,mem,0,0,SRCCOPY); SelectObject(mem,ob); DeleteObject(bm); DeleteDC(mem); } EndPaint(h,&ps); return 0; }
     case WM_NCHITTEST: { POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)}; ScreenToClient(h,&p); if(p.y>=0&&p.y<S(40)){ for(auto& b:g_hudHit) if(b.second<=4&&PtInRect(&b.first,p)) return HTCLIENT; return HTCAPTION; } return HTCLIENT; }
     case WM_NCLBUTTONDBLCLK: return 0;
-    case WM_LBUTTONUP: { POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)}; auto hits=g_hudHit; for(size_t i=hits.size();i-->0;) if(PtInRect(&hits[i].first,p)){ HudClick(hits[i].second,hits[i].first); break; } return 0; }
+    case WM_LBUTTONUP: { POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)}; auto hits=g_hudHit; for(size_t i=hits.size();i-->0;) if(PtInRect(&hits[i].first,p)){ HudClick(hits[i].second,hits[i].first); break; } HudWebFrame(h); return 0; }
     case WM_EXITSIZEMOVE: { RECT r; GetWindowRect(h,&r); g_hudX=r.left; g_hudY=r.top; TrSave(); return 0; }
-    case WM_TIMER: { if(w!=1) return 0; ULONGLONG now=GetTickCount64(); if(g_hudSigTick!=0&&g_hudSigTick!=g_hudSigShown){ g_hudSigShown=g_hudSigTick; if(!g_hudCollapsed){ g_hudModal=true; g_hudModalAt=now; } }
+    case WM_TIMER: { if(w!=1) return 0; HudWebFrame(h); ULONGLONG now=GetTickCount64(); if(g_hudSigTick!=0&&g_hudSigTick!=g_hudSigShown){ g_hudSigShown=g_hudSigTick; if(!g_hudCollapsed){ g_hudModal=true; g_hudModalAt=now; } }
         if(g_hudModal&&now-g_hudModalAt>1500ull) g_hudModal=false; static int n=0; if(g_hudPin&&(++n%8)==0) SetWindowPos(h,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE); InvalidateRect(h,nullptr,FALSE); return 0; }
     case WM_CLOSE: HudShow(false); return 0;
-    case WM_DESTROY: KillTimer(h,1); for(HFONT* f:{&g_hudF,&g_hudFB,&g_hudFS,&g_hudFBig}) if(*f){ DeleteObject(*f); *f=nullptr; } g_hudWnd=nullptr; return 0; }
+    case WM_DESTROY: hudweb::Stop(); KillTimer(h,1); for(HFONT* f:{&g_hudF,&g_hudFB,&g_hudFS,&g_hudFBig}) if(*f){ DeleteObject(*f); *f=nullptr; } g_hudWnd=nullptr; return 0; }
     return DefWindowProcW(h,m,w,l); }
 // The Trading icon: a gold coin with three candlesticks, drawn with plain GDI at 4x and shrunk for soft edges.
 static HICON TrMakeIcon(int px){
     const int Z=4, N=px*Z; BITMAPINFO bi{}; bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER); bi.bmiHeader.biWidth=N; bi.bmiHeader.biHeight=-N; bi.bmiHeader.biPlanes=1; bi.bmiHeader.biBitCount=32; bi.bmiHeader.biCompression=BI_RGB;
     void* bits=nullptr; HDC sdc=GetDC(nullptr); HDC mdc=CreateCompatibleDC(sdc); HBITMAP big=CreateDIBSection(sdc,&bi,DIB_RGB_COLORS,&bits,nullptr,0); if(!big||!bits){ DeleteDC(mdc); ReleaseDC(nullptr,sdc); return nullptr; }
-    HGDIOBJ old=SelectObject(mdc,big); const COLORREF key=RGB(255,0,255); RECT all={0,0,N,N}; { HBRUSH kb=CreateSolidBrush(key); FillRect(mdc,&all,kb); DeleteObject(kb); }
-    auto circ=[&](int cx,int cy,int r,COLORREF c){ HBRUSH b=CreateSolidBrush(c); HPEN p=CreatePen(PS_SOLID,1,c); HGDIOBJ ob=SelectObject(mdc,b), op=SelectObject(mdc,p); Ellipse(mdc,cx-r,cy-r,cx+r,cy+r); SelectObject(mdc,ob); SelectObject(mdc,op); DeleteObject(b); DeleteObject(p); };
-    auto box=[&](int l,int t,int r,int b2,COLORREF c){ HBRUSH b=CreateSolidBrush(c); RECT q={l,t,r,b2}; FillRect(mdc,&q,b); DeleteObject(b); };
+    HGDIOBJ old=SelectObject(mdc,big); const COLORREF key=RGB(255,0,255); RECT all={0,0,N,N}; { HBRUSH kb=CreateSolidBrush(key); hudweb::FillRect(mdc,&all,kb); DeleteObject(kb); }
+    auto circ=[&](int cx,int cy,int r,COLORREF c){ HBRUSH b=CreateSolidBrush(c); HPEN p=CreatePen(PS_SOLID,1,c); HGDIOBJ ob=SelectObject(mdc,b), op=SelectObject(mdc,p); hudweb::Ellipse(mdc,cx-r,cy-r,cx+r,cy+r); SelectObject(mdc,ob); SelectObject(mdc,op); DeleteObject(b); DeleteObject(p); };
+    auto box=[&](int l,int t,int r,int b2,COLORREF c){ HBRUSH b=CreateSolidBrush(c); RECT q={l,t,r,b2}; hudweb::FillRect(mdc,&q,b); DeleteObject(b); };
     int c=N/2; double u=(double)N/128.0; auto U2=[&](double v){ return (int)(v*u+0.5); };
     circ(c,c,N/2-U2(2),RGB(122,82,12)); circ(c,c,N/2-U2(6),RGB(247,178,32)); circ(c,c,N/2-U2(18),RGB(24,20,13));
     const COLORREF gr=RGB(16,185,129), rd=RGB(239,68,68);

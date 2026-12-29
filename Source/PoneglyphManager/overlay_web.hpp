@@ -72,6 +72,7 @@ for(const a of f.ops){const k=a[0];
 s.innerHTML=o;});
 const send=(k,e)=>chrome.webview.postMessage(k+' '+Math.round(e.clientX*devicePixelRatio)+' '+Math.round(e.clientY*devicePixelRatio));
 addEventListener('mousedown',e=>{if(e.button==0)send('d',e)});addEventListener('mouseup',e=>{if(e.button==0)send('c',e)});
+addEventListener('contextmenu',e=>{e.preventDefault();send('r',e)});
 chrome.webview.postMessage('ready');
 </script>)PG";
 

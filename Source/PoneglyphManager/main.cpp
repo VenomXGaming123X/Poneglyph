@@ -44,6 +44,7 @@
 #include "resource.h"
 #include "overlay_web.hpp"
 #include "main_web.hpp"
+#include "trading_help.hpp"
 #include "poneglyph/util.hpp"
 #include "poneglyph/ini.hpp"
 #include "poneglyph/log.hpp"
@@ -91,7 +92,7 @@ static const int kFontCount=6; static const wchar_t* kFontNames[kFontCount]={L"I
 static const wchar_t* kSizeNames[4]={L"Small",L"Medium",L"Large",L"Extra large"}; static const int kSizeTenths[4]={90,100,110,130};
 static int g_fontIdx=0,g_sizeIdx=1,g_hover=0,g_capHover=0,g_homeScroll=0; static bool g_bold=false,g_welcome=true,g_helpOpen=false; static RECT g_helpRect{}; static int g_renderMode=0; static std::string g_exitText; static bool g_trayOpt=false,g_explainOpt=true; static bool g_running=false, g_fpsOverlay=false; static int g_playHz=0; static bool g_hzChanged=false; static std::vector<int> g_hzList; static HWND g_loungeEdit=nullptr,g_loungeSend=nullptr; static int g_loungeWho=0; static bool g_loungeLearn=false;
 enum { B_SOG_TAB0=900,B_SOG_TAB1,B_SOG_TAB2,B_SOG_TAB3,B_SOG_FOLDER,B_SOG_FOLDERSTOP,B_SOG_SCANMOD,B_SOG_TEST,B_SOG_UNTEST,B_SOG_OPENMODS,B_SOG_IDEAS,B_SOG_WEBRES,B_SOG_STUDY,B_SOG_ANALYZE,B_SOG_WS,B_SOG_ATTACH,B_SOG_MEM,B_SOG_SYNC };   // Sogeking panel: 4 tabs and their buttons
-enum { TRP_TAB0=6000, TRP_TF0=6070, TRP_NBLOCK=6046,TRP_NBIAS,TRP_NWEB,TRP_NREFRESH, TRP_START=6010,TRP_PAUSE,TRP_CLOSEBOT,TRP_CLOSEALL,TRP_CLOSEBOT2,TRP_CLOSESEL,TRP_REFRESH,TRP_OPENJ,TRP_INSTALL,TRP_OPENMT5,TRP_CHECK,TRP_IICHI,TRP_IOB,TRP_IFVG,TRP_ISWEEP, TRP_LIST=6050, TRP_TEXT0=6060, TRP_OPT0=6100, TRP_OVSHOW=6200,TRP_OVSTATE,TRP_OVOPAC,TRP_OVPIN, HUD_TABSEL=6300, TRP_IND0=6400, TRP_SCANI=6500,TRP_SCANS,TRP_AUTOMAN,TRP_ACCT,TRP_WLIST,TRP_AUTOSETUP,TRP_FOCUS,TRP_MINIMAIN,TRP_RESUME,TRP_SCANM,TRP_SCANC,TRP_TRAIN,TRP_AUTOTRAIN,TRP_HOLD,TRP_QUAL,TRP_CLOSEPROF,TRP_BALLINE,TRP_TRAIL,TRP_GOLD,TRP_DIAG,TRP_SURGE,TRP_BOARD,TRP_JVIEW,TRP_STUDY,TRP_SENDBRAIN,TRP_LUX,TRP_MATH,TRP_RUN };   // Trading panel ids
+enum { TRP_TAB0=6000, TRP_TF0=6070, TRP_NBLOCK=6046,TRP_NBIAS,TRP_NWEB,TRP_NREFRESH, TRP_START=6010,TRP_PAUSE,TRP_CLOSEBOT,TRP_CLOSEALL,TRP_CLOSEBOT2,TRP_CLOSESEL,TRP_REFRESH,TRP_OPENJ,TRP_INSTALL,TRP_OPENMT5,TRP_CHECK,TRP_IICHI,TRP_IOB,TRP_IFVG,TRP_ISWEEP, TRP_LIST=6050, TRP_TEXT0=6060, TRP_OPT0=6100, TRP_OVSHOW=6200,TRP_OVSTATE,TRP_OVOPAC,TRP_OVPIN, HUD_TABSEL=6300, TRP_IND0=6400, TRP_SCANI=6500,TRP_SCANS,TRP_AUTOMAN,TRP_ACCT,TRP_WLIST,TRP_AUTOSETUP,TRP_FOCUS,TRP_MINIMAIN,TRP_RESUME,TRP_SCANM,TRP_SCANC,TRP_TRAIN,TRP_AUTOTRAIN,TRP_HOLD,TRP_QUAL,TRP_CLOSEPROF,TRP_BALLINE,TRP_TRAIL,TRP_GOLD,TRP_SURGE,TRP_BOARD,TRP_JVIEW,TRP_STUDY,TRP_SENDBRAIN,TRP_LUX,TRP_MATH,TRP_RUN };   // Trading panel ids
 static int g_trTab=0;
 static int g_sogTab=0, g_inputPref=0, g_inputArea=0, g_inputBottom=0; static RECT g_inputSplit{}; static bool g_inputDrag=false;   // Sogeking tab; Lounge input box: preferred height, area height, drag state
 static int g_autoSync=1; static bool g_recPendingUp=false, g_recDone=false; static ULONGLONG g_recStartTick=0; static std::string g_lastLocalAns;   // crash recovery + automatic GitHub backup (0 off, 1 on, 2 on and announced)
@@ -3596,7 +3597,7 @@ R"PGEA(//+------------------------------------------------------------------+
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "1.94"
+#property version   "1.93"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -3949,25 +3950,6 @@ void BuildNews()
    }
 }
 
-// One POS line per open trade.
-string PosLines()
-{
-   string s = "";
-   for(int i = 0; i < PositionsTotal(); i++)
-   {
-      ulong t = PositionGetTicket(i);
-      if(t == 0) continue;
-      string c = PositionGetString(POSITION_COMMENT);
-      StringReplace(c, "|", "-");
-      int pd = (int)SymbolInfoInteger(PositionGetString(POSITION_SYMBOL), SYMBOL_DIGITS);
-      s += "POS|" + (string)t + "|" + (string)PositionGetInteger(POSITION_TYPE) + "|" + D(PositionGetDouble(POSITION_VOLUME), 2) + "|" +
-           D(PositionGetDouble(POSITION_PRICE_OPEN), pd) + "|" + D(PositionGetDouble(POSITION_SL), pd) + "|" + D(PositionGetDouble(POSITION_TP), pd) + "|" +
-           D(PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP), 2) + "|" + (string)PositionGetInteger(POSITION_MAGIC) + "|" +
-           PositionGetString(POSITION_SYMBOL) + "|" + c + "\n";
-   }
-   return s;
-}
-
 void WriteState()
 {
    string s = "V=1\n";
@@ -3981,7 +3963,7 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
-   s += "EAVER=1.94\n";
+   s += "EAVER=1.93\n";
    string syms = "";
    int ns = SymbolsTotal(true);
    for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
@@ -3998,7 +3980,18 @@ void WriteState()
    s += "LIVEOK=" + (LiveAllowed() ? "1" : "0") + "\n";
    s += "DAYHALT=" + (g_dayHalt ? "1" : "0") + "\n";
    s += "ALGO=" + ((TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) && MQLInfoInteger(MQL_TRADE_ALLOWED)) ? "1" : "0") + "\n";
-   s += PosLines();
+   for(int i = 0; i < PositionsTotal(); i++)
+   {
+      ulong t = PositionGetTicket(i);
+      if(t == 0) continue;
+      string c = PositionGetString(POSITION_COMMENT);
+      StringReplace(c, "|", "-");
+      int pd = (int)SymbolInfoInteger(PositionGetString(POSITION_SYMBOL), SYMBOL_DIGITS);
+      s += "POS|" + (string)t + "|" + (string)PositionGetInteger(POSITION_TYPE) + "|" + D(PositionGetDouble(POSITION_VOLUME), 2) + "|" +
+           D(PositionGetDouble(POSITION_PRICE_OPEN), pd) + "|" + D(PositionGetDouble(POSITION_SL), pd) + "|" + D(PositionGetDouble(POSITION_TP), pd) + "|" +
+           D(PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP), 2) + "|" + (string)PositionGetInteger(POSITION_MAGIC) + "|" +
+           PositionGetString(POSITION_SYMBOL) + "|" + c + "\n";
+   }
    s += g_trlText;
    s += SurgeLines();
    s += "HOLDRULE=" + (g_hold ? "1" : "0") + "\n";
@@ -4099,11 +4092,11 @@ void PollCommands()
       if(act == "OPEN") res = DoOpen(p);
       else if(act == "CLOSEALL") res = "OK|closed " + (string)CloseAll(false);
       else if(act == "CLOSEEVERY") res = "OK|closed " + (string)CloseAll(true);
-)PGEA"
-R"PGEA(      else if(act == "CLOSE" && cnt >= 3)
+      else if(act == "CLOSE" && cnt >= 3)
       {
          ulong t = (ulong)StringToInteger(p[2]);
-         res = g_trade.PositionClose(t) ? "OK|closed" : "ERR|" + g_trade.ResultRetcodeDescription();
+)PGEA"
+R"PGEA(         res = g_trade.PositionClose(t) ? "OK|closed" : "ERR|" + g_trade.ResultRetcodeDescription();
       }
       else if(act == "MODSL" && cnt >= 4)
       {
@@ -4321,11 +4314,11 @@ void ManageHold()
       int last = -1;
       int d = StringFind(cm, "-", 0);
       while(d >= 0){ last = d; d = StringFind(cm, "-", d + 1); }
-)PGEA"
-R"PGEA(      int key = (last < 0) ? 0 : (int)StringToInteger(StringSubstr(cm, last + 1));
+      int key = (last < 0) ? 0 : (int)StringToInteger(StringSubstr(cm, last + 1));
       int hold = HoldSecs(key);
       string sym = PositionGetString(POSITION_SYMBOL);
-      bool buy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+)PGEA"
+R"PGEA(      bool buy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
       double open = PositionGetDouble(POSITION_PRICE_OPEN), sl = PositionGetDouble(POSITION_SL), tp = PositionGetDouble(POSITION_TP);
       double profit = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
       long age = (long)(TimeCurrent() - (datetime)PositionGetInteger(POSITION_TIME));
@@ -4445,8 +4438,8 @@ int OnInit()
    MathSrand((int)(GetTickCount() + (uint)(ChartID() % 100000)));
    g_token = (double)MathRand() * 32768.0 + (double)MathRand() + 1.0;
    GlobalVariableSet("PGB_OWNER", g_token);
-   EventSetMillisecondTimer(200);
-   Print("PoneglyphBridge 1.94 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+   EventSetTimer(1);
+   Print("PoneglyphBridge 1.93 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 
@@ -4560,41 +4553,6 @@ void WriteHtf()
    FileMove(Fx("htf.tmp"), FILE_COMMON, Fx("htf.txt"), FILE_REWRITE | FILE_COMMON);
 }
 
-// Small, fast file for Poneglyph, written five times a second: account figures, prices and open trades.
-string PxLine(const string sym)
-{
-   int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
-   return "PX|" + sym + "|" + DoubleToString(SymbolInfoDouble(sym, SYMBOL_BID), dg) + "|" + DoubleToString(SymbolInfoDouble(sym, SYMBOL_ASK), dg) + "|" + (string)dg + "\n";
-}
-
-void WriteLive()
-{
-   string s = "V=1\n";
-   s += "T=" + (string)(long)TimeCurrent() + "\n";
-   s += "SYMBOL=" + _Symbol + "\n";
-   s += "EQUITY=" + D(AccountInfoDouble(ACCOUNT_EQUITY), 2) + "\n";
-   s += "BALANCE=" + D(AccountInfoDouble(ACCOUNT_BALANCE), 2) + "\n";
-   s += "MARGIN=" + D(AccountInfoDouble(ACCOUNT_MARGIN), 2) + "\n";
-   s += "FREEMARGIN=" + D(AccountInfoDouble(ACCOUNT_MARGIN_FREE), 2) + "\n";
-   s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
-)PGEA"
-R"PGEA(   s += PxLine(_Symbol);
-   for(int q = 0; q < ArraySize(g_ext); q++)
-   {
-      CExt *e = g_ext[q];
-      if(e == NULL) continue;
-      if(e.name != _Symbol) s += PxLine(e.name);
-   }
-   s += PosLines();
-   s += g_trlText;
-   s += "END\n";
-   int h = FileOpen(Fx("live.tmp"), FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
-   if(h == INVALID_HANDLE) return;
-   FileWriteString(h, s);
-   FileClose(h);
-   FileMove(Fx("live.tmp"), FILE_COMMON, Fx("live.txt"), FILE_REWRITE | FILE_COMMON);
-}
-
 void OnTimer()
 {
    if(GlobalVariableCheck("PGB_OWNER") && GlobalVariableGet("PGB_OWNER") != g_token)
@@ -4603,16 +4561,11 @@ void OnTimer()
       ExpertRemove();
       return;
    }
-   // the timer runs every 200 ms: trade care, commands and the fast file each time, the heavy work once a second
-   static uint lastSlow = 0;
+   AddPrice((long)TimeCurrent(), SymbolInfoDouble(_Symbol, SYMBOL_BID));
+   for(int q = 0; q < ArraySize(g_ext); q++) if(g_ext[q] != NULL) AddPriceX(g_ext[q], (long)TimeCurrent(), SymbolInfoDouble(g_ext[q].name, SYMBOL_BID));
    CheckDay();
    ManageHold();
    PollCommands();
-   WriteLive();
-   if(GetTickCount() - lastSlow < 950) return;
-   lastSlow = GetTickCount();
-   AddPrice((long)TimeCurrent(), SymbolInfoDouble(_Symbol, SYMBOL_BID));
-   for(int q = 0; q < ArraySize(g_ext); q++) if(g_ext[q] != NULL) AddPriceX(g_ext[q], (long)TimeCurrent(), SymbolInfoDouble(g_ext[q].name, SYMBOL_BID));
    StyleCharts();
    WriteHtf();
    WriteState();
@@ -4765,7 +4718,7 @@ static void TrLearnNow(const char* why){
 static void TrSendLine(const std::string& line){ g_trCmds.push_back(line); if(g_trCmds.size()>64) g_trCmds.erase(g_trCmds.begin()); std::string all; for(auto& l:g_trCmds) all+=l; fs::path d=TrBridgeDir(); if(d.empty()) return; std::error_code ec; fs::create_directories(d,ec); TrWriteAtomic(d/"cmd.txt",all); }
 static long long TrNewId(){ long long id=(long long)time(nullptr)*1000LL; if(id<=g_trCmdLast) id=g_trCmdLast+1; g_trCmdLast=id; return id; }
 static void TrOnExit(){ g_tc.mode=0; g_trPending.dir=0; g_trCmds.clear(); fs::path d=TrBridgeDir(); if(!d.empty()){ std::error_code ec; if(fs::exists(d,ec)) TrWriteAtomic(d/"cmd.txt",std::string()); } }
-static void TrRefresh(); static void TrTradesRefresh();
+static void TrRefresh();
 static void TrOnTradeClosed(const TrClosed& c){
     bool manual=(c.reason=="MANUAL"); TrOnClosed(g_tg,g_tc,g_ts.t,c.profit,manual);
     { std::ofstream o(TrJournal(),std::ios::app); if(o) o<<c.t<<"\t"<<c.ticket<<"\t"<<c.reason<<"\t"<<TrFmt(c.profit,2)<<"\t"<<c.comment<<"\t"<<c.sym<<"\n"; }
@@ -4790,12 +4743,12 @@ static std::string TrHtfWhy(const std::map<int,std::vector<TrBar>>& htf,double p
         // levels: swing highs and lows (5 candles each side) of the last 150 candles. Below the price they are support, above it resistance.
         std::vector<double> piv; for(int i=std::max(5,n-150);i<n-5;i++){ bool hi=true, lo=true; for(int j=i-5;j<=i+5;j++){ if(b[j].h>b[i].h) hi=false; if(b[j].l<b[i].l) lo=false; } if(hi) piv.push_back(b[i].h); if(lo) piv.push_back(b[i].l); }
         const bool big=q.first==1440||q.first==9999; std::vector<double> major;
-        for(double x:piv){ int hits=0; for(double y:piv) if(std::fabs(x-y)<=0.5*atr) hits++; if(big||hits>=2) major.push_back(x); }
+        for(double x:piv){ int near=0; for(double y:piv) if(std::fabs(x-y)<=0.5*atr) near++; if(big||near>=2) major.push_back(x); }
         double top=b[n-1].h, bot=b[n-1].l; for(int i=std::max(0,n-50);i<n;i++){ top=std::max(top,b[i].h); bot=std::min(bot,b[i].l); } major.push_back(top); major.push_back(bot);   // the 50-candle range edges
         const double room=std::max(slDist,(big?0.2:0.5)*atr);
         for(double x:major){ const double ahead=dir>0?x-price:price-x;   // distance to the level in the direction of the trade
             if(ahead>=-0.25*atr&&ahead<=room){ char m[160]; std::snprintf(m,sizeof m,"%s is at %s %.5g on the %s chart (only %.5g away)",dir>0?"the buy":"the sell",dir>0?"RESISTANCE":"SUPPORT",x,TrHtfTfName(q.first),std::max(0.0,ahead)); return m; } } }
-    if(!loaded) return "waiting for higher-timeframe candles from MetaTrader 5 (the bridge must be version 1.94)";
+    if(!loaded) return "waiting for higher-timeframe candles from MetaTrader 5 (the bridge must be version 1.93)";
     if(entrySec<=900&&with<=against) return "the higher timeframes do not support it ("+std::to_string(with)+" agree, "+std::to_string(against)+" against)";
     if(gold&&(loaded<6||against>0||with<4)) return "gold strict mode: needs 4 higher timeframes agreeing and none against ("+std::to_string(with)+" agree, "+std::to_string(against)+" against, "+std::to_string(loaded)+" of 7 loaded)";
     return std::string(); }
@@ -4833,8 +4786,7 @@ static bool TrTryOpen(const TrSignal& sg,int tfMin){
     g_trWhy=tfn+": "+dn+" sent: "+sg.why; TrLog(tfn+" "+dn+" "+TrFmt(lots,2)+" lot, stop "+TrFmt(sl,2)+", target "+TrFmt(tp,2)+", risk "+TrFmt(rr,2)+" %. Reason: "+sg.why); g_hudSigSym=g_ts.symbol; return true; }
 // The bot can scan several symbols: the bridge sends candles for every symbol in the selected list, and the decision code runs once per symbol with that symbol's data swapped in.
 static void TrSwapSym(TrXSym& xs){ std::swap(g_ts.symbol,xs.symbol); std::swap(g_ts.bid,xs.bid); std::swap(g_ts.ask,xs.ask); std::swap(g_ts.spread,xs.spread); std::swap(g_ts.sp,xs.sp); std::swap(g_ts.tf,xs.tf); }
-static int g_trSwapped=0;   // another symbol is swapped in: the fast feed must wait
-static bool TrWithSym(const std::string& sym,const std::function<void()>& fn){ if(sym.empty()||sym==g_ts.symbol){ fn(); return true; } auto it=g_ts.x.find(sym); if(it==g_ts.x.end()||it->second.tf.empty()) return false; TrSwapSym(it->second); g_trSwapped++; fn(); g_trSwapped--; auto it2=g_ts.x.find(sym); if(it2!=g_ts.x.end()) TrSwapSym(it2->second); return true; }
+static bool TrWithSym(const std::string& sym,const std::function<void()>& fn){ if(sym.empty()||sym==g_ts.symbol){ fn(); return true; } auto it=g_ts.x.find(sym); if(it==g_ts.x.end()||it->second.tf.empty()) return false; TrSwapSym(it->second); fn(); auto it2=g_ts.x.find(sym); if(it2!=g_ts.x.end()) TrSwapSym(it2->second); return true; }
 static std::vector<std::string> TrTargets(){ std::vector<std::string> v; if(g_trWl.empty()) v.push_back(g_ts.symbol); else for(auto& q:g_trWl) v.push_back(q); return v; }
 // Dry-run scans for the Dashboard. Nothing is ever sent to MetaTrader 5 from here.
 static void TrScanShow(bool indicators){
@@ -4973,23 +4925,10 @@ static void TrGuardTick(){
         if(!i.get(sec.c_str(),"DayKey","").empty()){ g_tg.dayKey=std::strtoll(i.get(sec.c_str(),"DayKey","-1").c_str(),nullptr,10); g_tg.dayStartEq=std::strtod(i.get(sec.c_str(),"DayStartEq","0").c_str(),nullptr); g_tg.tradesToday=i.getInt(sec.c_str(),"Trades",0); g_tg.streak=i.getInt(sec.c_str(),"Streak",0); g_tg.cooldownUntil=std::strtoll(i.get(sec.c_str(),"Cooldown","0").c_str(),nullptr,10); g_tg.recent=(unsigned)i.getInt(sec.c_str(),"Recent",0); g_tg.recentN=i.getInt(sec.c_str(),"RecentN",0); g_tg.dayHalt=i.getBool(sec.c_str(),"Halt",false); } }
     std::string sig=std::to_string(g_tg.dayKey)+"|"+TrFmt(g_tg.dayStartEq,2)+"|"+std::to_string(g_tg.tradesToday)+"|"+std::to_string(g_tg.streak)+"|"+std::to_string(g_tg.cooldownUntil)+"|"+std::to_string(g_tg.recent)+"|"+std::to_string(g_tg.recentN)+"|"+(g_tg.dayHalt?"1":"0"); if(sig==saved||g_tg.dayKey<0) return; saved=sig;
     IniFile i; i.load(p); std::string sec="Acct"+std::to_string(login); i.set(sec.c_str(),"DayKey",std::to_string(g_tg.dayKey)); i.set(sec.c_str(),"DayStartEq",TrFmt(g_tg.dayStartEq,2)); i.setInt(sec.c_str(),"Trades",g_tg.tradesToday); i.setInt(sec.c_str(),"Streak",g_tg.streak); i.set(sec.c_str(),"Cooldown",std::to_string(g_tg.cooldownUntil)); i.setInt(sec.c_str(),"Recent",(int)g_tg.recent); i.setInt(sec.c_str(),"RecentN",g_tg.recentN); i.setBool(sec.c_str(),"Halt",g_tg.dayHalt); i.save(p); }
-// The fast feed (five times a second): open trades, account figures and prices, so the Trades table follows MetaTrader 5.
-struct TrPx{ double bid=0,ask=0; };
-static std::map<std::string,int> g_trDigits; static TrState g_trLive; static std::map<std::string,TrPx> g_trPx; static bool g_trLiveOk=false; static long long g_trLiveAge=-1;
-static ULONGLONG g_trPingAt=0; static long long g_trPingId=0; static std::string g_trDiag;
-static void TrLiveApply(){ if(!g_trLiveOk||!g_trConn||g_trSwapped) return; g_ts.pos=g_trLive.pos; g_ts.trl=g_trLive.trl; g_ts.equity=g_trLive.equity; g_ts.balance=g_trLive.balance; g_ts.margin=g_trLive.margin; g_ts.freeMargin=g_trLive.freeMargin; g_ts.marginLevel=g_trLive.marginLevel;
-    auto c=g_trPx.find(g_ts.symbol); if(c!=g_trPx.end()){ g_ts.bid=c->second.bid; g_ts.ask=c->second.ask; } for(auto& x:g_ts.x){ auto i=g_trPx.find(x.first); if(i!=g_trPx.end()){ x.second.bid=i->second.bid; x.second.ask=i->second.ask; } } }
-static void TrDiagPing(){ if(!g_trPingId) return; const std::string a=TrReadAll(TrBridgeDir()/"ack.txt"); const bool got=a.rfind(std::to_string(g_trPingId)+"|",0)==0; const long long ms=(long long)(GetTickCount64()-g_trPingAt);
-    if(!got&&ms<5000) return; g_trDiag+=got?"  Command round trip to MetaTrader 5: "+std::to_string(ms)+" ms"+(ms>1500?"  <-- SLOW":"  (OK)")+"\n":std::string("  Command round trip: NO ANSWER in 5 seconds  <-- PROBLEM\n"); g_trPingId=0; g_trShown[7].clear(); TrRefresh(); }
-static void TrLiveTick(){ TrDiagPing(); std::error_code ec; const fs::path p=TrBridgeDir()/"live.txt"; static fs::file_time_type seen{};
-    const auto lw=fs::last_write_time(p,ec); if(ec){ g_trLiveOk=false; g_trLiveAge=-1; return; } g_trLiveAge=(long long)std::chrono::duration_cast<std::chrono::milliseconds>(fs::file_time_type::clock::now()-lw).count(); if(g_trLiveAge>3000){ g_trLiveOk=false; return; } if(lw==seen||g_trSwapped) return;
-    const std::string txt=TrReadAll(p); if(txt.find("\nEND")==std::string::npos) return; TrState st=TrParse(txt); if(!st.ok) return; seen=lw; g_trLive=st;
-    size_t at=0; while((at=txt.find("\nPX|",at))!=std::string::npos){ const size_t e=txt.find('\n',at+1); auto v=TrSplit(txt.substr(at+1,e==std::string::npos?std::string::npos:e-at-1),'|'); if(v.size()>=5){ TrPx x; x.bid=TrNum(v,2); x.ask=TrNum(v,3); g_trPx[v[1]]=x; g_trDigits[v[1]]=(int)TrNum(v,4); } at+=4; }
-    g_trLiveOk=true; TrLiveApply(); if(g_trTab==1) TrTradesRefresh(); }
 static void TrTick(){
     fs::path dir=TrBridgeDir(); std::error_code ec; bool fresh=false; fs::path sp=dir/"state.txt";
     if(!dir.empty()&&fs::exists(sp,ec)){ auto lw=fs::last_write_time(sp,ec); if(!ec){ auto age=fs::file_time_type::clock::now()-lw; fresh=age<std::chrono::seconds(12); g_trAgeMs=(long long)std::chrono::duration_cast<std::chrono::milliseconds>(age).count(); } }
-    g_trConn=false; if(fresh){ TrState s=TrParse(TrReadAll(sp)); if(s.ok){ g_ts=s; g_trConn=true; TrLiveApply(); TrHtfRead(dir); } }
+    g_trConn=false; if(fresh){ TrState s=TrParse(TrReadAll(sp)); if(s.ok){ g_ts=s; g_trConn=true; TrHtfRead(dir); } }
     if(!g_trConn){ if(g_tc.mode==1) g_trWhy="MetaTrader 5 is not answering (the bridge is not running)"; TrFixPoll(); TrFixTick(false); TrRefresh(); return; }
     TrGuardTick(); TrSetupPoll(); TrFixPoll(); TrFixTick(true); TrSyncCfg(); TrSyncWl(); TrTrainTick(); TrBridgeUpdateTick(); TrWatchdog(); TrAudit(); TrCalibTick(); if(g_trLastSym!=g_ts.symbol){ g_trLastSym=g_ts.symbol; TrSave(); }
     TrNewsKick(false); TrAiMaybeAsk(); for(auto& nsym:TrTargets()) TrWithSym(nsym,[&]{ TrNewsWatch(); });
@@ -5008,7 +4947,7 @@ static std::string TrMmSs(long long sec){ if(sec<0) sec=0; char b[32]; if(sec>=3
 static bool TrBridgeNew(){ return atof(g_ts.eaVer.c_str())>=1.895; }
 // What the "Hold" column of the trades table shows for one trade: the holding time countdown, or what the smart trailing stop is doing.
 static std::string TrPipFmt(double p){ char b[32]; std::snprintf(b,sizeof b,"%+.1f pips",std::fabs(p)<0.05?0.0:p); return b; }
-static std::string TrPriceText(const std::string& sym,double v){ if(v<=0) return "-"; auto d=g_trDigits.find(sym); const double pip=TrPipSize(sym,0); return TrFmt(v,d!=g_trDigits.end()?d->second:(pip>=1.0?2:pip>=0.01?3:5)); }
+static std::string TrPriceText(const std::string& sym,double v){ if(v<=0) return "-"; const double pip=TrPipSize(sym,0); return TrFmt(v,pip>=1.0?2:pip>=0.01?3:5); }
 static double TrCurPips(const TrPos& p){ double bid=0,ask=0; if(p.symbol==g_ts.symbol){ bid=g_ts.bid; ask=g_ts.ask; } else { auto x=g_ts.x.find(p.symbol); if(x!=g_ts.x.end()){ bid=x->second.bid; ask=x->second.ask; } }
     const double pip=TrPipSize(p.symbol,0), now=p.type==0?bid:ask; if(now>0&&pip>0) return (p.type==0?now-p.open:p.open-now)/pip; auto it=g_ts.trl.find(p.ticket); return it!=g_ts.trl.end()?it->second.curPips:0.0; }
 // "Pips / Trail" column: live pips, what the stop has locked in, and a STEP marker for 10 seconds after the stop moved.
@@ -5086,9 +5025,8 @@ static std::vector<TrBoardRow> TrBoard(){
         if(bt.empty()){ if(r.n>0) bt="not enough data yet"; else if((g_tc.indMask>>j)&1u) bt="no data yet"; else bt="off in Strategy"; } r.eff=bt; v.push_back(r); }
     std::stable_sort(v.begin(),v.end(),[](const TrBoardRow& a,const TrBoardRow& b){ bool ha=a.n>=8, hb=b.n>=8; if(ha!=hb) return ha; double ra=a.n>0?a.w/a.n:-1, rb=b.n>0?b.w/b.n:-1; if(std::fabs(ra-rb)>1e-9) return ra>rb; return a.n>b.n; });
     return v; }
-static void TrListKeepTop(HWND lv,int top);
-static void TrBoardFill(){ if(!g_trBoard) return; auto v=TrBoard(); std::string sig; for(auto& r:v) sig+=std::to_string(r.j)+":"+std::to_string((int)r.n)+":"+std::to_string((int)r.w)+r.eff+";"; if(sig==g_trBoardSig) return; g_trBoardSig=sig; const int top=ListView_GetTopIndex(g_trBoard); SendMessageW(g_trBoard,WM_SETREDRAW,FALSE,0); ListView_DeleteAllItems(g_trBoard); int row=0;
-    for(auto& r:v){ std::wstring c[4]={W("#"+std::to_string(row+1)),W(kTrInd[r.j].name),r.n>0?W(std::to_string((int)(100.0*r.w/r.n+0.5))+"%   ("+std::to_string((int)(r.n+0.5))+")"):std::wstring(L"-"),W(r.eff)}; LVITEMW it{}; it.mask=LVIF_TEXT; it.iItem=row; it.pszText=(LPWSTR)c[0].c_str(); int ix=ListView_InsertItem(g_trBoard,&it); for(int k=1;k<4;k++) ListView_SetItemText(g_trBoard,ix,k,(LPWSTR)c[k].c_str()); row++; } TrListKeepTop(g_trBoard,top); SendMessageW(g_trBoard,WM_SETREDRAW,TRUE,0); InvalidateRect(g_trBoard,nullptr,FALSE); }
+static void TrBoardFill(){ if(!g_trBoard) return; auto v=TrBoard(); std::string sig; for(auto& r:v) sig+=std::to_string(r.j)+":"+std::to_string((int)r.n)+":"+std::to_string((int)r.w)+r.eff+";"; if(sig==g_trBoardSig) return; g_trBoardSig=sig; ListView_DeleteAllItems(g_trBoard); int row=0;
+    for(auto& r:v){ std::wstring c[4]={W("#"+std::to_string(row+1)),W(kTrInd[r.j].name),r.n>0?W(std::to_string((int)(100.0*r.w/r.n+0.5))+"%   ("+std::to_string((int)(r.n+0.5))+")"):std::wstring(L"-"),W(r.eff)}; LVITEMW it{}; it.mask=LVIF_TEXT; it.iItem=row; it.pszText=(LPWSTR)c[0].c_str(); int ix=ListView_InsertItem(g_trBoard,&it); for(int k=1;k<4;k++) ListView_SetItemText(g_trBoard,ix,k,(LPWSTR)c[k].c_str()); row++; } }
 static std::string TrBoardText(){ auto v=TrBoard(); std::string t; int i=0; for(auto& r:v){ i++; t+="#"+std::to_string(i)+" "+kTrInd[r.j].name+": "+(r.n>0?std::to_string((int)(100.0*r.w/r.n+0.5))+"% of "+std::to_string((int)(r.n+0.5)):std::string("no data"))+", best on "+r.eff+". "; } return t; }
 static std::string TrPrimText(){ std::string t; for(auto& kv:g_trPrimMask){ if(!kv.second) continue; std::string n; for(int j=0;j<kTrIndN;j++) if((kv.second>>j)&1u) n+=(n.empty()?"":", ")+std::string(kTrInd[j].name); t+="  "+kv.first+": "+n+"\n"; } return t; }
 static void TrSendBrain(){
@@ -5307,7 +5245,7 @@ static void TrSortMarks(){ if(!g_trList) return; static const wchar_t* nm[11]={L
     if(HWND hd=ListView_GetHeader(g_trList)) InvalidateRect(hd,nullptr,TRUE); }
 static void TrThemeList(){ static COLORREF lb=CLR_INVALID, lt=CLR_INVALID; if(lb==T().listAlt&&lt==T().text) return; lb=T().listAlt; lt=T().text;
     for(HWND lv:{g_trList,g_trBoard}){ if(!lv) continue; ListView_SetBkColor(lv,lb); ListView_SetTextBkColor(lv,lb); ListView_SetTextColor(lv,lt); InvalidateRect(lv,nullptr,TRUE); if(HWND hd=ListView_GetHeader(lv)) InvalidateRect(hd,nullptr,TRUE); } }
-static void TrJApply(){ if(g_trText[6]){ POINT z{0,0}; SendMessageW(g_trText[6],EM_SETSCROLLPOS,0,(LPARAM)&z); } if(g_trBoard) ShowWindow(g_trBoard,(g_trTab==6&&g_trJView==0)?SW_SHOW:SW_HIDE); TrLayout(); g_trShown[6].clear(); g_trBoardSig.clear(); TrRefresh(); }
+static void TrJApply(){ if(g_trBoard) ShowWindow(g_trBoard,(g_trTab==6&&g_trJView==0)?SW_SHOW:SW_HIDE); TrLayout(); g_trShown[6].clear(); g_trBoardSig.clear(); TrRefresh(); }
 static LRESULT TrListNotify(LPARAM l){ NMHDR* nh=(NMHDR*)l;
     if(nh->code==LVN_COLUMNCLICK&&nh->hwndFrom==g_trList){ int c=((NMLISTVIEW*)l)->iSubItem; if(c==g_trSortCol) g_trSortAsc=!g_trSortAsc; else { g_trSortCol=c; g_trSortAsc=!(c==4||c==7||c==8); } TrSortMarks(); g_trListSig.clear(); TrRefresh(); return 0; }
     if(nh->code==NM_CUSTOMDRAW){ auto* cd=(NMLVCUSTOMDRAW*)l; DWORD st=cd->nmcd.dwDrawStage;
@@ -5319,35 +5257,24 @@ static LRESULT TrListNotify(LPARAM l){ NMHDR* nh=(NMHDR*)l;
             if(cd->iSubItem==7&&!sel&&nh->hwndFrom==g_trList){ wchar_t b[40]={0}; ListView_GetItemText(g_trList,row,7,b,40); double v=_wtof(b); if(v>0) cd->clrText=T().ok; else if(v<0) cd->clrText=T().danger; }
             return CDRF_NEWFONT; } }
     return 0; }
-// Puts a list back where it was scrolled to after its rows were rebuilt.
-static void TrListKeepTop(HWND lv,int top){ const int n=ListView_GetItemCount(lv); if(n<=0||top<=0) return; top=std::min(top,n-1); RECT r{}; if(!ListView_GetItemRect(lv,0,&r,LVIR_BOUNDS)) return; ListView_Scroll(lv,0,(top-ListView_GetTopIndex(lv))*(r.bottom-r.top)); }
-// Rewrites a text box without blinking and without losing the scroll position. Waits while the mouse is dragging in it.
-static bool TrPutQuiet(HWND h,const std::string& text,bool mono){
-    if(!h||GetCapture()==h) return false; POINT at{0,0}; SendMessageW(h,EM_GETSCROLLPOS,0,(LPARAM)&at); SendMessageW(h,WM_SETREDRAW,FALSE,0);
-    PutText(h,text,mono); SendMessageW(h,EM_SETSEL,0,0); SendMessageW(h,EM_SETSCROLLPOS,0,(LPARAM)&at);
-    SendMessageW(h,WM_SETREDRAW,TRUE,0); InvalidateRect(h,nullptr,FALSE); return true; }
-static void TrTradesRefresh(){
-    if(!g_trWnd||!IsWindowVisible(g_trWnd)) return;
-    if(g_trTab==1&&g_trAcctLine){ std::string a="Balance  "+TrFmt(g_ts.balance,2)+"      Equity  "+TrFmt(g_ts.equity,2)+"      Margin  "+(g_ts.margin>=0?TrFmt(g_ts.margin,2):std::string("n/a"))+"      Free  "+(g_ts.freeMargin>=0?TrFmt(g_ts.freeMargin,2):std::string("n/a"))+"      Level  "+(g_ts.marginLevel>0?TrFmt(g_ts.marginLevel,0)+"%":std::string("-")); if(!g_trConn) a="MetaTrader 5 is not connected: account figures are not available."; std::wstring w2=W(a); wchar_t cur[300]={0}; GetWindowTextW(g_trAcctLine,cur,300); if(w2!=cur) SetWindowTextW(g_trAcctLine,w2.c_str()); }
-    if(g_trTab==1&&g_trList){ std::string sig=std::to_string(g_trSortCol)+(g_trSortAsc?"a":"d"); for(auto& p:g_ts.pos) sig+=std::to_string(p.ticket)+TrFmt(p.profit,2)+TrFmt(p.sl,2)+TrHoldText(p)+TrPipTrailText(p)+";"; if(sig!=g_trListSig){ g_trListSig=sig; int sel=SelRow(g_trList); long long keep=0; if(sel>=0){ wchar_t b[40]={0}; ListView_GetItemText(g_trList,sel,0,b,40); keep=_wtoi64(b); }
-        std::vector<TrPos> sv=g_ts.pos; if(g_trSortCol>=0){ int sc=g_trSortCol; bool as=g_trSortAsc; std::stable_sort(sv.begin(),sv.end(),[sc,as](const TrPos& a,const TrPos& b){ int c=0; switch(sc){ case 0: c=(a.ticket<b.ticket)?-1:(a.ticket>b.ticket?1:0); break; case 1: c=a.symbol.compare(b.symbol); break; case 2: c=TrKeyOf(a.comment)-TrKeyOf(b.comment); break; case 3: c=(a.type<b.type)?-1:(a.type>b.type?1:0); break; case 4: c=(a.lots<b.lots)?-1:(a.lots>b.lots?1:0); break; case 5: c=(a.open<b.open)?-1:(a.open>b.open?1:0); break; case 6: c=(a.sl<b.sl)?-1:(a.sl>b.sl?1:0); break; case 7: c=(a.profit<b.profit)?-1:(a.profit>b.profit?1:0); break; case 8: c=(TrCurPips(a)<TrCurPips(b))?-1:(TrCurPips(a)>TrCurPips(b)?1:0); break; case 9: c=TrHoldText(a).compare(TrHoldText(b)); break; default: c=(int)(a.magic==kTrMagic)-(int)(b.magic==kTrMagic); break; } return as?(c<0):(c>0); }); }
-        bool same=ListView_GetItemCount(g_trList)==(int)sv.size(); if(same) for(int r=0;r<(int)sv.size()&&same;r++){ wchar_t b[40]={0}; ListView_GetItemText(g_trList,r,0,b,40); if(_wtoi64(b)!=sv[r].ticket) same=false; }
-        const int top=ListView_GetTopIndex(g_trList); if(!same){ SendMessageW(g_trList,WM_SETREDRAW,FALSE,0); ListView_DeleteAllItems(g_trList); }
-        for(int row=0;row<(int)sv.size();row++){ const TrPos& p=sv[row]; int key=(p.magic==kTrMagic)?TrKeyOf(p.comment):0; std::wstring c[11]={W(std::to_string(p.ticket)),W(p.symbol),key>0?W(TrTfShort(key)):std::wstring(L"-"),p.type==0?L"Buy":L"Sell",W(TrFmt(p.lots,2)),W(TrPriceText(p.symbol,p.open)),W(TrPriceText(p.symbol,p.sl)),W(TrFmt(p.profit,2)),W(TrPipTrailText(p)),W(TrHoldText(p)),p.magic==kTrMagic?L"Bot":L"You"};
-            if(!same){ LVITEMW it{}; it.mask=LVIF_TEXT; it.iItem=row; it.pszText=(LPWSTR)c[0].c_str(); int ix=ListView_InsertItem(g_trList,&it); for(int k=1;k<11;k++) ListView_SetItemText(g_trList,ix,k,(LPWSTR)c[k].c_str()); if(p.ticket==keep) ListView_SetItemState(g_trList,ix,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED); }
-            else for(int k=1;k<11;k++){ wchar_t cur[200]={0}; ListView_GetItemText(g_trList,row,k,cur,200); if(c[k]!=cur) ListView_SetItemText(g_trList,row,k,(LPWSTR)c[k].c_str()); } } if(!same){ TrListKeepTop(g_trList,top); SendMessageW(g_trList,WM_SETREDRAW,TRUE,0); InvalidateRect(g_trList,nullptr,FALSE); } } }
-}
 static void TrRefresh(){
     if(!g_trWnd||!IsWindowVisible(g_trWnd)) return; TrThemeList(); if(g_trLuxDone.exchange(false)){ std::string lt; { std::lock_guard<std::mutex> lk(g_trLuxMu); lt=g_trLuxTxt; } if(!lt.empty()) BrainLearn("What new indicator ideas does the LuxAlgo library have?",lt.substr(0,1500)); TrLog("LuxAlgo library check finished."); g_trShown[6].clear(); }
-    auto put=[&](int tab,const std::string& s){ if(g_trText[tab]&&g_trShown[tab]!=s&&TrPutQuiet(g_trText[tab],s,tab==0||tab==2||tab==5||tab==6)) g_trShown[tab]=s; };
-    if(g_trTab==0) put(0,TrDash()); if(g_trTab==6){ put(6,g_trJView==0?TrJournalText():TrStudyText()); if(g_trJView==0) TrBoardFill(); } if(g_trTab==7) put(7,(g_trDiag.empty()?std::string():g_trDiag+"\n")+TrSetupText()); if(g_trTab==5) put(5,TrNewsText()); if(g_trTab==2) put(2,TrTfText());
+    auto put=[&](int tab,const std::string& s){ if(g_trText[tab]&&g_trShown[tab]!=s){ g_trShown[tab]=s; PutText(g_trText[tab],s,tab==0||tab==2||tab==5||tab==6); } };
+    if(g_trTab==0) put(0,TrDash()); if(g_trTab==6){ put(6,g_trJView==0?TrJournalText():TrStudyText()); if(g_trJView==0) TrBoardFill(); } if(g_trTab==7) put(7,TrSetupText()); if(g_trTab==5) put(5,TrNewsText()); if(g_trTab==2) put(2,TrTfText());
     TrDdTexts();
     if(g_trTab==3) put(3,TrStrategyText());
     if(g_trTab==4) put(4,"Click a setting to open its list and pick a value.\nThe bridge in MetaTrader 5 has its own hard limits (biggest lot, most open trades, daily loss). If they are lower than these, the bridge wins.\nIf the smallest lot would risk more than twice your risk %, the trade is skipped instead of forced.");
     for(auto& o:g_trOpts){ HWND b=GetDlgItem(g_trWnd,o.id); if(!b) continue; std::wstring w=W(TrOptText(o)); wchar_t cur[200]={0}; GetWindowTextW(b,cur,200); if(w!=cur){ SetWindowTextW(b,w.c_str()); InvalidateRect(b,nullptr,FALSE); } }
     { const wchar_t* st=g_tc.mode==1?L"STOP BOT":L"START BOT"; HWND b=GetDlgItem(g_trWnd,TRP_START); wchar_t cur[64]={0}; GetWindowTextW(b,cur,64); if(wcscmp(cur,st)){ SetWindowTextW(b,st); InvalidateRect(b,nullptr,FALSE); }
       const wchar_t* pz=g_tg.paused?L"RESUME":L"PAUSE"; HWND p=GetDlgItem(g_trWnd,TRP_PAUSE); GetWindowTextW(p,cur,64); if(wcscmp(cur,pz)){ SetWindowTextW(p,pz); InvalidateRect(p,nullptr,FALSE); } }
-    TrTradesRefresh(); }
+    if(g_trTab==1&&g_trAcctLine){ std::string a="Balance  "+TrFmt(g_ts.balance,2)+"      Equity  "+TrFmt(g_ts.equity,2)+"      Margin  "+(g_ts.margin>=0?TrFmt(g_ts.margin,2):std::string("n/a"))+"      Free  "+(g_ts.freeMargin>=0?TrFmt(g_ts.freeMargin,2):std::string("n/a"))+"      Level  "+(g_ts.marginLevel>0?TrFmt(g_ts.marginLevel,0)+"%":std::string("-")); if(!g_trConn) a="MetaTrader 5 is not connected: account figures are not available."; std::wstring w2=W(a); wchar_t cur[300]={0}; GetWindowTextW(g_trAcctLine,cur,300); if(w2!=cur) SetWindowTextW(g_trAcctLine,w2.c_str()); }
+    if(g_trTab==1&&g_trList){ std::string sig=std::to_string(g_trSortCol)+(g_trSortAsc?"a":"d"); for(auto& p:g_ts.pos) sig+=std::to_string(p.ticket)+TrFmt(p.profit,2)+TrFmt(p.sl,2)+TrHoldText(p)+TrPipTrailText(p)+";"; if(sig!=g_trListSig){ g_trListSig=sig; int sel=SelRow(g_trList); long long keep=0; if(sel>=0){ wchar_t b[40]={0}; ListView_GetItemText(g_trList,sel,0,b,40); keep=_wtoi64(b); }
+        std::vector<TrPos> sv=g_ts.pos; if(g_trSortCol>=0){ int sc=g_trSortCol; bool as=g_trSortAsc; std::stable_sort(sv.begin(),sv.end(),[sc,as](const TrPos& a,const TrPos& b){ int c=0; switch(sc){ case 0: c=(a.ticket<b.ticket)?-1:(a.ticket>b.ticket?1:0); break; case 1: c=a.symbol.compare(b.symbol); break; case 2: c=TrKeyOf(a.comment)-TrKeyOf(b.comment); break; case 3: c=(a.type<b.type)?-1:(a.type>b.type?1:0); break; case 4: c=(a.lots<b.lots)?-1:(a.lots>b.lots?1:0); break; case 5: c=(a.open<b.open)?-1:(a.open>b.open?1:0); break; case 6: c=(a.sl<b.sl)?-1:(a.sl>b.sl?1:0); break; case 7: c=(a.profit<b.profit)?-1:(a.profit>b.profit?1:0); break; case 8: c=(TrCurPips(a)<TrCurPips(b))?-1:(TrCurPips(a)>TrCurPips(b)?1:0); break; case 9: c=TrHoldText(a).compare(TrHoldText(b)); break; default: c=(int)(a.magic==kTrMagic)-(int)(b.magic==kTrMagic); break; } return as?(c<0):(c>0); }); }
+        bool same=ListView_GetItemCount(g_trList)==(int)sv.size(); if(same) for(int r=0;r<(int)sv.size()&&same;r++){ wchar_t b[40]={0}; ListView_GetItemText(g_trList,r,0,b,40); if(_wtoi64(b)!=sv[r].ticket) same=false; }
+        if(!same) ListView_DeleteAllItems(g_trList);
+        for(int row=0;row<(int)sv.size();row++){ const TrPos& p=sv[row]; int key=(p.magic==kTrMagic)?TrKeyOf(p.comment):0; std::wstring c[11]={W(std::to_string(p.ticket)),W(p.symbol),key>0?W(TrTfShort(key)):std::wstring(L"-"),p.type==0?L"Buy":L"Sell",W(TrFmt(p.lots,2)),W(TrPriceText(p.symbol,p.open)),W(TrPriceText(p.symbol,p.sl)),W(TrFmt(p.profit,2)),W(TrPipTrailText(p)),W(TrHoldText(p)),p.magic==kTrMagic?L"Bot":L"You"};
+            if(!same){ LVITEMW it{}; it.mask=LVIF_TEXT; it.iItem=row; it.pszText=(LPWSTR)c[0].c_str(); int ix=ListView_InsertItem(g_trList,&it); for(int k=1;k<11;k++) ListView_SetItemText(g_trList,ix,k,(LPWSTR)c[k].c_str()); if(p.ticket==keep) ListView_SetItemState(g_trList,ix,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED); }
+            else for(int k=1;k<11;k++){ wchar_t cur[200]={0}; ListView_GetItemText(g_trList,row,k,cur,200); if(c[k]!=cur) ListView_SetItemText(g_trList,row,k,(LPWSTR)c[k].c_str()); } } } } }
 static void TrCloseBot(bool everything){
     if(!g_trConn){ Msg("MetaTrader 5 is not connected","The bridge is not answering, so Poneglyph cannot close trades. Close them in MetaTrader 5 itself: Trade tab, right-click, Close."); return; }
     if(everything&&!Ask("Close EVERY trade?","This closes every open trade on the account, including trades the bot did not open. Continue?")) return;
@@ -5597,31 +5524,11 @@ static void TrWatchdog(){
         double spr=0,pt=0; if(p.symbol==g_ts.symbol){ spr=g_ts.spread; pt=g_ts.sp.point; } else { auto x=g_ts.x.find(p.symbol); if(x!=g_ts.x.end()){ spr=x->second.spread; pt=x->second.sp.point; } } if(pt<=0) continue;
         double be=buy?p.open+spr*pt:p.open-spr*pt; TrSendLine(std::to_string(TrNewId())+"|MODSL|"+std::to_string(p.ticket)+"|"+TrFmt(be,8)+"\n");
         TrLog("Poneglyph stepped in: trade "+std::to_string(p.ticket)+" ("+p.symbol+") is in profit but its stop was still on the losing side, so Poneglyph asked the bridge to move it to break-even."); } }
-static void TrBridgeUpdateTick(){ static bool upd=false; if(!upd&&g_trConn&&g_ts.eaVer!="1.94"&&(g_tc.mode!=1||!TrAnyBotTrade())&&!g_trFixBusy&&!g_trFixFinished.load()){ upd=true; TrLog(std::string("The bridge inside MetaTrader 5 is an older version (")+(g_ts.eaVer.empty()?std::string("before 1.50"):g_ts.eaVer)+"). Poneglyph updates it now so every selected symbol can be scanned."); g_trStartAfterFix=false; TrFixStart(false); } }
+static void TrBridgeUpdateTick(){ static bool upd=false; if(!upd&&g_trConn&&g_ts.eaVer!="1.93"&&(g_tc.mode!=1||!TrAnyBotTrade())&&!g_trFixBusy&&!g_trFixFinished.load()){ upd=true; TrLog(std::string("The bridge inside MetaTrader 5 is an older version (")+(g_ts.eaVer.empty()?std::string("before 1.50"):g_ts.eaVer)+"). Poneglyph updates it now so every selected symbol can be scanned."); g_trStartAfterFix=false; TrFixStart(false); } }
 static void TrInstallBridge(){ g_trStartAfterFix=false; TrFixStart(true); }
 static void TrSetupPoll(){ if(!g_trSetupDone.exchange(false)) return; std::string m; { std::lock_guard<std::mutex> lk(g_trSetupMu); m=g_trSetupMsg; } TrLog("Bridge set-up finished."); Msg("Bridge set-up",m); }
 static void TrStartStop();
 static void TrStartStopImpl();
-// Diagnostic Scan: checks the link, the data and the sums and says plainly what is wrong. It sends one PING and changes nothing.
-static void TrDiagScan(){
-    int bad=0; std::string t="DIAGNOSTIC SCAN\n\nCONNECTION\n"; auto line=[&](bool ok,const std::string& m){ t+=std::string(ok?"  OK       ":"  PROBLEM  ")+m+"\n"; if(!ok) bad++; };
-    line(g_trConn,g_trConn?"MetaTrader 5 is answering (full data "+std::to_string(g_trAgeMs)+" ms old)":std::string("MetaTrader 5 is not answering"));
-    if(g_trConn){
-        line(g_ts.eaVer=="1.94","bridge version "+(g_ts.eaVer.empty()?std::string("unknown"):g_ts.eaVer)+" (needed: 1.94)");
-        line(g_trLiveOk&&g_trLiveAge<=1000,g_trLiveOk?"live feed "+std::to_string(g_trLiveAge)+" ms old":std::string("no live feed (old bridge, or MetaTrader 5 is frozen)"));
-        line(g_ts.algoOk,"Algo Trading switched on in MetaTrader 5"); line(!g_ts.real,g_ts.real?"REAL MONEY account. Test on a demo account first":"demo account");
-        t+="\nOPEN BOT TRADES\n"; int n=0; for(const auto& p:g_ts.pos){ if(p.magic!=kTrMagic) continue; n++; auto it=g_ts.trl.find(p.ticket); const bool have=it!=g_ts.trl.end(); const double mine=TrCurPips(p);
-            line(p.sl>0&&have&&std::fabs(mine-it->second.curPips)<=TrStepPips(TrKeyOf(p.comment)),p.symbol+" "+std::to_string(p.ticket)+": "+TrPipFmt(mine)+" here, "+(have?TrPipFmt(it->second.curPips):std::string("nothing"))+" in MetaTrader 5"+(p.sl>0?"":", NO STOP LOSS")); }
-        if(!n) t+="  none open\n";
-        t+="\nSYMBOLS (check the pip size against your broker)\n";
-        for(const auto& sym:TrTargets()) if(!TrWithSym(sym,[&]{ const double pip=TrPipSize(sym,g_ts.sp.point); auto h=g_trHtf.find(sym); const int htf=h==g_trHtf.end()?0:(int)h->second.size(); std::string old; for(int k=0;k<kTrTfN;k++){ if(!((g_tc.tfMask>>k)&1)) continue; const int key=kTrTfs[k].min; auto q=g_ts.tf.find(key); if(q==g_ts.tf.end()||q->second.size()<80||g_ts.t-q->second.back().t>3LL*TrTfSec(key)+120) old+=" "+TrTfShort(key); }
-            line(htf>=6&&old.empty(),sym+": 1 pip = "+TrFmt(pip,pip<0.001?4:2)+", spread "+TrFmt(pip>0?g_ts.spread*g_ts.sp.point/pip:0.0,1)+" pips, higher timeframes "+std::to_string(htf)+"/7"+(old.empty()?std::string():", missing or old candles:"+old+" (normal when the market is closed)")); })) line(false,sym+": no data from MetaTrader 5"); }
-    t+="\nCALCULATIONS (self-test)\n";
-    line(TrPipSize("XAUUSDm",0.001)==0.10&&TrPipSize("USDJPYm",0.001)==0.01&&TrPipSize("EURUSDm",0.00001)==0.0001&&TrPipSize("BTCUSDm",0.01)==10.0,"pip sizes: Gold 0.10, JPY 0.01, forex 0.0001, BTC 10.00");
-    { TrExitRules x; x.tfSec=60; x.stepDist=0.5; x.trail=true; std::vector<TrBar> b(3); b[0].c=b[0].h=b[0].l=100; b[1].t=60; b[1].h=b[1].c=101.2; b[1].l=100.2; b[2].t=120; b[2].h=101; b[2].c=b[2].l=99; double r=0; size_t ex=0; line(TrOutcome(b,0,1,2.0,0.0,r,ex,x)&&std::fabs(r-0.5)<1e-9,"step trailing locks two steps and keeps them"); }
-    { std::map<int,std::vector<TrBar>> m; TrBar q; q.o=q.c=100; q.h=101; q.l=99; m[60].assign(60,q); line(TrHtfWhy(m,99.2,-1,1.0,3600,false).find("SUPPORT")!=std::string::npos,"a sell into higher-timeframe support is refused"); }
-    t+="\nResult: "+(bad?std::to_string(bad)+" problem(s) found, see above.":std::string("no problem found."))+"\n";
-    g_trDiag=t; if(g_trConn){ g_trPingId=TrNewId(); g_trPingAt=GetTickCount64(); TrSendLine(std::to_string(g_trPingId)+"|PING\n"); } TrLog("Diagnostic scan finished: "+std::to_string(bad)+" problem(s)."); }
 static void TrStartStop(){ if(g_tc.mode!=1&&!g_trConn){ g_trStartAfterFix=true; TrFixStart(true); if(!g_trFixBusy) g_trStartAfterFix=false; return; } TrStartStopImpl(); }
 static void TrStartStopImpl(){
     if(g_tc.mode==1){ g_tc.mode=0; TrLog("Bot stopped (watch only). Open trades stay open with their stop loss."); TrRefresh(); return; }
@@ -5814,16 +5721,24 @@ static void HudWebFrame(HWND h){
     HDC dc=GetDC(h); HDC mem=CreateCompatibleDC(dc); HBITMAP bm=CreateCompatibleBitmap(dc,rc.right,rc.bottom); HGDIOBJ ob=SelectObject(mem,bm);
     hudweb::ops.clear(); hudweb::rec=true; HudPaint(mem,rc); hudweb::rec=false; hudweb::Send(rc.right,rc.bottom,kHBg,kHGold);
     SelectObject(mem,ob); DeleteObject(bm); DeleteDC(mem); ReleaseDC(h,dc); }
+static void HudHelp(HWND h,int x,int y){
+    const POINT p{x,y};
+    for(size_t i=g_hudHit.size();i-->0;){ if(!PtInRect(&g_hudHit[i].first,p)) continue;
+        const wchar_t* k=nullptr; switch(g_hudHit[i].second){ case 1: k=L"Overlay on top"; break; case 2: k=L"Overlay see-through"; break; case 3: k=L"Overlay size"; break; case 4: k=L"Overlay window"; break; case 5: k=L"Journal view"; break; case 6: k=L"CHECK NOW"; break; case 7: k=L"CLOSE ALL BOT TRADES"; break; case 10: case 11: k=L"RESUME"; break; case 12: k=L"EXECUTE"; break; case 13: k=L"SKIP"; break; }
+        if(g_hudHit[i].second==5){ thelp::Show(h,L"View\n\nChooses what the overlay shows: Signal, Trades, Risk or News. It only changes the view."); return; }
+        if(k) thelp::Show(h,thelp::Text(k,0)); return; } }
 static void HudWebMsg(HWND h,const std::wstring& msg){
     if(msg==L"ready"){ const std::wstring f=AppFontData(); if(!f.empty()) hudweb::Post(f); HudWebFrame(h); return; }
     wchar_t k=0; int x=0,y=0; if(swscanf(msg.c_str(),L"%lc %d %d",&k,&x,&y)!=3) return;
-    if(k==L'c') PostMessageW(h,WM_LBUTTONUP,0,MAKELPARAM(x,y));
+    if(k==L'r') HudHelp(h,x,y);
+    else if(k==L'c') PostMessageW(h,WM_LBUTTONUP,0,MAKELPARAM(x,y));
     else if(k==L'd'&&y<S(40)){ POINT p{x,y}; for(auto& b:g_hudHit) if(b.second<=4&&PtInRect(&b.first,p)) return; POINT sp; GetCursorPos(&sp); ReleaseCapture(); PostMessageW(h,WM_NCLBUTTONDOWN,HTCAPTION,MAKELPARAM(sp.x,sp.y)); } }
 static LRESULT CALLBACK HudProc(HWND h,UINT m,WPARAM w,LPARAM l){
     switch(m){
     case WM_CREATE: hudweb::onMsg=HudWebMsg; hudweb::Start(h); g_hudF=CreateFontW(-S(12),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,g_faceBody); g_hudFB=CreateFontW(-S(12),0,0,0,FW_BOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,g_faceBody); g_hudFS=CreateFontW(-S(10),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,g_faceBody); g_hudFBig=CreateFontW(-S(30),0,0,0,FW_HEAVY,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,g_faceBody); SetTimer(h,1,400,nullptr); return 0;
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_ERASEBKGND: return 1;
+    case WM_RBUTTONUP: HudHelp(h,(int)(short)LOWORD(l),(int)(short)HIWORD(l)); return 0;
     case WM_SIZE: hudweb::Resize(h); HudWebFrame(h); return 0;
     case WM_MOVE: hudweb::Moved(); return 0;
     case WM_PAINT: if(hudweb::ready){ ValidateRect(h,nullptr); return 0; } { PAINTSTRUCT ps; HDC dc=BeginPaint(h,&ps); RECT rc; GetClientRect(h,&rc); if(rc.right>0&&rc.bottom>0){ HDC mem=CreateCompatibleDC(dc); HBITMAP bm=CreateCompatibleBitmap(dc,rc.right,rc.bottom); HGDIOBJ ob=SelectObject(mem,bm); HudPaint(mem,rc); BitBlt(dc,0,0,rc.right,rc.bottom,mem,0,0,SRCCOPY); SelectObject(mem,ob); DeleteObject(bm); DeleteDC(mem); } EndPaint(h,&ps); return 0; }
@@ -5914,13 +5829,14 @@ static void TrOnCommand(int id){
     case TRP_TRAIN: TrTrain(true); break;
     case TRP_WLIST: { if(g_ts.syms.empty()){ Msg("Symbols not available","The symbol list comes from MetaTrader 5 through the bridge. Connect the bridge first. If it is connected, press 'Set up the bridge for me' again: older bridge versions do not send the list."); break; } std::set<std::string> sel=g_trWl; if(TrWlDialog(g_trWnd,g_ts.syms,sel)){ g_trWl=sel; TrSave(); TrLog(g_trWl.empty()?std::string("Symbol filter cleared: the bot trades the symbol of the chart it is attached to."):"The bot may trade only: "+[&]{ std::string z; for(auto& x:g_trWl) z+=(z.empty()?"":", ")+x; return z; }()+"."); TrDdTexts(); } break; }
     case TRP_REFRESH: g_trShown[6].clear(); TrRefresh(); break;
-    case TRP_DIAG: TrDiagScan(); if(g_trText[7]){ POINT z{0,0}; SendMessageW(g_trText[7],EM_SETSCROLLPOS,0,(LPARAM)&z); } g_trShown[7].clear(); TrRefresh(); break;
     case TRP_OPENJ: { std::error_code ec; fs::path d=TrJournal().parent_path(); fs::create_directories(d,ec); ShellExecuteW(g_trWnd,L"open",d.wstring().c_str(),nullptr,nullptr,SW_SHOW); break; }
     case TRP_INSTALL: TrInstallBridge(); break;
     case TRP_OPENMT5: { wchar_t p[MAX_PATH]={0}; if(SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_APPDATA,nullptr,0,p))&&p[0]){ fs::path d=fs::path(p)/L"MetaQuotes"/L"Terminal"; std::error_code ec; if(fs::is_directory(d,ec)) ShellExecuteW(g_trWnd,L"open",d.wstring().c_str(),nullptr,nullptr,SW_SHOW); else Msg("Not found","No MetaTrader 5 data folder was found. In MetaTrader 5 use File > Open Data Folder."); } break; }
     case TRP_CHECK: TrTick(); if(g_trConn&&g_ts.algoOk) Msg("Connected",std::string("MetaTrader 5 is answering: ")+g_ts.mode+" account, "+g_ts.symbol+"."); else TrFixStart(true); break;
     } }
 static LRESULT CALLBACK TrWndProc(HWND h,UINT m,WPARAM w,LPARAM l){
+    if(m==WM_NOTIFY&&l&&thelp::Notify((NMHDR*)l,TRP_IND0,kTrIndN,TRP_TF0,kTrTfN)) return 0;
+    if(m==WM_CONTEXTMENU&&(HWND)w!=h&&IsChild(h,(HWND)w)){ const std::wstring t=thelp::ForControl((HWND)w,TRP_IND0,kTrIndN,TRP_TF0,kTrTfN); if(!t.empty()){ thelp::Show(h,t); return 0; } }
     switch(m){
     case WM_NCACTIVATE: ThemeFrame(h); break;
     case WM_CREATE: { g_trWnd=h; g_msgAlt=h; TrSetIcons(h); TrInitOpts(); static const wchar_t* tn[8]={L"Dashboard",L"Trades",L"Timeframes",L"Strategy",L"Risk",L"News",L"Journal",L"Setup"};
@@ -5928,30 +5844,29 @@ static LRESULT CALLBACK TrWndProc(HWND h,UINT m,WPARAM w,LPARAM l){
         TrBtn(0,TRP_START,L"START BOT",true,true); TrBtn(0,TRP_PAUSE,L"PAUSE"); TrBtn(0,TRP_CLOSEBOT,L"CLOSE ALL BOT TRADES"); TrBtn(0,TRP_CLOSEALL,L"CLOSE EVERYTHING ON THE ACCOUNT"); TrBtn(0,TRP_SCANI,L"Scan Indicators"); TrBtn(0,TRP_SCANS,L"Scan Signals"); TrBtn(0,TRP_SCANM,L"Scan Markets"); TrBtn(0,TRP_SCANC,L"Scan Candles"); TrBtn(0,TRP_AUTOMAN,L"Bot trading:  Automatic",true); TrBtn(0,TRP_OVSHOW,L"Overlay window:  Hidden",true); TrRich(0);
         g_trBoard=MakeList(h,TRP_BOARD,{{L"Rank",S(60)},{L"Indicator",S(220)},{L"Win rate",S(120)},{L"Effective to",S(260)}},true); if(g_trBoard){ if(HWND hd=ListView_GetHeader(g_trBoard)){ SetWindowSubclass(hd,HeaderProc,1,0); SendMessageW(hd,WM_SETFONT,(WPARAM)g_fBold,TRUE); } }
         g_trList=MakeList(h,TRP_LIST,{{L"Ticket",S(80)},{L"Symbol",S(80)},{L"TF",S(40)},{L"Type",S(50)},{L"Lots",S(50)},{L"Entry Price",S(90)},{L"Stop",S(80)},{L"Profit",S(70)},{L"Pips / Trail",S(150)},{L"Hold",S(150)},{L"By",S(50)}},true); if(g_trList){ LONG_PTR st=GetWindowLongPtrW(g_trList,GWL_STYLE); SetWindowLongPtrW(g_trList,GWL_STYLE,st&~(LONG_PTR)LVS_SINGLESEL); if(HWND hd=ListView_GetHeader(g_trList)){ SetWindowSubclass(hd,HeaderProc,1,0); SendMessageW(hd,WM_SETFONT,(WPARAM)g_fBold,TRUE); } TrSortMarks(); } TrThemeList(); g_trAcctLine=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_CENTER|SS_CENTERIMAGE,0,0,10,10,h,(HMENU)(INT_PTR)TRP_BALLINE,g_inst,nullptr); if(g_trAcctLine) SendMessageW(g_trAcctLine,WM_SETFONT,(WPARAM)g_fBold,TRUE); TrBtn(1,TRP_CLOSESEL,L"CLOSE SELECTED"); TrBtn(1,TRP_CLOSEPROF,L"CLOSE ALL IN PROFITS"); TrBtn(1,TRP_CLOSEBOT2,L"CLOSE ALL BOT TRADES");
-        if(g_trList) ListView_SetExtendedListViewStyleEx(g_trList,LVS_EX_DOUBLEBUFFER,LVS_EX_DOUBLEBUFFER); if(g_trBoard) ListView_SetExtendedListViewStyleEx(g_trBoard,LVS_EX_DOUBLEBUFFER,LVS_EX_DOUBLEBUFFER);
         for(int k=0;k<kTrIndN;k++) TrBtn(3,TRP_IND0+k,W(kTrInd[k].shortName).c_str());
         { static const wchar_t* tfl[11]={L"SCALPING   5 seconds",L"SCALPING   10 seconds",L"SCALPING   15 seconds",L"SCALPING   30 seconds",L"SCALPING   1 minute",L"SCALPING   3 minutes",L"SCALPING   5 minutes",L"SCALPING   15 minutes",L"NORMAL   1 hour",L"NORMAL   4 hours",L"NORMAL   1 day"}; for(int k=0;k<kTrTfN;k++){ TrBtn(2,TRP_TF0+k,tfl[k],true); g_toggle[TRP_TF0+k]=((g_tc.tfMask>>k)&1)!=0; } TrRich(2); }
         TrBtn(5,TRP_NBLOCK,L"Stay out around big news events",true); TrBtn(5,TRP_NBIAS,L"Let the news hold back a trade (gold)",true); TrBtn(5,TRP_NWEB,L"Read news from the internet",true); g_toggle[TRP_NBLOCK]=g_tc.newsBlock; g_toggle[TRP_NBIAS]=g_tc.useBias; g_toggle[TRP_NWEB]=g_tc.useWeb;
         for(auto& o:g_trOpts) TrBtn(o.tab,o.id,W(TrOptText(o)).c_str()); TrBtn(5,TRP_NREFRESH,L"Read the news now",true); TrRich(3); TrRich(4); TrRich(5);
         TrBtn(6,TRP_REFRESH,L"Refresh"); TrBtn(6,TRP_OPENJ,L"Open the journal folder"); TrBtn(6,TRP_TRAIN,L"Train the bot now"); TrBtn(6,TRP_AUTOTRAIN,L"Auto-training",true); TrBtn(6,TRP_JVIEW,L"Journal view"); TrBtn(6,TRP_STUDY,L"Study now (Poneglyph and Local AI)"); TrBtn(6,TRP_SENDBRAIN,L"Send to the Trading Brain"); TrBtn(6,TRP_LUX,L"Check the LuxAlgo library"); TrRich(6);
-        TrBtn(7,TRP_DIAG,L"Diagnostic Scan (check link, data and sums)",true); TrBtn(7,TRP_INSTALL,L"Set up the bridge for me (install + compile)",true); TrBtn(7,TRP_OPENMT5,L"Open the MetaTrader data folder",true); TrBtn(7,TRP_CHECK,L"Check the connection",true); TrBtn(7,TRP_WLIST,L"Symbols the bot may trade",true); TrBtn(7,TRP_HOLD,L"Holding time rule",true); TrBtn(7,TRP_TRAIL,L"Smart trailing stop",true); TrBtn(7,TRP_RUN,L"Let winners run",true); TrBtn(7,TRP_GOLD,L"Gold strict mode",true); TrBtn(7,TRP_SURGE,L"Volume surge protection",true); TrBtn(7,TRP_MATH,L"Math layer",true); TrBtn(7,TRP_QUAL,L"Quality filters",true); TrBtn(7,TRP_ACCT,L"Remember MT5 accounts",true); TrBtn(7,TRP_FOCUS,L"Focus on the bot",true); TrBtn(7,TRP_MINIMAIN,L"Keep the main window minimized",true); TrBtn(7,TRP_OVSTATE,L"Overlay size",true); TrBtn(7,TRP_OVOPAC,L"Overlay see-through level",true); TrBtn(7,TRP_OVPIN,L"Overlay on top of MetaTrader 5",true); TrRich(7);
-        SetTimer(h,1,1000,nullptr); SetTimer(h,2,200,nullptr); return 0; }
+        TrBtn(7,TRP_INSTALL,L"Set up the bridge for me (install + compile)",true); TrBtn(7,TRP_OPENMT5,L"Open the MetaTrader data folder",true); TrBtn(7,TRP_CHECK,L"Check the connection",true); TrBtn(7,TRP_WLIST,L"Symbols the bot may trade",true); TrBtn(7,TRP_HOLD,L"Holding time rule",true); TrBtn(7,TRP_TRAIL,L"Smart trailing stop",true); TrBtn(7,TRP_RUN,L"Let winners run",true); TrBtn(7,TRP_GOLD,L"Gold strict mode",true); TrBtn(7,TRP_SURGE,L"Volume surge protection",true); TrBtn(7,TRP_MATH,L"Math layer",true); TrBtn(7,TRP_QUAL,L"Quality filters",true); TrBtn(7,TRP_ACCT,L"Remember MT5 accounts",true); TrBtn(7,TRP_FOCUS,L"Focus on the bot",true); TrBtn(7,TRP_MINIMAIN,L"Keep the main window minimized",true); TrBtn(7,TRP_OVSTATE,L"Overlay size",true); TrBtn(7,TRP_OVOPAC,L"Overlay see-through level",true); TrBtn(7,TRP_OVPIN,L"Overlay on top of MetaTrader 5",true); TrRich(7);
+        SetTimer(h,1,2000,nullptr); return 0; }
     case WM_NOTIFY: if(((NMHDR*)l)->hwndFrom==g_trList||(g_trBoard&&((NMHDR*)l)->hwndFrom==g_trBoard)) return TrListNotify(l); break;
     case WM_SIZE: TrLayout(); return 0;
     case WM_SHOWWINDOW: if(w){ TrLayout(); TrShowTab(g_trTab); } return 0;
-    case WM_TIMER: if(w==1) TrTick(); else if(w==2) TrLiveTick(); return 0;
+    case WM_TIMER: if(w==1) TrTick(); return 0;
     case WM_COMMAND: if(HIWORD(w)==BN_CLICKED) TrOnCommand((int)LOWORD(w)); return 0;
     case WM_DRAWITEM: DrawOwner((DRAWITEMSTRUCT*)l); return TRUE;
     case WM_ERASEBKGND: { RECT rc; GetClientRect(h,&rc); FillRect((HDC)w,&rc,g_brBg); return 1; }
     case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT: { HDC dc=(HDC)w; SetTextColor(dc,T().text); SetBkColor(dc,T().listAlt); return (LRESULT)g_brEdit; }
     case WM_GETMINMAXINFO: { MINMAXINFO* mi=(MINMAXINFO*)l; mi->ptMinTrackSize.x=S(700); mi->ptMinTrackSize.y=S(520); return 0; }
     case WM_CLOSE: ShowWindow(h,SW_HIDE); return 0;      // closing only hides the panel: the bot keeps working
-    case WM_DESTROY: KillTimer(h,1); KillTimer(h,2); g_trWnd=nullptr; if(g_msgAlt==h) g_msgAlt=nullptr; return 0; }
+    case WM_DESTROY: KillTimer(h,1); g_trWnd=nullptr; if(g_msgAlt==h) g_msgAlt=nullptr; return 0; }
     return DefWindowProcW(h,m,w,l); }
 static bool TrCreatePanel(){
     if(g_trWnd) return true; { static bool reg=false; if(!reg){ WNDCLASSEXW wc{sizeof wc}; wc.lpfnWndProc=TrWndProc; wc.hInstance=g_inst; wc.hCursor=LoadCursorW(nullptr,IDC_ARROW); wc.lpszClassName=L"PGTradePanel"; wc.hIcon=(HICON)SendMessageW(g_hwnd,WM_GETICON,ICON_BIG,0); if(!RegisterClassExW(&wc)){ Msg("Trading panel","The panel window could not be created."); return false; } reg=true; }
         TrLoad(); RECT mr; GetWindowRect(g_hwnd,&mr); HMONITOR mon=MonitorFromWindow(g_hwnd,MONITOR_DEFAULTTONEAREST); MONITORINFO mi{sizeof mi}; GetMonitorInfoW(mon,&mi); int w=S(820), h=std::min(S(780),(int)(mi.rcWork.bottom-mi.rcWork.top)), x=std::min((int)mr.right,(int)mi.rcWork.right-w), y=mi.rcWork.top; if(x<mi.rcWork.left) x=mi.rcWork.left;
-        HWND p=CreateWindowExW(WS_EX_APPWINDOW,L"PGTradePanel",L"Poneglyph BOT - Trading",(WS_OVERLAPPEDWINDOW&~WS_MAXIMIZEBOX)|WS_CLIPCHILDREN,x,y,w,h,nullptr,nullptr,g_inst,nullptr); if(!p){ Msg("Trading panel","The panel window could not be created."); return false; } ThemeFrame(p); }
+        HWND p=CreateWindowExW(WS_EX_APPWINDOW,L"PGTradePanel",L"Poneglyph BOT - Trading",WS_OVERLAPPEDWINDOW&~WS_MAXIMIZEBOX,x,y,w,h,nullptr,nullptr,g_inst,nullptr); if(!p){ Msg("Trading panel","The panel window could not be created."); return false; } ThemeFrame(p); thelp::Attach(p); }
     return true; }
 static void TrPullBrain(){ static ULONGLONG last=0; ULONGLONG now=GetTickCount64(); if(g_autoSync<1||g_memBusy||g_memPend||g_recOff||(last&&now-last<15ull*60ull*1000ull)) return; std::string tok; if(!GhTokenLoad(tok)) return; last=now; MemPlanSync(false,true,true); }
 static void TradeShowPanel(){ if(!TrCreatePanel()) return; TrPullBrain(); ShowWindow(g_trWnd,SW_SHOW); TrMinMain(); SetForegroundWindow(g_trWnd); TrTick(); }

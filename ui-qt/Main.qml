@@ -136,7 +136,10 @@ ApplicationWindow {
     // Hooks for the real application. The preview only changes its sample rows.
     signal closeProfitableRequested()
     signal closeAllBotRequested()
-    onCloseProfitableRequested: for (let i = positions.count - 1; i >= 0; i--) if (positions.get(i).profit > 0) positions.remove(i)
+    onCloseProfitableRequested: {
+        for (let i = positions.count - 1; i >= 0; i--)
+            if (positions.get(i).profit > 0) positions.remove(i)
+    }
     onCloseAllBotRequested: positions.clear()
     ListModel {
         id: positions

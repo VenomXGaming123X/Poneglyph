@@ -11,6 +11,11 @@ ApplicationWindow {
     color: t.bg
     font.family: "Segoe UI Variable Text"; font.pixelSize: 14
     Behavior on color { ColorAnimation { duration: 260 } }
+    palette.base: t.ctl
+    palette.text: ink
+    palette.button: t.ctl
+    palette.buttonText: ink
+    palette.mid: t.side
     onClosing: Qt.quit()
 
     readonly property var themes: [
@@ -132,6 +137,14 @@ ApplicationWindow {
         { title: "Game Mod Loader", items: ["Home","Add-ons","Performance","Memory (4 GB)","Game Options","Backups","Settings","Help","Sogeking","Developers Lounge"] },
         { title: "Poneglyph Trading Bot", items: ["Dashboard","Trades","Timeframes","Strategy","Risk","News","Journal","Setup"] }]
     property int curGroup: 0
+    readonly property var sections: ({
+        "Trades": { fields: [], toggles: [], buttons: ["Close selected","Close all in profits","Close all bot trades"] },
+        "Timeframes": { fields: [], toggles: ["5 seconds","10 seconds","15 seconds","30 seconds","1 minute","3 minutes","5 minutes","15 minutes","1 hour","4 hours","1 day"], buttons: [] },
+        "Strategy": { fields: ["Indicators that must agree","Stop loss distance","Take profit distance"], toggles: [], buttons: [] },
+        "Risk": { fields: ["Lot size","Risk per trade","Fixed lot","Most open trades","Most trades per day","Daily loss limit","Losses in a row, then rest","Biggest spread","Trade from hour","Trade until hour"], toggles: [], buttons: [] },
+        "News": { fields: ["Stay out before big news","Stay out after big news"], toggles: ["Stay out around big news events","Let the news hold back a trade (gold)","Read news from the internet"], buttons: ["Read the news now"] },
+        "Journal": { fields: ["Journal view"], toggles: ["Auto-training"], buttons: ["Refresh","Open the journal folder","Train the bot now","Study now (Poneglyph and Local AI)","Send to the Trading Brain"] },
+        "Setup": { fields: ["Gold strict mode (XAUUSD)","Overlay size","Overlay see-through level"], toggles: ["Holding time rule","Smart trailing stop","Let winners run","Volume surge protection","Math layer","Quality filters","Remember MT5 accounts"], buttons: ["Set up the bridge for me","Open the MetaTrader data folder","Check the connection","Symbols the bot may trade"] } })
     property string curPage: "Home"
     // Hooks for the real application. The preview only changes its sample rows.
     signal closeProfitableRequested()
@@ -157,7 +170,7 @@ ApplicationWindow {
                 spacing: 10
                 RowLayout {
                     spacing: 8
-                    Image { source: "qrc:/brand/poneglyph.ico"; sourceSize: Qt.size(64, 64); Layout.preferredWidth: 30; Layout.preferredHeight: 30; smooth: true; mipmap: true }
+                    Image { source: "qrc:/brand/logo.png"; Layout.preferredWidth: 36; Layout.preferredHeight: 36; fillMode: Image.PreserveAspectFit; smooth: true; mipmap: true }
                     Label2 { text: "PONEGLYPH"; font.pixelSize: 17; font.bold: true; font.letterSpacing: 1.5; Layout.fillWidth: true }
                 }
                 Flickable {
@@ -228,7 +241,7 @@ ApplicationWindow {
             Label2 { text: win.curPage; font.pixelSize: 24; font.bold: true }
             StackLayout {
                 Layout.fillWidth: true; Layout.fillHeight: true
-                currentIndex: win.curGroup === 1 ? (win.curPage === "Dashboard" ? 4 : 5) : ({ "Home": 0, "Game Options": 1, "Settings": 2, "Developers Lounge": 3 })[win.curPage] ?? 5
+                currentIndex: win.curGroup === 1 ? (win.curPage === "Dashboard" ? 4 : 6) : ({ "Home": 0, "Game Options": 1, "Settings": 2, "Developers Lounge": 3 })[win.curPage] ?? 5
 
                 Screen {  // 0 Home
                     Card { title: "Welcome to Poneglyph"; Label2 { text: "Poneglyph helps your game run mods safely."; color: win.dim } }
@@ -336,6 +349,27 @@ ApplicationWindow {
                     RowLayout {
                         spacing: 12
                         Card {
+                            title: "Daily loss guard (sample)"
+                            Label2 { text: "Used 42.00 of 200.00 today"; color: win.dim }
+                            Rectangle { Layout.fillWidth: true; height: 8; radius: 4; color: "#12ffffff"
+                                Rectangle { width: parent.width * 0.21; height: 8; radius: 4; color: win.glow } }
+                        }
+                        Card {
+                            title: "Lot size calculator (estimate)"
+                            RowLayout {
+                                Label2 { text: "Risk %"; color: win.dim; Layout.fillWidth: true }
+                                SpinBox { id: risk; from: 1; to: 50; value: 5; editable: false; textFromValue: v => (v / 10).toFixed(1) }
+                            }
+                            RowLayout {
+                                Label2 { text: "Stop in pips"; color: win.dim; Layout.fillWidth: true }
+                                SpinBox { id: stopPips; from: 10; to: 500; stepSize: 10; value: 50 }
+                            }
+                            Label2 { text: "About " + (10016.29 * risk.value / 1000 / (stopPips.value * 10)).toFixed(2) + " lot, if 1 pip = 10.00 per lot"; font.bold: true; Layout.fillWidth: true }
+                        }
+                    }
+                    RowLayout {
+                        spacing: 12
+                        Card {
                             title: "News for these pairs (sample)"
                             Label2 { text: "USD: inflation report due, affects XAUUSDm and BTCUSDm"; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                             Label2 { text: "US stocks: quiet session, affects US500m"; Layout.fillWidth: true; wrapMode: Text.WordWrap }
@@ -346,6 +380,41 @@ ApplicationWindow {
                 }
                 Screen {  // 5 other screens
                     Card { title: win.curPage; Label2 { text: "Same style. Built after you approve the screens above."; color: win.dim } }
+                }
+                Screen {  // 6 Trading sections, following the application's own tabs
+                    id: tradeScreen
+                    readonly property var info: win.sections[win.curPage] ?? { fields: [], toggles: [], buttons: [] }
+                    Flow {
+                        Layout.fillWidth: true; spacing: 8
+                        Repeater {
+                            model: tradeScreen.info.buttons
+                            Btn {
+                                required property string modelData
+                                text: modelData
+                                onClicked: { if (modelData === "Close all in profits") win.closeProfitableRequested(); else if (modelData === "Close all bot trades") win.closeAllBotRequested() }
+                            }
+                        }
+                    }
+                    Card {
+                        title: "Open trades (sample)"; visible: win.curPage === "Trades"
+                        Repeater {
+                            model: positions
+                            RowLayout {
+                                required property string symbol
+                                required property string side
+                                required property real lots
+                                required property real profit
+                                Label2 { text: symbol; Layout.fillWidth: true }
+                                Label2 { text: side + "  " + lots.toFixed(2); color: win.dim }
+                                Label2 { text: profit.toFixed(2); color: profit > 0 ? "#7cc4a0" : "#d08a90"; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
+                            }
+                        }
+                    }
+                    Card {
+                        title: win.curPage + " settings"; visible: tradeScreen.info.fields.length + tradeScreen.info.toggles.length > 0
+                        Repeater { model: tradeScreen.info.fields; Drop { required property string modelData; label: modelData; options: ["Set in the app"] } }
+                        Repeater { model: tradeScreen.info.toggles; Tog { required property string modelData; label: modelData } }
+                    }
                 }
             }
         }
@@ -364,14 +433,45 @@ ApplicationWindow {
                 anchors { fill: parent; margins: 12 }
                 spacing: 10
                 RowLayout { Label2 { text: "PG  Poneglyph BOT"; font.bold: true; Layout.fillWidth: true } Btn { text: "✕"; onClicked: botOverlay.visible = false } }
-                Card {
-                    title: "XAUUSDm (sample)"
-                    RowLayout { Ring {} Label2 { text: "Buy"; font.pixelSize: 24; font.bold: true; color: "#7cc4a0"; Layout.fillWidth: true } Label2 { text: "3597.57" } }
-                    Spark {}
+                Drop { id: overlayView; label: "View"; options: ["Signal","Trades","Risk","News"]; current: 0; onPicked: i => current = i }
+                StackLayout {
+                    Layout.fillWidth: true; Layout.fillHeight: true
+                    currentIndex: overlayView.current
+                    ColumnLayout {
+                        Card {
+                            title: "XAUUSDm (sample)"
+                            RowLayout { Ring {} Label2 { text: "Buy"; font.pixelSize: 24; font.bold: true; color: "#7cc4a0"; Layout.fillWidth: true } Label2 { text: "3597.57" } }
+                            Spark {}
+                        }
+                        Item { Layout.fillHeight: true }
+                    }
+                    ColumnLayout {
+                        Card {
+                            title: "Open trades (sample)"
+                            Label2 { visible: positions.count === 0; text: "No open trades"; color: win.dim }
+                            Repeater {
+                                model: positions
+                                RowLayout {
+                                    required property string symbol
+                                    required property real profit
+                                    Label2 { text: symbol; Layout.fillWidth: true }
+                                    Label2 { text: profit.toFixed(2); color: profit > 0 ? "#7cc4a0" : "#d08a90" }
+                                }
+                            }
+                        }
+                        Btn { text: "Close all bot trades"; Layout.fillWidth: true; onClicked: win.closeAllBotRequested() }
+                        Btn { text: "Close Profitable Positions"; Layout.fillWidth: true; onClicked: win.closeProfitableRequested() }
+                        Item { Layout.fillHeight: true }
+                    }
+                    ColumnLayout {
+                        Card { title: "Risk (sample)"; Label2 { text: "Daily loss used: 42.00 of 200.00" } Label2 { text: "Open trades: " + positions.count } }
+                        Item { Layout.fillHeight: true }
+                    }
+                    ColumnLayout {
+                        Card { title: "News (sample)"; Label2 { text: "USD inflation report due"; Layout.fillWidth: true; wrapMode: Text.WordWrap } }
+                        Item { Layout.fillHeight: true }
+                    }
                 }
-                Item { Layout.fillHeight: true }
-                Btn { text: "Close all bot trades"; Layout.fillWidth: true; onClicked: win.closeAllBotRequested() }
-                Btn { text: "Close Profitable Positions"; Layout.fillWidth: true; onClicked: win.closeProfitableRequested() }
                 Btn { text: "Check now (no order is placed)"; primary: true; Layout.fillWidth: true }
             }
         }

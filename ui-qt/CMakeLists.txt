@@ -5,7 +5,6 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Quick QuickControls2)
 qt_standard_project_setup(REQUIRES 6.5)
 qt_add_executable(PoneglyphUiPreview WIN32 main.cpp)
 qt_add_qml_module(PoneglyphUiPreview URI PgPreview VERSION 1.0 RESOURCE_PREFIX /qt/qml QML_FILES Main.qml)
-# The application's own icon, used as the sidebar logo (no copy).
-set(PG_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../Source/PoneglyphManager")
-qt_add_resources(PoneglyphUiPreview "brand" PREFIX "/brand" BASE "${PG_SRC}" FILES "${PG_SRC}/poneglyph.ico")
+# The application's own icon at full size (a one-picture .ico loads its smallest, blurry frame).
+qt_add_resources(PoneglyphUiPreview "brand" PREFIX "/brand" FILES logo.png)
 target_link_libraries(PoneglyphUiPreview PRIVATE Qt6::Quick Qt6::QuickControls2 dwmapi)

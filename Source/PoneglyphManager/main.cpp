@@ -5905,7 +5905,6 @@ static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_CREATE: g_hwnd=h; g_dpi=GetDpiForWindow(h); { std::error_code ec; const fs::path mark=appDataDir()/"ui-soft-font.txt"; if(!fs::exists(mark,ec)){ g_fontIdx=4; std::ofstream(mark)<<"1"; SaveManagerSettings(); } } BuildUi(); ApplyFonts(); ApplyTheme(); Layout(); ShowPage(PG_HOME); appweb::onMsg=AppWebMsg; appweb::Start(h); SetTimer(h,93,200,AppWebTick); return 0;
     case WM_NCCALCSIZE: if(w){ if(IsZoomed(h)){ auto* p=(NCCALCSIZE_PARAMS*)l; int fx=GetSystemMetricsForDpi(SM_CXFRAME,g_dpi)+GetSystemMetricsForDpi(SM_CXPADDEDBORDER,g_dpi), fy=GetSystemMetricsForDpi(SM_CYFRAME,g_dpi)+GetSystemMetricsForDpi(SM_CXPADDEDBORDER,g_dpi); p->rgrc[0].left+=fx; p->rgrc[0].right-=fx; p->rgrc[0].top+=fy; p->rgrc[0].bottom-=fy; } return 0; } break;
     case WM_NCPAINT: return 0;
-    case WM_DESTROY: KillTimer(h,93); appweb::Stop(); break;
     case 0x00AE: case 0x00AF: return 0;   // stop Windows painting its old-style frame over ours
     case WM_NCACTIVATE: ApplyWindowShape(); return DefWindowProcW(h,m,w,-1);   // re-apply the dark border colours every time the window gains or loses focus
     case WM_ACTIVATE: ApplyWindowShape(); break;
@@ -5969,7 +5968,7 @@ static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_APP_DONE: { auto* d=(std::function<void()>*)l; g_busy=false; SetStatus("Ready"); if(*d) (*d)(); delete d; return 0; }
     case WM_ENDSESSION: if(w){ MemArchiveOnExit(); SaveManagerSettings(); RecCleanExit(); } return 0;
     case WM_CLOSE: if(g_busy&&!Ask("Operation running","An operation is still running. Closing now could interrupt it. Close anyway?")) return 0; MonitorStop(); LocalStop(); MemArchiveOnExit(); SaveManagerSettings(); RecCleanExit(); DestroyWindow(h); return 0;
-    case WM_DESTROY: if(!g_recDone){ MemArchiveOnExit(); RecCleanExit(); } if(g_logo){ DestroyIcon(g_logo); g_logo=nullptr; } if(g_brainLogoBmp){ DeleteObject(g_brainLogoBmp); g_brainLogoBmp=nullptr; } if(g_fBrand){ DeleteObject(g_fBrand); g_fBrand=nullptr; } TrOnExit(); BrainUnload(); RestorePlayRefresh(); WatchStop(); TrayRemove(); g_mlog.log(LogLevel::Info,"manager closed"); PostQuitMessage(0); return 0;
+    case WM_DESTROY: KillTimer(h,93); appweb::Stop(); if(!g_recDone){ MemArchiveOnExit(); RecCleanExit(); } if(g_logo){ DestroyIcon(g_logo); g_logo=nullptr; } if(g_brainLogoBmp){ DeleteObject(g_brainLogoBmp); g_brainLogoBmp=nullptr; } if(g_fBrand){ DeleteObject(g_fBrand); g_fBrand=nullptr; } TrOnExit(); BrainUnload(); RestorePlayRefresh(); WatchStop(); TrayRemove(); g_mlog.log(LogLevel::Info,"manager closed"); PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(h,m,w,l);
 }

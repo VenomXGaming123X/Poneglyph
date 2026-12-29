@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.21)
+project(PoneglyphUiPreview LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Quick QuickControls2)
+qt_standard_project_setup()
+qt_add_executable(PoneglyphUiPreview WIN32 main.cpp)
+qt_add_qml_module(PoneglyphUiPreview URI PgPreview VERSION 1.0 QML_FILES Main.qml)
+# Reuse the application's own themes: no copy.
+target_include_directories(PoneglyphUiPreview PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../Source/PoneglyphManager")
+target_link_libraries(PoneglyphUiPreview PRIVATE Qt6::Quick Qt6::QuickControls2)

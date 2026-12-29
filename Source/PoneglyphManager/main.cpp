@@ -5902,7 +5902,7 @@ static void AppWebMsg(const std::wstring& m){
     int id=0; if(swscanf(m.c_str(),L"c %d",&id)==1){ if(HWND c=GetDlgItem(g_hwnd,id)) if(IsWindowEnabled(c)){ PostMessageW(g_hwnd,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),(LPARAM)c); SetTimer(g_hwnd,93,60,AppWebTick); } } }
 static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l){
     switch(m){
-    case WM_CREATE: g_hwnd=h; g_dpi=GetDpiForWindow(h); { std::error_code ec; const fs::path mark=appDataDir()/"ui-soft-font.txt"; if(!fs::exists(mark,ec)){ g_fontIdx=4; std::ofstream(mark)<<"1"; SaveManagerSettings(); } } BuildUi(); ApplyFonts(); ApplyTheme(); Layout(); ShowPage(PG_HOME); appweb::onMsg=AppWebMsg; appweb::Start(h); SetTimer(h,93,200,AppWebTick); return 0;
+    case WM_CREATE: g_hwnd=h; g_dpi=GetDpiForWindow(h); { std::error_code ec; const fs::path mark=appDataDir()/"ui-soft-font.txt"; if(!fs::exists(mark,ec)){ g_fontIdx=4; std::ofstream(mark)<<"1"; SaveManagerSettings(); } } BuildUi(); ApplyFonts(); ApplyTheme(); Layout(); ShowPage(PG_HOME); return 0;
     case WM_NCCALCSIZE: if(w){ if(IsZoomed(h)){ auto* p=(NCCALCSIZE_PARAMS*)l; int fx=GetSystemMetricsForDpi(SM_CXFRAME,g_dpi)+GetSystemMetricsForDpi(SM_CXPADDEDBORDER,g_dpi), fy=GetSystemMetricsForDpi(SM_CYFRAME,g_dpi)+GetSystemMetricsForDpi(SM_CXPADDEDBORDER,g_dpi); p->rgrc[0].left+=fx; p->rgrc[0].right-=fx; p->rgrc[0].top+=fy; p->rgrc[0].bottom-=fy; } return 0; } break;
     case WM_NCPAINT: return 0;
     case 0x00AE: case 0x00AF: return 0;   // stop Windows painting its old-style frame over ours

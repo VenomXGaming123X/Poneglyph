@@ -15,6 +15,7 @@ inline const Item kItems[]={
 {L"RESUME",L"Lets the bot trade again after a pause.",L"Removes the pause.",L"After a pause or a Close All.",L"Close All pauses the bot on purpose."},
 {L"CLOSE ALL BOT TRADES",L"Closes the trades the bot opened.",L"Sends the close order at once, WITHOUT asking first, then pauses the bot.",L"When you want the bot out of the market now.",L"Results, good or bad, become final."},
 {L"CLOSE EVERYTHING",L"Closes EVERY open trade on the account, including ones you opened yourself.",L"Asks you to confirm, then pauses the bot.",L"Emergencies only.",L"It cannot be undone."},
+{L"CLOSE PROFITABLE POSITIONS",L"Closes the bot's own trades that are in profit right now.",L"Acts at once, without asking. Trades you opened yourself are left open. The bot is not paused.",L"To take the bot's gains.",L"Losing trades stay open. The final amount can differ a little from what you saw."},
 {L"CLOSE SELECTED",L"Closes only the trades you picked in the list.",L"Click a trade first; hold Ctrl or Shift to pick several.",L"When only some trades should end.",L"The others keep running."},
 {L"CLOSE ALL IN PROFITS",L"Closes every trade that is in profit right now, INCLUDING trades you opened yourself.",L"Sends the close orders at once, without asking first.",L"To take the gains on the whole account.",L"Losing trades stay open. The final amount can differ a little from what you saw."},
 {L"Scan Indicators",L"Shows what the switched-on indicators say.",L"Lists every allowed symbol on each active timeframe.",L"To understand why the bot is or is not interested.",L"It is a check only; no order is placed."},
@@ -101,7 +102,7 @@ inline HWND tip=nullptr; inline std::wstring shown;
 inline void Attach(HWND panel){
     tip=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,panel,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!tip) return;
-    SendMessageW(tip,TTM_SETMAXTIPWIDTH,0,440); SendMessageW(tip,TTM_SETDELAYTIME,TTDT_INITIAL,600); SendMessageW(tip,TTM_SETDELAYTIME,TTDT_AUTOPOP,32000);
+    SendMessageW(tip,TTM_SETMAXTIPWIDTH,0,440); SendMessageW(tip,TTM_SETDELAYTIME,TTDT_INITIAL,600); SendMessageW(tip,TTM_SETDELAYTIME,TTDT_AUTOPOP,1000);
     EnumChildWindows(panel,[](HWND c,LPARAM p)->BOOL{ TOOLINFOW ti{}; ti.cbSize=TTTOOLINFOW_V2_SIZE; ti.uFlags=TTF_IDISHWND|TTF_SUBCLASS; ti.hwnd=(HWND)p; ti.uId=(UINT_PTR)c; ti.lpszText=LPSTR_TEXTCALLBACKW; SendMessageW(tip,TTM_ADDTOOLW,0,(LPARAM)&ti); return TRUE; },(LPARAM)panel);
 }
 inline bool Notify(NMHDR* n,int indBase,int indCount,int tfBase,int tfCount){

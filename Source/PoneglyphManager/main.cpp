@@ -45,6 +45,10 @@
 #include "overlay_web.hpp"
 #include "main_web.hpp"
 #include "trading_help.hpp"
+// Sidebar accordion (two groups) and the bot-only "close profitable" button.
+enum { ID_GRP0=7900, ID_GRP1, ID_SEC0=7910, TRP_CLOSEBOTPROF=6600 };
+static const int kSecN=8; static const wchar_t* kSecNames[kSecN]={L"Dashboard",L"Trades",L"Timeframes",L"Strategy",L"Risk",L"News",L"Journal",L"Setup"};
+static int g_navGroup=0, g_navSec=0;
 #include "poneglyph/util.hpp"
 #include "poneglyph/ini.hpp"
 #include "poneglyph/log.hpp"
@@ -409,7 +413,7 @@ static void LoungeScrollEnd(){ HWND h=g_pages[PG_LOUNGE].main; if(!h) return; Se
 enum { WM_APP_WS=WM_APP+11, WM_APP_CHAT=WM_APP+12, WM_APP_SOG=WM_APP+13, WM_APP_UPD=WM_APP+14, WM_APP_SOGF=WM_APP+15, WM_APP_SOGT=WM_APP+16 };
 static std::string g_attachText; static HWND g_wsEdit=nullptr, g_wsCode=nullptr, g_loungeAttach=nullptr; static std::string g_wsText; static bool g_wsView=false; static int g_busyBtn=0; static HWND g_evoWnd=nullptr; static void RefreshEvolution();
 static std::string CodeAnalyze(const std::string& text,const std::string& lang); static std::string BrainNotes(const std::string& query,int* ev=nullptr);
-static bool TrBotBusy(); static void LoungeTrain(); static void TradeShowPanel(); static bool TradeCommand(const std::string& q,const std::string& low); static void OnDropdownPick(int id,int i); static void ShowHelpTopic(int idx); static void StartTrainLoop(); static void StopTrainLoop(); static void BrainLearn(const std::string& q,const std::string& a); static bool SogModCmd(const std::string& q,const std::string& low); static bool RecCommand(const std::string& q,const std::string& low); static void LocalFeedback(const std::string& low); static std::string LocalLearnStatus(); static bool IdeasMoreCmd(const std::string& q,const std::string& low);
+static bool TrBotBusy(); static void LoungeTrain(); static void TradeShowPanel(); static void TrShowTab(int t); static bool TradeCommand(const std::string& q,const std::string& low); static void OnDropdownPick(int id,int i); static void ShowHelpTopic(int idx); static void StartTrainLoop(); static void StopTrainLoop(); static void BrainLearn(const std::string& q,const std::string& a); static bool SogModCmd(const std::string& q,const std::string& low); static bool RecCommand(const std::string& q,const std::string& low); static void LocalFeedback(const std::string& low); static std::string LocalLearnStatus(); static bool IdeasMoreCmd(const std::string& q,const std::string& low);
 static void WsLog(const std::string& line,int who=-1){ if(!g_hwnd) return; static const char* nm[3]={"Poneglyph","Sogeking","Both"}; SYSTEMTIME t; GetLocalTime(&t); char b[40]; std::snprintf(b,sizeof b,"[%02d:%02d:%02d] ",(int)t.wHour,(int)t.wMinute,(int)t.wSecond); int w2=who<0?g_loungeWho:who; PostMessageW(g_hwnd,WM_APP_WS,0,(LPARAM)new std::string(std::string(b)+nm[std::clamp(w2,0,2)]+": "+line+"\n")); }
 static void ChatPost(const std::string& text){ if(g_hwnd) PostMessageW(g_hwnd,WM_APP_CHAT,0,(LPARAM)new std::string(text)); }
 static COLORREF SpeakerCol(int s){ return s==0?RGB(94,208,255):s==1?RGB(255,196,87):s==2?RGB(196,150,255):RGB(150,160,180); }   // Poneglyph, Sogeking, Both, You
@@ -2751,7 +2755,17 @@ static void DrawBorderRunner(HDC dc,RECT r,COLORREF col,double phase){
     double len=per*0.28, start=phase*per; for(int i=0;i<=N;i++) p.push_back(at(start+len*i/N));
     LOGBRUSH lb{BS_SOLID,col,0}; HPEN pen=ExtCreatePen(PS_GEOMETRIC|PS_SOLID|PS_ENDCAP_ROUND|PS_JOIN_ROUND,S(3),&lb,0,nullptr); HGDIOBJ op=SelectObject(dc,pen); Polyline(dc,p.data(),(int)p.size()); SelectObject(dc,op); DeleteObject(pen); }
 static void DrawOwnerBase(DRAWITEMSTRUCT* d);
-static void DrawOwnerPaint(DRAWITEMSTRUCT* d){ DrawOwnerBase(d);
+static void DrawOwnerPaint(DRAWITEMSTRUCT* d){
+    const int gid=(int)d->CtlID;
+    if(gid==ID_GRP0||gid==ID_GRP1||(gid>=ID_SEC0&&gid<ID_SEC0+kSecN)){
+        HDC dc=d->hDC; RECT r=d->rcItem; const bool head=gid<ID_SEC0, on=!head&&g_navSec==gid-ID_SEC0, open=head&&g_navGroup==gid-ID_GRP0, hot=g_hover==gid;
+        Fill(dc,r,T().sidebar); SetBkMode(dc,TRANSPARENT);
+        if(head||on||hot) RoundPanel(dc,r,head?T().panelLo:Mix(T().sidebar,T().accent,on?0.16:0.08),head?T().panelLo:Mix(T().sidebar,T().accent,on?0.16:0.08),head?(hot?T().accent:T().border):Mix(T().sidebar,T().accent,0.18),S(8));
+        HGDIOBJ of=SelectObject(dc,head?g_fBold:g_fBody); SetTextColor(dc,head?T().accent:on?T().text:T().dim);
+        wchar_t t[64]={0}; GetWindowTextW(d->hwndItem,t,63); RECT tr=r; tr.left+=head?S(12):S(24); DrawTextW(dc,t,-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+        if(head){ RECT ar=r; ar.right-=S(10); DrawTextW(dc,open?L"\x25BE":L"\x25B8",-1,&ar,DT_RIGHT|DT_VCENTER|DT_SINGLELINE); }
+        SelectObject(dc,of); return; }
+    DrawOwnerBase(d);
     if((int)d->CtlID==O_LOUNGE_WHO){ HPEN pn=CreatePen(PS_SOLID,2,SpeakerCol(std::clamp(g_loungeWho,0,2))); HGDIOBJ op=SelectObject(d->hDC,pn),ob=SelectObject(d->hDC,GetStockObject(NULL_BRUSH)); RoundRect(d->hDC,d->rcItem.left+1,d->rcItem.top+1,d->rcItem.right-1,d->rcItem.bottom-1,S(8),S(8)); SelectObject(d->hDC,ob); SelectObject(d->hDC,op); DeleteObject(pn); } if((int)d->CtlID==g_busyBtn&&g_busyBtn&&g_brainBusy) DrawBorderRunner(d->hDC,d->rcItem,T().accent,(double)(GetTickCount()%1600)/1600.0); }
 static void DrawOwnerBase(DRAWITEMSTRUCT* d);
 static void DrawOwner(DRAWITEMSTRUCT* d){
@@ -2978,10 +2992,16 @@ static void PlaceHeaderStrips(){ for(int pg:{PG_ADDONS,PG_BACKUPS}){ HWND lv=g_p
         RECT cr; GetClientRect(lv,&cr); int avail=std::max(S(200),(int)cr.right-GetSystemMetrics(SM_CXVSCROLL)-S(2)); int sum=0; for(int x:g_hi[pg].w) sum+=x; if(sum<=0) continue; int used=0, n=(int)g_hi[pg].w.size();
         for(int i=0;i<n;i++){ int cw=(i==n-1)?avail-used:avail*g_hi[pg].w[i]/sum; ListView_SetColumnWidth(lv,i,cw); used+=cw; } InvalidateRect(st,nullptr,FALSE); } }
 static int InputHeight(int areaH){ int minH=S(32); int maxH=std::max(minH,areaH*45/100); int lines=g_loungeEdit?(int)SendMessageW(g_loungeEdit,EM_GETLINECOUNT,0,0):1; if(lines<1) lines=1; int th=S(18); if(g_loungeEdit){ if(HDC dc=GetDC(g_loungeEdit)){ HGDIOBJ of=SelectObject(dc,g_fBody); TEXTMETRICW tm{}; GetTextMetricsW(dc,&tm); SelectObject(dc,of); ReleaseDC(g_loungeEdit,dc); if(tm.tmHeight>0) th=tm.tmHeight; } } int need=lines*th+S(14); int h=std::max(std::max(minH,g_inputPref),need); return std::min(h,maxH); }   // the message box grows with the text up to 45% of the area, then scrolls; the owner can also drag its top edge
+static void LayoutSidebar(){
+    const int tb=TB(), sw=S(216); ShowWindow(GetDlgItem(g_hwnd,ID_QUICKPLAY),SW_HIDE);   // "Play the Game" stays on Home
+    int y=tb+S(76);
+    auto put=[&](int id,bool show,int h){ HWND c=GetDlgItem(g_hwnd,id); if(!c) return; ShowWindow(c,show?SW_SHOWNA:SW_HIDE); if(show){ SetWindowPos(c,nullptr,S(10),y,sw-S(20),h,SWP_NOZORDER|SWP_NOACTIVATE); y+=h+S(3); InvalidateRect(c,nullptr,FALSE); } };
+    put(ID_GRP0,true,S(36)); for(int i=0;i<PG_COUNT;i++) put(ID_NAV+i,g_navGroup==0&&i!=PG_TRADING,S(31));
+    y+=S(4); put(ID_GRP1,true,S(36)); for(int i=0;i<kSecN;i++) put(ID_SEC0+i,g_navGroup==1,S(31));
+    for(int i=0;i<3;i++) ShowWindow(GetDlgItem(g_hwnd,ID_PROFILE+i),g_navGroup==0?SW_SHOWNA:SW_HIDE); }
 static void Layout(){
     if(!g_hwnd) return; RECT rc; GetClientRect(g_hwnd,&rc); int tb=TB(), sw=S(216), sh=S(30), pad=S(18), tabBar=S(62);
-    SetWindowPos(GetDlgItem(g_hwnd,ID_QUICKPLAY),nullptr,S(10),tb+S(76),sw-S(20),S(46),SWP_NOZORDER);
-    int y=tb+S(132); for(int i=0;i<PG_COUNT;i++){ SetWindowPos(GetDlgItem(g_hwnd,ID_NAV+i),nullptr,S(10),y,sw-S(20),S(31),SWP_NOZORDER); y+=S(34); }
+    LayoutSidebar();
     int tabsX=sw+pad, gapT=S(10), tabW=(rc.right-tabsX-pad-2*gapT)/3, tabH=S(40); for(int i=0;i<3;i++) SetWindowPos(GetDlgItem(g_hwnd,ID_PROFILE+i),nullptr,tabsX+i*(tabW+gapT),tb+(tabBar-tabH)/2,tabW,tabH,SWP_NOZORDER);
     SetWindowPos(g_status,nullptr,sw+pad,rc.bottom-sh,rc.right-sw-pad-S(190),sh,SWP_NOZORDER); SetWindowPos(g_progress,nullptr,rc.right-S(180),rc.bottom-sh+S(8),S(164),S(14),SWP_NOZORDER);
     RECT c={sw+pad,tb+tabBar+pad,rc.right-pad,rc.bottom-sh-S(6)}; int gap=S(10), bh=S(40);
@@ -3000,7 +3020,11 @@ static void Layout(){
     InvalidateRect(g_hwnd,nullptr,TRUE);
     PlaceHeaderStrips();
 }
+static void BuildSidebarGroups(){
+    auto mk=[&](int id,const wchar_t* t){ HWND n=CreateWindowExW(0,L"BUTTON",t,WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,0,0,10,10,g_hwnd,(HMENU)(INT_PTR)id,g_inst,nullptr); SetWindowSubclass(n,BtnProc,2,0); };
+    mk(ID_GRP0,L"Game Mod Loader"); mk(ID_GRP1,L"Poneglyph Trading Bot"); for(int i=0;i<kSecN;i++) mk(ID_SEC0+i,kSecNames[i]); }
 static void BuildUi(){
+    BuildSidebarGroups();
     g_status=CreateWindowExW(0,L"STATIC",L"Ready",WS_CHILD|WS_VISIBLE|SS_LEFTNOWORDWRAP|SS_CENTERIMAGE,0,0,10,10,g_hwnd,(HMENU)9001,g_inst,nullptr);
     g_progress=CreateWindowExW(0,PROGRESS_CLASSW,L"",WS_CHILD|PBS_MARQUEE,0,0,10,10,g_hwnd,(HMENU)9002,g_inst,nullptr); SetWindowTheme(g_progress,L"",L"");
     { HWND q=CreateWindowExW(0,L"BUTTON",L"Play",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,0,0,10,10,g_hwnd,(HMENU)(INT_PTR)ID_QUICKPLAY,g_inst,nullptr); SetWindowSubclass(q,BtnProc,2,0); }
@@ -3039,6 +3063,8 @@ static const char* AppEventName(int id){ switch(id){ case B_INSTALL_ENGINE: retu
 static void OnCommand(int id){
     if(IsDropdownId(id)){ OpenDropdown(id); return; }
     if(const char* ev=AppEventName(id)){ SYSTEMTIME st; GetLocalTime(&st); char db[16]; std::snprintf(db,sizeof db,"%04d-%02d-%02d",(int)st.wYear,(int)st.wMonth,(int)st.wDay); BrainLearn(std::string("was this done in Poneglyph: the owner ")+ev+"?",std::string("Yes, the owner ")+ev+" (last on "+db+"). This records that the button was used, not that it succeeded."); }
+    if(id==ID_GRP0||id==ID_GRP1){ g_navGroup=id-ID_GRP0; LayoutSidebar(); InvalidateRect(g_hwnd,nullptr,TRUE); return; }
+    if(id>=ID_SEC0&&id<ID_SEC0+kSecN){ g_navSec=id-ID_SEC0; LayoutSidebar(); TradeShowPanel(); if(g_trWnd) TrShowTab(g_navSec); return; }
     if(id>=ID_NAV&&id<ID_NAV+PG_COUNT){ if(id-ID_NAV==PG_TRADING){ TradeShowPanel(); return; } ShowPage(id-ID_NAV); return; } if(id>=ID_PROFILE&&id<ID_PROFILE+3){ SwitchProfile(id-ID_PROFILE); return; }
     switch(id){
     case ID_QUICKPLAY: { DWORD pid=LaunchGame(); if(pid) WatchStart(pid); } break;
@@ -5529,6 +5555,11 @@ static void TrInstallBridge(){ g_trStartAfterFix=false; TrFixStart(true); }
 static void TrSetupPoll(){ if(!g_trSetupDone.exchange(false)) return; std::string m; { std::lock_guard<std::mutex> lk(g_trSetupMu); m=g_trSetupMsg; } TrLog("Bridge set-up finished."); Msg("Bridge set-up",m); }
 static void TrStartStop();
 static void TrStartStopImpl();
+// Closes the bot's own trades that are in profit right now. Trades opened by hand are left alone.
+static void TrCloseBotProfit(){
+    if(!g_trConn){ Msg("MetaTrader 5 is not connected","Close them in MetaTrader 5 itself."); return; }
+    int n=0; for(auto& p:g_ts.pos) if(p.magic==kTrMagic&&p.profit>0){ TrSendLine(std::to_string(TrNewId())+"|CLOSE|"+std::to_string(p.ticket)+"\n"); n++; }
+    TrLog(n?"Close sent for "+std::to_string(n)+" profitable bot trade(s).":std::string("No bot trade is in profit right now.")); TrRefresh(); }
 static void TrStartStop(){ if(g_tc.mode!=1&&!g_trConn){ g_trStartAfterFix=true; TrFixStart(true); if(!g_trFixBusy) g_trStartAfterFix=false; return; } TrStartStopImpl(); }
 static void TrStartStopImpl(){
     if(g_tc.mode==1){ g_tc.mode=0; TrLog("Bot stopped (watch only). Open trades stay open with their stop loss."); TrRefresh(); return; }
@@ -5656,6 +5687,7 @@ static void HudPaint(HDC dc,RECT rc){
         kv("Open trades",std::to_string(g_ts.pos.size())+"  (bot "+std::to_string(own)+")",kHTxt); kv("Floating profit",TrFmt(fl,2),fl>=0?kHGrn:kHRed); y+=S(4);
         int shown=0; for(auto& p:g_ts.pos){ if(shown>=7) break; RECT r={X,y,W0-X,y+S(26)}; HudBox(dc,r,kHSur,kHBrd,S(8)); RECT a={r.left+S(10),r.top,r.right-S(90),r.bottom}, b={r.right-S(86),r.top,r.right-S(10),r.bottom}; HudTxt(dc,std::string(p.type==0?"BUY ":"SELL ")+TrFmt(p.lots,2)+"  "+p.symbol+(p.magic==kTrMagic?"":"  (you)"),a,kHTxt,g_hudF,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS); HudTxt(dc,TrFmt(p.profit,2),b,p.profit>=0?kHGrn:kHRed,g_hudFB,DT_RIGHT|DT_VCENTER|DT_SINGLELINE); y+=S(30); shown++; }
         if(g_ts.pos.empty()){ RECT r={X,y,W0-X,y+S(40)}; HudTxt(dc,g_trConn?"No open trades.":"Not connected.",r,kHMut,g_hudF,DT_CENTER|DT_VCENTER|DT_SINGLELINE); }
+        { RECT bp={X,H0-S(12)-S(78),W0-X,H0-S(12)-S(42)}; button(bp,"CLOSE PROFITABLE POSITIONS",14,false,kHGrn); }
         { RECT bt={X,H0-S(12)-S(36),W0-X,H0-S(12)}; button(bt,"CLOSE ALL BOT TRADES",7,false,kHRed); }
     }
     else if(g_hudView==2){
@@ -5707,6 +5739,7 @@ static void HudClick(int id,RECT r){
     case 5: { POINT a{r.left,r.top}, b{r.right,r.bottom}; ClientToScreen(g_hudWnd,&a); ClientToScreen(g_hudWnd,&b); g_ddAnchor={a.x,a.y,b.x,b.y}; g_ddAnchorOn=true; OpenDropdown(HUD_TABSEL); g_ddAnchorOn=false; break; }
     case 6: HudCheckNow(); break;
     case 7: TrCloseBot(false); break;
+    case 14: TrCloseBotProfit(); break;
     case 8: g_hudModal=false; break;
     case 9: g_hudModal=false; TradeShowPanel(); break;
     case 10: g_tg.paused=false; g_trResumeCard=false; TrLog("Resumed from the overlay."); TrRefresh(); break;
@@ -5724,7 +5757,7 @@ static void HudWebFrame(HWND h){
 static void HudHelp(HWND h,int x,int y){
     const POINT p{x,y};
     for(size_t i=g_hudHit.size();i-->0;){ if(!PtInRect(&g_hudHit[i].first,p)) continue;
-        const wchar_t* k=nullptr; switch(g_hudHit[i].second){ case 1: k=L"Overlay on top"; break; case 2: k=L"Overlay see-through"; break; case 3: k=L"Overlay size"; break; case 4: k=L"Overlay window"; break; case 5: k=L"Journal view"; break; case 6: k=L"CHECK NOW"; break; case 7: k=L"CLOSE ALL BOT TRADES"; break; case 10: case 11: k=L"RESUME"; break; case 12: k=L"EXECUTE"; break; case 13: k=L"SKIP"; break; }
+        const wchar_t* k=nullptr; switch(g_hudHit[i].second){ case 1: k=L"Overlay on top"; break; case 2: k=L"Overlay see-through"; break; case 3: k=L"Overlay size"; break; case 4: k=L"Overlay window"; break; case 5: k=L"Journal view"; break; case 6: k=L"CHECK NOW"; break; case 7: k=L"CLOSE ALL BOT TRADES"; break; case 10: case 11: k=L"RESUME"; break; case 12: k=L"EXECUTE"; break; case 13: k=L"SKIP"; break; case 14: k=L"CLOSE PROFITABLE POSITIONS"; break; }
         if(g_hudHit[i].second==5){ thelp::Show(h,L"View\n\nChooses what the overlay shows: Signal, Trades, Risk or News. It only changes the view."); return; }
         if(k) thelp::Show(h,thelp::Text(k,0)); return; } }
 static void HudWebMsg(HWND h,const std::wstring& msg){
@@ -5810,6 +5843,7 @@ static void TrOnCommand(int id){
     case TRP_START: TrStartStop(); break;
     case TRP_PAUSE: g_tg.paused=!g_tg.paused; g_tg.pauseWhy="paused by you"; TrLog(g_tg.paused?"Paused by you.":"Resumed."); TrRefresh(); break;
     case TRP_CLOSEBOT: case TRP_CLOSEBOT2: TrCloseBot(false); break;
+    case TRP_CLOSEBOTPROF: TrCloseBotProfit(); break;
     case TRP_CLOSEALL: TrCloseBot(true); break;
     case TRP_STUDY: TrStudy(); g_trJView=1; TrJApply(); break;
     case TRP_SENDBRAIN: TrSendBrain(); break;
@@ -5841,7 +5875,7 @@ static LRESULT CALLBACK TrWndProc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_NCACTIVATE: ThemeFrame(h); break;
     case WM_CREATE: { g_trWnd=h; g_msgAlt=h; TrSetIcons(h); TrInitOpts(); static const wchar_t* tn[8]={L"Dashboard",L"Trades",L"Timeframes",L"Strategy",L"Risk",L"News",L"Journal",L"Setup"};
         (void)tn; g_trTabs[0]=CreateWindowExW(0,L"BUTTON",L"Section:  Dashboard",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,0,0,10,10,h,(HMENU)(INT_PTR)TRP_TAB0,g_inst,nullptr); SetWindowSubclass(g_trTabs[0],BtnProc,2,0);
-        TrBtn(0,TRP_START,L"START BOT",true,true); TrBtn(0,TRP_PAUSE,L"PAUSE"); TrBtn(0,TRP_CLOSEBOT,L"CLOSE ALL BOT TRADES"); TrBtn(0,TRP_CLOSEALL,L"CLOSE EVERYTHING ON THE ACCOUNT"); TrBtn(0,TRP_SCANI,L"Scan Indicators"); TrBtn(0,TRP_SCANS,L"Scan Signals"); TrBtn(0,TRP_SCANM,L"Scan Markets"); TrBtn(0,TRP_SCANC,L"Scan Candles"); TrBtn(0,TRP_AUTOMAN,L"Bot trading:  Automatic",true); TrBtn(0,TRP_OVSHOW,L"Overlay window:  Hidden",true); TrRich(0);
+        TrBtn(0,TRP_START,L"START BOT",true,true); TrBtn(0,TRP_PAUSE,L"PAUSE"); TrBtn(0,TRP_CLOSEBOT,L"CLOSE ALL BOT TRADES"); TrBtn(0,TRP_CLOSEALL,L"CLOSE EVERYTHING ON THE ACCOUNT"); TrBtn(0,TRP_CLOSEBOTPROF,L"CLOSE PROFITABLE POSITIONS",true); TrBtn(0,TRP_SCANI,L"Scan Indicators"); TrBtn(0,TRP_SCANS,L"Scan Signals"); TrBtn(0,TRP_SCANM,L"Scan Markets"); TrBtn(0,TRP_SCANC,L"Scan Candles"); TrBtn(0,TRP_AUTOMAN,L"Bot trading:  Automatic",true); TrBtn(0,TRP_OVSHOW,L"Overlay window:  Hidden",true); TrRich(0);
         g_trBoard=MakeList(h,TRP_BOARD,{{L"Rank",S(60)},{L"Indicator",S(220)},{L"Win rate",S(120)},{L"Effective to",S(260)}},true); if(g_trBoard){ if(HWND hd=ListView_GetHeader(g_trBoard)){ SetWindowSubclass(hd,HeaderProc,1,0); SendMessageW(hd,WM_SETFONT,(WPARAM)g_fBold,TRUE); } }
         g_trList=MakeList(h,TRP_LIST,{{L"Ticket",S(80)},{L"Symbol",S(80)},{L"TF",S(40)},{L"Type",S(50)},{L"Lots",S(50)},{L"Entry Price",S(90)},{L"Stop",S(80)},{L"Profit",S(70)},{L"Pips / Trail",S(150)},{L"Hold",S(150)},{L"By",S(50)}},true); if(g_trList){ LONG_PTR st=GetWindowLongPtrW(g_trList,GWL_STYLE); SetWindowLongPtrW(g_trList,GWL_STYLE,st&~(LONG_PTR)LVS_SINGLESEL); if(HWND hd=ListView_GetHeader(g_trList)){ SetWindowSubclass(hd,HeaderProc,1,0); SendMessageW(hd,WM_SETFONT,(WPARAM)g_fBold,TRUE); } TrSortMarks(); } TrThemeList(); g_trAcctLine=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_CENTER|SS_CENTERIMAGE,0,0,10,10,h,(HMENU)(INT_PTR)TRP_BALLINE,g_inst,nullptr); if(g_trAcctLine) SendMessageW(g_trAcctLine,WM_SETFONT,(WPARAM)g_fBold,TRUE); TrBtn(1,TRP_CLOSESEL,L"CLOSE SELECTED"); TrBtn(1,TRP_CLOSEPROF,L"CLOSE ALL IN PROFITS"); TrBtn(1,TRP_CLOSEBOT2,L"CLOSE ALL BOT TRADES");
         for(int k=0;k<kTrIndN;k++) TrBtn(3,TRP_IND0+k,W(kTrInd[k].shortName).c_str());

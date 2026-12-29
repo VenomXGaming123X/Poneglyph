@@ -4,7 +4,7 @@
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "1.94"
+#property version   "1.95"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -16,7 +16,7 @@ input bool   InpRequireSL       = false;      // true = refuse any order that ha
 input int    InpBars            = 300;        // price bars sent to Poneglyph for each timeframe
 input bool   InpSendNews        = true;       // send the MetaTrader economic calendar to Poneglyph
 input string InpFolder          = "Poneglyph";// folder inside MT5's Common\Files
-input bool   InpStyleCharts     = true;       // give every chart the bot trades on the chart look Poneglyph installed (VenomXTrading template)
+input bool   InpStyleCharts     = true;       // give every open chart the chart look Poneglyph installed (VenomXTrading template)
 
 CTrade   g_trade;
 long     g_lastCmd   = 0;
@@ -226,7 +226,7 @@ string ExtLines()
          ArraySetAsSeries(r, false);
          int got = CopyRates(n, tf, 1, InpBars, r);
          for(int i = 0; i < got; i++)
-            s += "XBARS|" + n + "|" + (string)key + "|" + (string)(long)r[i].time + "|" + DoubleToString(r[i].open, dg) + "|" + DoubleToString(r[i].high, dg) + "|" + DoubleToString(r[i].low, dg) + "|" + DoubleToString(r[i].close, dg) + "\n";
+            s += "XBARS|" + n + "|" + (string)key + "|" + (string)(long)r[i].time + "|" + DoubleToString(r[i].open, dg) + "|" + DoubleToString(r[i].high, dg) + "|" + DoubleToString(r[i].low, dg) + "|" + DoubleToString(r[i].close, dg) + "|" + (string)r[i].tick_volume + "\n";
       }
    }
    return s;
@@ -388,7 +388,7 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
-   s += "EAVER=1.94\n";
+   s += "EAVER=1.95\n";
    string syms = "";
    int ns = SymbolsTotal(true);
    for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
@@ -420,7 +420,7 @@ void WriteState()
       ArraySetAsSeries(r, false);
       int got = CopyRates(_Symbol, tfs[k], 1, InpBars, r);      // closed candles only, oldest first
       for(int i = 0; i < got; i++)
-         s += "BARS|" + (string)tfMin[k] + "|" + (string)(long)r[i].time + "|" + D(r[i].open, _Digits) + "|" + D(r[i].high, _Digits) + "|" + D(r[i].low, _Digits) + "|" + D(r[i].close, _Digits) + "\n";
+         s += "BARS|" + (string)tfMin[k] + "|" + (string)(long)r[i].time + "|" + D(r[i].open, _Digits) + "|" + D(r[i].high, _Digits) + "|" + D(r[i].low, _Digits) + "|" + D(r[i].close, _Digits) + "|" + (string)r[i].tick_volume + "\n";
    }
    s += SecLines(g_sec0, 10010, g_secTf[0]);
    s += SecLines(g_sec1, 10015, g_secTf[1]);
@@ -851,7 +851,7 @@ int OnInit()
    g_token = (double)MathRand() * 32768.0 + (double)MathRand() + 1.0;
    GlobalVariableSet("PGB_OWNER", g_token);
    EventSetMillisecondTimer(200);
-   Print("PoneglyphBridge 1.94 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+   Print("PoneglyphBridge 1.95 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 
@@ -874,9 +874,8 @@ bool IsTradedSym(const string s)
 }
 
 // The chart this bridge runs on is styled property by property: applying a template here could unload the bridge itself.
-void StyleOwnChart()
+void StyleChartProps(const long c)
 {
-   long c = ChartID();
    ChartSetInteger(c, CHART_MODE, CHART_CANDLES);
    ChartSetInteger(c, CHART_COLOR_BACKGROUND, 0);
    ChartSetInteger(c, CHART_COLOR_FOREGROUND, 16777215);
@@ -902,7 +901,7 @@ void StyleOwnChart()
    for(int i = 0; i < n; i++) if(StringFind(ChartIndicatorName(c, 0, i), "AMA") >= 0) have = true;
    if(!have)
    {
-      int h = iAMA(_Symbol, _Period, 10, 2, 30, 0, PRICE_CLOSE);
+      int h = iAMA(ChartSymbol(c), (ENUM_TIMEFRAMES)ChartPeriod(c), 10, 2, 30, 0, PRICE_CLOSE);
       if(h != INVALID_HANDLE) ChartIndicatorAdd(c, 0, h);
    }
    ChartRedraw(c);
@@ -914,15 +913,16 @@ void StyleCharts()
    datetime now = TimeLocal();
    if(now - g_lastStyle < 5) return;
    g_lastStyle = now;
-   if(!g_ownStyled){ g_ownStyled = true; StyleOwnChart(); }
+   if(!g_ownStyled){ g_ownStyled = true; StyleChartProps(ChartID()); }
    long own = ChartID();
    for(long c = ChartFirst(); c >= 0; c = ChartNext(c))
    {
       if(c == own) continue;
       string key = ";" + (string)c + ";";
       if(StringFind(g_tplDone, key) >= 0) continue;
-      if(!IsTradedSym(ChartSymbol(c))) continue;
       g_tplDone += key;
+      // A chart with its own expert is styled by settings only, so the template never removes that expert.
+      if(ChartGetString(c, CHART_EXPERT_NAME) != "") { StyleChartProps(c); continue; }
       if(!ChartApplyTemplate(c, "VenomXTrading.tpl")) Print("PoneglyphBridge: the chart template could not be applied to ", ChartSymbol(c), " (error ", GetLastError(), ")");
    }
 }
@@ -940,7 +940,7 @@ string HtfLines(const string sym)
       ArraySetAsSeries(r, false);
       int got = CopyRates(sym, tfs[k], 1, 160, r);
       for(int i = 0; i < got; i++)
-         s += "HTF|" + sym + "|" + (string)keys[k] + "|" + (string)(long)r[i].time + "|" + DoubleToString(r[i].open, dg) + "|" + DoubleToString(r[i].high, dg) + "|" + DoubleToString(r[i].low, dg) + "|" + DoubleToString(r[i].close, dg) + "\n";
+         s += "HTF|" + sym + "|" + (string)keys[k] + "|" + (string)(long)r[i].time + "|" + DoubleToString(r[i].open, dg) + "|" + DoubleToString(r[i].high, dg) + "|" + DoubleToString(r[i].low, dg) + "|" + DoubleToString(r[i].close, dg) + "|" + (string)r[i].tick_volume + "\n";
    }
    return s;
 }

@@ -4,7 +4,7 @@
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "1.91"
+#property version   "1.93"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -369,7 +369,7 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
-   s += "EAVER=1.91\n";
+   s += "EAVER=1.93\n";
    string syms = "";
    int ns = SymbolsTotal(true);
    for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
@@ -612,105 +612,49 @@ int HoldSecs(const int key)
    return 0;
 }
 
-// The risk of a trade (distance from entry to the first stop loss) is remembered the first time the trade is seen.
-double RiskOf(const ulong t, const bool buy, const double open, const double sl, const double tp)
+// One pip per symbol. Poneglyph (TrPipSize) uses the same table.
+double PipSize(const string sym)
 {
-   string gv = "PGB_R_" + (string)t;
-   if(GlobalVariableCheck(gv)) return GlobalVariableGet(gv);
-   double r = 0.0;
-   if(sl > 0.0 && ((buy && sl < open) || (!buy && sl > open))) r = MathAbs(open - sl);
-   else if(tp > 0.0) r = MathAbs(tp - open) / 1.5;
-   if(r > 0.0) GlobalVariableSet(gv, r);
-   return r;
+   string u = sym;
+   StringToUpper(u);
+   if(StringFind(u, "XAU") >= 0 || StringFind(u, "GOLD") >= 0) return 0.10;
+   if(StringFind(u, "XAG") >= 0 || StringFind(u, "SILVER") >= 0) return 0.01;
+   if(StringFind(u, "BTC") >= 0) return 10.0;
+   if(StringFind(u, "ETH") >= 0) return 1.0;
+   if(StringFind(u, "OIL") >= 0 || StringFind(u, "WTI") >= 0 || StringFind(u, "BRENT") >= 0) return 0.01;
+   string idx[15] = { "US30", "US500", "USTEC", "US100", "US2000", "NAS100", "SPX500", "DE30", "DE40", "UK100", "JP225", "HK50", "AUS200", "FR40", "STOXX50" };
+   for(int i = 0; i < 15; i++) if(StringFind(u, idx[i]) == 0) return 1.0;
+   string cur = "USD EUR GBP JPY CHF AUD NZD CAD SGD HKD NOK SEK DKK PLN ZAR MXN TRY CNH HUF CZK THB";
+   if(StringLen(u) >= 6 && StringFind(cur, StringSubstr(u, 0, 3)) >= 0 && StringFind(cur, StringSubstr(u, 3, 3)) >= 0) return StringSubstr(u, 3, 3) == "JPY" ? 0.01 : 0.0001;
+   return 10.0 * SymbolInfoDouble(sym, SYMBOL_POINT);
 }
 
-// Automatic Smart Trailing Stop: the stop loss only ever moves toward the price, never away. The gap behind the price is 0.8 x risk at first,
-// 0.6 x risk once the trade is one risk in profit and 0.4 x risk after two, and never closer than the broker allows. The take profit stays.
-// Returns "" when there is nothing to do, "MOVED" when the stop loss was moved, or the broker's reason when the move was refused.
-string SmartTrail(const ulong t, const string sym, const bool buy, const double open, const double sl, const double tp, const double risk)
+// Trailing step in pips: 3 on 5, 10 and 15 second candles, 5 on every other candle size.
+double StepPips(const int key){ return (key == 10005 || key == 10010 || key == 10015) ? 3.0 : 5.0; }
+
+// Step trailing stop, active from the start of every trade: at +1 step of profit the stop locks +1 step, at +2 steps +2 steps, and so on.
+// The stop only moves toward the price. If the broker's minimum distance does not allow the exact level yet, it sits as close as allowed.
+// Returns "" when there is nothing to do, "MOVED", or the broker's reason when the move was refused.
+string StepTrail(const ulong t, const string sym, const bool buy, const double open, const double sl, const double tp, const double step)
 {
    double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
    int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
    double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
    double price = buy ? bid : ask;
    double d = buy ? price - open : open - price;
-   if(d <= 0.0 || risk <= 0.0) return "";
-   double gap = (d < risk) ? 0.8 * risk : ((d < 2.0 * risk) ? 0.6 * risk : 0.4 * risk);
-   double minDist = MathMax((double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL) * pt, ask - bid) * 1.2;
-   if(gap < minDist) gap = minDist;
-   double cand = NormalizeDouble(buy ? price - gap : price + gap, dg);
-   if(buy)
-   {
-      if(sl > 0.0 && cand <= sl + 0.05 * risk) return "";
-      if(cand >= price - minDist) return "";
-   }
-   else
-   {
-      if(sl > 0.0 && cand >= sl - 0.05 * risk) return "";
-      if(cand <= price + minDist) return "";
-   }
-   if(g_trade.PositionModify(t, cand, tp)){ Print("PoneglyphBridge: smart trailing stop moved the stop loss of trade ", t, " to ", DoubleToString(cand, dg), "."); return "MOVED"; }
-   uint rc = g_trade.ResultRetcode();
-   if(rc == TRADE_RETCODE_NO_CHANGES) return "";
-   return "the broker refused the new stop (" + (string)rc + " " + g_trade.ResultRetcodeDescription() + ")";
-}
-
-// Once a trade is 0.3 x risk in profit its stop loss is moved to the entry price plus the spread, so it can no longer end as a loss.
-// The move waits if the price is too close for the broker; it is tried again at the next check.
-string BreakEvenLock(const ulong t, const string sym, const bool buy, const double open, const double sl, const double tp, const double risk)
-{
-   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
-   int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
-   double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
-   double price = buy ? bid : ask;
-   double d = buy ? price - open : open - price;
-   if(risk <= 0.0 || d < 0.3 * risk) return "";
-   double spr = ask - bid;
-   double minDist = MathMax((double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL) * pt, spr) * 1.2;
-   double target = NormalizeDouble(buy ? open + spr : open - spr, dg);
-   if(buy){ if(sl > 0.0 && sl >= target - 0.5 * pt) return ""; if(target >= price - minDist) return ""; }
-   else   { if(sl > 0.0 && sl <= target + 0.5 * pt) return ""; if(target <= price + minDist) return ""; }
-   if(g_trade.PositionModify(t, target, tp)){ Print("PoneglyphBridge: trade ", t, " is in profit, stop loss moved to break-even plus spread (", DoubleToString(target, dg), ")."); return "MOVED"; }
-   uint rc = g_trade.ResultRetcode();
-   if(rc == TRADE_RETCODE_NO_CHANGES) return "";
-   return "the broker refused the break-even stop (" + (string)rc + " " + g_trade.ResultRetcodeDescription() + ")";
-}
-
-// Step trailing stop (+0.30R steps on 5/10/15 s, +0.50R on everything else; while the holding time is running or the holding rule is off): when the profit reaches +0.50R the stop loss is set to
-// +0.50R, at +1.00R to +1.00R, at +1.50R to +1.50R and so on until the take profit or the locked stop. If the broker's minimum distance does not allow the exact level yet,
-// the stop sits as close as allowed and reaches the exact level at the next check, as the price moves on.
-// Step size: +0.30R for 5, 10 and 15 second candles, +0.50R for every other candle size.
-double StepFor(const int key){ return (key == 10005 || key == 10010 || key == 10015) ? 0.3 : 0.5; }
-
-string StepTrail(const ulong t, const string sym, const bool buy, const double open, const double sl, const double tp, const double risk, const double stepR)
-{
-   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
-   int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
-   double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
-   double price = buy ? bid : ask;
-   double d = buy ? price - open : open - price;
-   if(risk <= 0.0 || d <= 0.0) return "";
-   double step = stepR * risk;
-   int n = (int)MathFloor(d / step + 1e-9);
+   if(step <= 0.0 || d <= 0.0) return "";
+   int n = (int)MathFloor(d / step + 1e-7);
    if(n < 1) return "";
    double minDist = MathMax((double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL) * pt, ask - bid) * 1.2;
    double off = MathMin((double)n * step, d - minDist);
    if(off <= 0.0) return "";
    double cand = NormalizeDouble(buy ? open + off : open - off, dg);
-   if(buy){ if(sl > 0.0 && cand <= sl + 0.5 * pt) return ""; }
-   else   { if(sl > 0.0 && cand >= sl - 0.5 * pt) return ""; }
-   if(g_trade.PositionModify(t, cand, tp)){ Print("PoneglyphBridge: trade ", t, " trailing stop stepped to ", DoubleToString(cand, dg), " (", DoubleToString(off / risk, 2), "R)."); return "MOVED"; }
+   if(buy){ if(sl > 0.0 && cand <= sl + 0.1 * step) return ""; }
+   else   { if(sl > 0.0 && cand >= sl - 0.1 * step) return ""; }
+   if(g_trade.PositionModify(t, cand, tp)){ Print("PoneglyphBridge: trade ", t, " trailing stop moved to ", DoubleToString(cand, dg), " (locked +", DoubleToString(off / PipSize(sym), 1), " pips)."); return "MOVED"; }
    uint rc = g_trade.ResultRetcode();
    if(rc == TRADE_RETCODE_NO_CHANGES) return "";
    return "the broker refused the trailing step (" + (string)rc + " " + g_trade.ResultRetcodeDescription() + ")";
-}
-
-// How often an open trade that is in profit gets its trailing stop updated: 2 s for 5/10/15 s candles, 15 s for 30 s/1 min/3 min, 1 min for 5 min and up.
-int TrailEvery(const int key)
-{
-   if(key == 10005 || key == 10010 || key == 10015) return 2;
-   if(key == 10030 || key == 1 || key == 3) return 15;
-   return 60;
 }
 
 string g_nT[];                // last refusal text per trade, so it is reported once and shown next to the trade
@@ -736,9 +680,8 @@ void NoteSet(const ulong t, const string m)
 }
 
 // Holding time rule and smart trailing stop are two separate switches (both on by default).
-// Fast candle sizes (5 s to 3 min): holding rule on = the stop loss and take profit stay and trailing waits for the holding time; once it is over and the
-// trade is in profit the smart trailing stop follows the price on every tick; not in profit yet = keep holding until the stop loss, or until it turns profitable.
-// Holding rule off = trailing starts the moment the trade is in profit. Higher candle sizes (5 min to 1 day): trailing is checked every 2 minutes while in profit.
+// The step trailing stop runs from the start of every trade. Holding rule on = once the holding time is over, a trade in profit is closed
+// (or, with "let winners run", keeps running with a profit locked); a trade not in profit stays until the stop loss or until it turns profitable.
 // Runs on every tick of the chart symbol and every second for all other symbols.
 // Puts the stop where the trade keeps a profit: half of what it is making now, never less than one spread.
 // "OK" = the stop already keeps a profit, "MOVED" = placed now, "" = the profit is still too small or the broker refused.
@@ -781,7 +724,6 @@ void ManageHold()
       string sym = PositionGetString(POSITION_SYMBOL);
       bool buy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
       double open = PositionGetDouble(POSITION_PRICE_OPEN), sl = PositionGetDouble(POSITION_SL), tp = PositionGetDouble(POSITION_TP);
-      double risk = RiskOf(t, buy, open, sl, tp);
       double profit = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
       long age = (long)(TimeCurrent() - (datetime)PositionGetInteger(POSITION_TIME));
       if(age < 0) age = 0;
@@ -789,11 +731,10 @@ void ManageHold()
       string state = "";
       long nextS = 0;
       string res = "";
-      long every = TrailEvery(key);
       string gr = "PGB_RUN_" + (string)t;     // the trade was let run after its holding time
       string gw = "PGB_WAIT_" + (string)t;    // the trade was not in profit when its holding time ended
       bool running = GlobalVariableCheck(gr);
-      if(hold > 0 && g_hold && age >= hold && !running && profit > 0.0 && g_run && g_trail && risk > 0.0 && !GlobalVariableCheck(gw))
+      if(hold > 0 && g_hold && age >= hold && !running && profit > 0.0 && g_run && g_trail && !GlobalVariableCheck(gw))
       {
          string lk = RunLock(t, sym, buy, open, sl, tp);
          if(lk != "")
@@ -807,8 +748,8 @@ void ManageHold()
             }
          }
       }
-      if(hold <= 0) state = "NOTF";
-      else if(g_hold && age >= hold && !running)
+      double step = StepPips(key) * PipSize(sym);
+      if(hold > 0 && g_hold && age >= hold && !running)
       {
          // holding time is over: close at once, but only in profit; otherwise keep holding with the stop loss until it hits or the trade turns profitable
          if(profit > 0.0)
@@ -823,49 +764,32 @@ void ManageHold()
             state = "WAITPROFIT";
          }
       }
+      else if(!g_trail) state = "OFF";
       else
       {
-         bool holding = g_hold;
-         if(!g_trail) state = "OFF";
-         else if(risk <= 0.0) state = "NOSTOP";
-         else if(profit <= 0.0) state = running ? "RUN" : (holding ? "HOLD" : "WAITPROFIT");
-         else
+         if(profit > 0.0)
          {
-            string gt = "PGB_T_" + (string)t;
-            double lastT = GlobalVariableCheck(gt) ? GlobalVariableGet(gt) : 0.0;
-            long since = (long)((double)TimeCurrent() - lastT);
-            if(since >= every)
-            {
-               GlobalVariableSet(gt, (double)TimeCurrent());
-               string moved = res;
-               res = StepTrail(t, sym, buy, open, sl, tp, risk, StepFor(key));
-               if(res == "")
-               {
-                  if(PositionSelectByTicket(t)) sl = PositionGetDouble(POSITION_SL);
-                  res = BreakEvenLock(t, sym, buy, open, sl, tp, risk);
-               }
-               if(res == "") res = moved;
-               nextS = every;
-            }
-            else nextS = every - since;
-            state = running ? "RUN" : (holding ? "HOLD" : "TRAIL");
+            string moved = res;
+            res = StepTrail(t, sym, buy, open, sl, tp, step);
+            if(res == "") res = moved;
          }
-         if(state == "HOLD" && profit > 0.0) nextS = hold - age;
-         else if(state == "HOLD") nextS = hold - age;
+         state = running ? "RUN" : ((hold > 0 && g_hold && age < hold) ? "HOLD" : "TRAIL");
+         if(state == "HOLD") nextS = hold - age;
       }
       if(res == "MOVED" || res == "CLOSED") NoteSet(t, "");
       else if(res != ""){ if(NoteGet(t) != res) Print("PoneglyphBridge: trailing stop of trade ", t, ": ", res); NoteSet(t, res); }
       if(res == "MOVED") GlobalVariableSet("PGB_M_" + (string)t, (double)TimeCurrent());
       double pxn = buy ? SymbolInfoDouble(sym, SYMBOL_BID) : SymbolInfoDouble(sym, SYMBOL_ASK);
-      double curR = (risk > 0.0) ? (buy ? pxn - open : open - pxn) / risk : 0.0;
+      double pip = PipSize(sym);
+      double curPips = (pip > 0.0) ? (buy ? pxn - open : open - pxn) / pip : 0.0;
       double slNow = sl;
       if(res != "CLOSED" && PositionSelectByTicket(t)) slNow = PositionGetDouble(POSITION_SL);
-      double lockR = (risk > 0.0 && slNow > 0.0) ? (buy ? slNow - open : open - slNow) / risk : 0.0;
+      double lockPips = (pip > 0.0 && slNow > 0.0) ? (buy ? slNow - open : open - slNow) / pip : 0.0;
       string gm = "PGB_M_" + (string)t;
       long ago = GlobalVariableCheck(gm) ? (long)(TimeCurrent() - (datetime)GlobalVariableGet(gm)) : -1;
       string note = NoteGet(t);
       StringReplace(note, "|", "-");
-      txt += "TRL|" + (string)t + "|" + state + "|" + (string)age + "|" + (string)hold + "|" + (string)nextS + "|" + (res == "MOVED" ? "moved" : (res == "CLOSED" ? "closed" : note)) + "|" + DoubleToString(curR, 2) + "|" + DoubleToString(lockR, 2) + "|" + DoubleToString(StepFor(key), 1) + "|" + (string)ago + "\n";
+      txt += "TRL|" + (string)t + "|" + state + "|" + (string)age + "|" + (string)hold + "|" + (string)nextS + "|" + (res == "MOVED" ? "moved" : (res == "CLOSED" ? "closed" : note)) + "|" + DoubleToString(curPips, 1) + "|" + DoubleToString(lockPips, 1) + "|" + DoubleToString(StepPips(key), 1) + "|" + (string)ago + "\n";
    }
    g_trlText = txt;
 }
@@ -919,7 +843,7 @@ int OnInit()
    g_token = (double)MathRand() * 32768.0 + (double)MathRand() + 1.0;
    GlobalVariableSet("PGB_OWNER", g_token);
    EventSetTimer(1);
-   Print("PoneglyphBridge 1.91 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+   Print("PoneglyphBridge 1.93 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 
@@ -995,6 +919,44 @@ void StyleCharts()
    }
 }
 
+// Higher-timeframe candles (30m to 1 week) for the support / resistance guard, written to htf.txt every 20 seconds.
+string HtfLines(const string sym)
+{
+   ENUM_TIMEFRAMES tfs[7] = { PERIOD_M30, PERIOD_H1, PERIOD_H2, PERIOD_H3, PERIOD_H4, PERIOD_D1, PERIOD_W1 };
+   int keys[7] = { 30, 60, 120, 180, 240, 1440, 9999 };
+   int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   string s = "";
+   for(int k = 0; k < 7; k++)
+   {
+      MqlRates r[];
+      ArraySetAsSeries(r, false);
+      int got = CopyRates(sym, tfs[k], 1, 160, r);
+      for(int i = 0; i < got; i++)
+         s += "HTF|" + sym + "|" + (string)keys[k] + "|" + (string)(long)r[i].time + "|" + DoubleToString(r[i].open, dg) + "|" + DoubleToString(r[i].high, dg) + "|" + DoubleToString(r[i].low, dg) + "|" + DoubleToString(r[i].close, dg) + "\n";
+   }
+   return s;
+}
+
+void WriteHtf()
+{
+   static datetime last = 0;
+   if(TimeLocal() - last < 20) return;
+   last = TimeLocal();
+   string s = HtfLines(_Symbol);
+   for(int q = 0; q < ArraySize(g_ext); q++)
+   {
+      CExt *e = g_ext[q];
+      if(e == NULL) continue;
+      if(e.name != _Symbol) s += HtfLines(e.name);
+   }
+   s += "END\n";
+   int h = FileOpen(Fx("htf.tmp"), FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(h == INVALID_HANDLE) return;
+   FileWriteString(h, s);
+   FileClose(h);
+   FileMove(Fx("htf.tmp"), FILE_COMMON, Fx("htf.txt"), FILE_REWRITE | FILE_COMMON);
+}
+
 void OnTimer()
 {
    if(GlobalVariableCheck("PGB_OWNER") && GlobalVariableGet("PGB_OWNER") != g_token)
@@ -1009,6 +971,7 @@ void OnTimer()
    ManageHold();
    PollCommands();
    StyleCharts();
+   WriteHtf();
    WriteState();
 }
 

@@ -4,7 +4,7 @@
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "1.93"
+#property version   "1.94"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -356,6 +356,25 @@ void BuildNews()
    }
 }
 
+// One POS line per open trade.
+string PosLines()
+{
+   string s = "";
+   for(int i = 0; i < PositionsTotal(); i++)
+   {
+      ulong t = PositionGetTicket(i);
+      if(t == 0) continue;
+      string c = PositionGetString(POSITION_COMMENT);
+      StringReplace(c, "|", "-");
+      int pd = (int)SymbolInfoInteger(PositionGetString(POSITION_SYMBOL), SYMBOL_DIGITS);
+      s += "POS|" + (string)t + "|" + (string)PositionGetInteger(POSITION_TYPE) + "|" + D(PositionGetDouble(POSITION_VOLUME), 2) + "|" +
+           D(PositionGetDouble(POSITION_PRICE_OPEN), pd) + "|" + D(PositionGetDouble(POSITION_SL), pd) + "|" + D(PositionGetDouble(POSITION_TP), pd) + "|" +
+           D(PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP), 2) + "|" + (string)PositionGetInteger(POSITION_MAGIC) + "|" +
+           PositionGetString(POSITION_SYMBOL) + "|" + c + "\n";
+   }
+   return s;
+}
+
 void WriteState()
 {
    string s = "V=1\n";
@@ -369,7 +388,7 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
-   s += "EAVER=1.93\n";
+   s += "EAVER=1.94\n";
    string syms = "";
    int ns = SymbolsTotal(true);
    for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
@@ -386,18 +405,7 @@ void WriteState()
    s += "LIVEOK=" + (LiveAllowed() ? "1" : "0") + "\n";
    s += "DAYHALT=" + (g_dayHalt ? "1" : "0") + "\n";
    s += "ALGO=" + ((TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) && MQLInfoInteger(MQL_TRADE_ALLOWED)) ? "1" : "0") + "\n";
-   for(int i = 0; i < PositionsTotal(); i++)
-   {
-      ulong t = PositionGetTicket(i);
-      if(t == 0) continue;
-      string c = PositionGetString(POSITION_COMMENT);
-      StringReplace(c, "|", "-");
-      int pd = (int)SymbolInfoInteger(PositionGetString(POSITION_SYMBOL), SYMBOL_DIGITS);
-      s += "POS|" + (string)t + "|" + (string)PositionGetInteger(POSITION_TYPE) + "|" + D(PositionGetDouble(POSITION_VOLUME), 2) + "|" +
-           D(PositionGetDouble(POSITION_PRICE_OPEN), pd) + "|" + D(PositionGetDouble(POSITION_SL), pd) + "|" + D(PositionGetDouble(POSITION_TP), pd) + "|" +
-           D(PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP), 2) + "|" + (string)PositionGetInteger(POSITION_MAGIC) + "|" +
-           PositionGetString(POSITION_SYMBOL) + "|" + c + "\n";
-   }
+   s += PosLines();
    s += g_trlText;
    s += SurgeLines();
    s += "HOLDRULE=" + (g_hold ? "1" : "0") + "\n";
@@ -842,8 +850,8 @@ int OnInit()
    MathSrand((int)(GetTickCount() + (uint)(ChartID() % 100000)));
    g_token = (double)MathRand() * 32768.0 + (double)MathRand() + 1.0;
    GlobalVariableSet("PGB_OWNER", g_token);
-   EventSetTimer(1);
-   Print("PoneglyphBridge 1.93 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+   EventSetMillisecondTimer(200);
+   Print("PoneglyphBridge 1.94 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 
@@ -957,6 +965,40 @@ void WriteHtf()
    FileMove(Fx("htf.tmp"), FILE_COMMON, Fx("htf.txt"), FILE_REWRITE | FILE_COMMON);
 }
 
+// Small, fast file for Poneglyph, written five times a second: account figures, prices and open trades.
+string PxLine(const string sym)
+{
+   int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   return "PX|" + sym + "|" + DoubleToString(SymbolInfoDouble(sym, SYMBOL_BID), dg) + "|" + DoubleToString(SymbolInfoDouble(sym, SYMBOL_ASK), dg) + "|" + (string)dg + "\n";
+}
+
+void WriteLive()
+{
+   string s = "V=1\n";
+   s += "T=" + (string)(long)TimeCurrent() + "\n";
+   s += "SYMBOL=" + _Symbol + "\n";
+   s += "EQUITY=" + D(AccountInfoDouble(ACCOUNT_EQUITY), 2) + "\n";
+   s += "BALANCE=" + D(AccountInfoDouble(ACCOUNT_BALANCE), 2) + "\n";
+   s += "MARGIN=" + D(AccountInfoDouble(ACCOUNT_MARGIN), 2) + "\n";
+   s += "FREEMARGIN=" + D(AccountInfoDouble(ACCOUNT_MARGIN_FREE), 2) + "\n";
+   s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
+   s += PxLine(_Symbol);
+   for(int q = 0; q < ArraySize(g_ext); q++)
+   {
+      CExt *e = g_ext[q];
+      if(e == NULL) continue;
+      if(e.name != _Symbol) s += PxLine(e.name);
+   }
+   s += PosLines();
+   s += g_trlText;
+   s += "END\n";
+   int h = FileOpen(Fx("live.tmp"), FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(h == INVALID_HANDLE) return;
+   FileWriteString(h, s);
+   FileClose(h);
+   FileMove(Fx("live.tmp"), FILE_COMMON, Fx("live.txt"), FILE_REWRITE | FILE_COMMON);
+}
+
 void OnTimer()
 {
    if(GlobalVariableCheck("PGB_OWNER") && GlobalVariableGet("PGB_OWNER") != g_token)
@@ -965,11 +1007,16 @@ void OnTimer()
       ExpertRemove();
       return;
    }
-   AddPrice((long)TimeCurrent(), SymbolInfoDouble(_Symbol, SYMBOL_BID));
-   for(int q = 0; q < ArraySize(g_ext); q++) if(g_ext[q] != NULL) AddPriceX(g_ext[q], (long)TimeCurrent(), SymbolInfoDouble(g_ext[q].name, SYMBOL_BID));
+   // the timer runs every 200 ms: trade care, commands and the fast file each time, the heavy work once a second
+   static uint lastSlow = 0;
    CheckDay();
    ManageHold();
    PollCommands();
+   WriteLive();
+   if(GetTickCount() - lastSlow < 950) return;
+   lastSlow = GetTickCount();
+   AddPrice((long)TimeCurrent(), SymbolInfoDouble(_Symbol, SYMBOL_BID));
+   for(int q = 0; q < ArraySize(g_ext); q++) if(g_ext[q] != NULL) AddPriceX(g_ext[q], (long)TimeCurrent(), SymbolInfoDouble(g_ext[q].name, SYMBOL_BID));
    StyleCharts();
    WriteHtf();
    WriteState();

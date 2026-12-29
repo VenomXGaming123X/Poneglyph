@@ -128,7 +128,22 @@ ApplicationWindow {
         ColumnLayout { id: inner; width: page.availableWidth; spacing: 12 }
     }
 
-    readonly property var names: ["Home","Add-ons","Performance","Memory (4 GB)","Game Options","Backups","Settings","Help","Sogeking","Developers Lounge","Trading"]
+    readonly property var groups: [
+        { title: "Game Mod Loader", items: ["Home","Add-ons","Performance","Memory (4 GB)","Game Options","Backups","Settings","Help","Sogeking","Developers Lounge"] },
+        { title: "Poneglyph Trading Bot", items: ["Dashboard","Trades","Timeframes","Strategy","Risk","News","Journal","Setup"] }]
+    property int curGroup: 0
+    property string curPage: "Home"
+    // Hooks for the real application. The preview only changes its sample rows.
+    signal closeProfitableRequested()
+    signal closeAllBotRequested()
+    onCloseProfitableRequested: for (let i = positions.count - 1; i >= 0; i--) if (positions.get(i).profit > 0) positions.remove(i)
+    onCloseAllBotRequested: positions.clear()
+    ListModel {
+        id: positions
+        ListElement { symbol: "XAUUSDm"; side: "Sell"; lots: 0.05; profit: 3.10 }
+        ListElement { symbol: "US500m"; side: "Buy"; lots: 0.14; profit: 1.24 }
+        ListElement { symbol: "BTCUSDm"; side: "Sell"; lots: 0.25; profit: -5.76 }
+    }
 
     RowLayout {
         anchors.fill: parent; spacing: 0
@@ -137,20 +152,56 @@ ApplicationWindow {
             ColumnLayout {
                 anchors { fill: parent; margins: 12 }
                 spacing: 10
-                Label2 { text: "PONEGLYPH"; font.pixelSize: 18; font.bold: true; font.letterSpacing: 2 }
-                Btn { text: "▶  Play"; primary: true; Layout.fillWidth: true }
-                ListView {
-                    id: nav
+                RowLayout {
+                    spacing: 8
+                    Image { source: "qrc:/brand/poneglyph.ico"; sourceSize: Qt.size(64, 64); Layout.preferredWidth: 30; Layout.preferredHeight: 30; smooth: true; mipmap: true }
+                    Label2 { text: "PONEGLYPH"; font.pixelSize: 17; font.bold: true; font.letterSpacing: 1.5; Layout.fillWidth: true }
+                }
+                Flickable {
                     Layout.fillWidth: true; Layout.fillHeight: true; clip: true
-                    model: win.names
-                    highlightMoveDuration: 180
-                    highlight: Rectangle { radius: 8; color: win.t.ctl; Rectangle { width: 3; height: parent.height; radius: 2; color: win.t.accent } }
-                    delegate: ItemDelegate {
-                        id: row
-                        width: nav.width; height: 36
-                        onClicked: nav.currentIndex = index
-                        background: Rectangle { radius: 8; color: row.hovered ? "#186fc2bc" : "transparent" }
-                        contentItem: Label2 { text: modelData; color: nav.currentIndex === index ? win.ink : win.dim; verticalAlignment: Text.AlignVCenter }
+                    contentHeight: menu.implicitHeight
+                    Column {
+                        id: menu
+                        width: parent.width; spacing: 6
+                        Repeater {
+                            model: win.groups
+                            Column {
+                                id: group
+                                required property var modelData
+                                required property int index
+                                property bool open: index === 0
+                                width: menu.width
+                                ItemDelegate {
+                                    id: head
+                                    width: parent.width; height: 40
+                                    onClicked: group.open = !group.open
+                                    background: Rectangle { radius: 8; color: head.hovered ? "#186fc2bc" : "#0cffffff" }
+                                    contentItem: RowLayout {
+                                        Label2 { text: group.modelData.title; font.bold: true; font.pixelSize: 13; color: win.t.accent; Layout.fillWidth: true }
+                                        Label2 { text: "\u203A"; font.pixelSize: 18; rotation: group.open ? 90 : 0; Behavior on rotation { NumberAnimation { duration: 180 } } }
+                                    }
+                                }
+                                Column {
+                                    width: parent.width; clip: true
+                                    height: group.open ? implicitHeight : 0
+                                    Behavior on height { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                                    Repeater {
+                                        model: group.modelData.items
+                                        ItemDelegate {
+                                            id: row
+                                            required property string modelData
+                                            readonly property bool current: win.curGroup === group.index && win.curPage === modelData
+                                            width: menu.width; height: 32; leftPadding: 18
+                                            enabled: group.open
+                                            onClicked: { win.curGroup = group.index; win.curPage = modelData }
+                                            background: Rectangle { radius: 8; color: row.current ? win.t.ctl : row.hovered ? "#186fc2bc" : "transparent"
+                                                Rectangle { visible: row.current; width: 3; height: parent.height; radius: 2; color: win.t.accent } }
+                                            contentItem: Label2 { text: row.modelData; color: row.current ? win.ink : win.dim; verticalAlignment: Text.AlignVCenter }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -159,6 +210,7 @@ ApplicationWindow {
             Layout.fillWidth: true; Layout.fillHeight: true; Layout.margins: 22
             spacing: 12
             TabBar {
+                visible: win.curGroup === 0
                 background: null
                 Repeater {
                     model: ["FINAL FANTASY XIII","FINAL FANTASY XIII-2","LIGHTNING RETURNS"]
@@ -170,12 +222,13 @@ ApplicationWindow {
                     }
                 }
             }
-            Label2 { text: win.names[nav.currentIndex]; font.pixelSize: 24; font.bold: true }
+            Label2 { text: win.curPage; font.pixelSize: 24; font.bold: true }
             StackLayout {
                 Layout.fillWidth: true; Layout.fillHeight: true
-                currentIndex: [0,6,7,8,1,9,2,10,11,3,4][nav.currentIndex] < 6 ? [0,6,7,8,1,9,2,10,11,3,4][nav.currentIndex] : 5
+                currentIndex: win.curGroup === 1 ? (win.curPage === "Dashboard" ? 4 : 5) : ({ "Home": 0, "Game Options": 1, "Settings": 2, "Developers Lounge": 3 })[win.curPage] ?? 5
 
                 Screen {  // 0 Home
+                    Card { title: "Welcome to Poneglyph"; Label2 { text: "Poneglyph helps your game run mods safely."; color: win.dim } }
                     Card {
                         title: "Ready to play"
                         RowLayout { Label2 { text: "Poneglyph is installed and checked"; color: win.dim; Layout.fillWidth: true } Btn { text: "▶  Play the Game"; primary: true } }
@@ -245,18 +298,51 @@ ApplicationWindow {
                         }
                     }
                 }
-                Screen {  // 4 Trading
-                    RowLayout { Btn { text: "Start bot"; primary: true } Btn { text: "Pause" } Btn { text: "Close all bot trades" } Btn { text: "Show overlay"; onClicked: botOverlay.visible = !botOverlay.visible } }
+                Screen {  // 4 Trading dashboard
+                    Flow {
+                        Layout.fillWidth: true; spacing: 8
+                        Btn { text: "Start bot"; primary: true }
+                        Btn { text: "Pause" }
+                        Btn { text: "Close all bot trades"; onClicked: win.closeAllBotRequested() }
+                        Btn { text: "Close Profitable Positions"; onClicked: win.closeProfitableRequested() }
+                        Btn { text: "Show overlay"; onClicked: botOverlay.visible = !botOverlay.visible }
+                    }
                     RowLayout {
                         spacing: 12
                         Card { title: "Balance"; Label2 { text: "10016.29"; font.pixelSize: 20 } }
                         Card { title: "Equity"; Label2 { text: "10002.81"; font.pixelSize: 20 } }
                         Card { title: "Margin level"; Label2 { text: "19926%"; font.pixelSize: 20 } }
                     }
-                    Card { title: "Market (sample)"; Spark {} }
+                    Label2 { text: positions.count ? "Active symbols (sample data)" : "No active trades"; color: win.dim }
+                    GridLayout {
+                        Layout.fillWidth: true; columnSpacing: 12; rowSpacing: 12
+                        columns: width > 760 ? 3 : 2
+                        Repeater {
+                            model: positions
+                            Card {
+                                required property string symbol
+                                required property string side
+                                required property real lots
+                                required property real profit
+                                title: symbol
+                                RowLayout { Label2 { text: side + "  " + lots.toFixed(2); color: win.dim; Layout.fillWidth: true } Label2 { text: (profit > 0 ? "+" : "") + profit.toFixed(2); font.bold: true; color: profit > 0 ? "#7cc4a0" : "#d08a90" } }
+                                Spark { implicitHeight: Math.max(110, win.height - 600) }
+                            }
+                        }
+                    }
+                    RowLayout {
+                        spacing: 12
+                        Card {
+                            title: "News for these pairs (sample)"
+                            Label2 { text: "USD: inflation report due, affects XAUUSDm and BTCUSDm"; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+                            Label2 { text: "US stocks: quiet session, affects US500m"; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+                        }
+                        Card { title: "Sogeking"; Label2 { text: "Status and insights appear here once connected."; color: win.dim; Layout.fillWidth: true; wrapMode: Text.WordWrap } }
+                        Card { title: "Local AI"; Label2 { text: "Status and insights appear here once connected."; color: win.dim; Layout.fillWidth: true; wrapMode: Text.WordWrap } }
+                    }
                 }
                 Screen {  // 5 other screens
-                    Card { title: win.names[nav.currentIndex]; Label2 { text: "Same style. Built after you approve the screens above."; color: win.dim } }
+                    Card { title: win.curPage; Label2 { text: "Same style. Built after you approve the screens above."; color: win.dim } }
                 }
             }
         }
@@ -264,7 +350,7 @@ ApplicationWindow {
 
     Window {
         id: botOverlay
-        width: 280; height: 420; x: 60; y: 80
+        width: 300; height: 500; x: 60; y: 80
         visible: false
         flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
         color: "transparent"
@@ -281,6 +367,8 @@ ApplicationWindow {
                     Spark {}
                 }
                 Item { Layout.fillHeight: true }
+                Btn { text: "Close all bot trades"; Layout.fillWidth: true; onClicked: win.closeAllBotRequested() }
+                Btn { text: "Close Profitable Positions"; Layout.fillWidth: true; onClicked: win.closeProfitableRequested() }
                 Btn { text: "Check now (no order is placed)"; primary: true; Layout.fillWidth: true }
             }
         }

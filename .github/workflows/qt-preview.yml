@@ -23,5 +23,13 @@ jobs:
           New-Item -ItemType Directory -Force preview | Out-Null
           Copy-Item build-qt\Release\PoneglyphUiPreview.exe preview\
           windeployqt --release --compiler-runtime --qmldir ui-qt preview\PoneglyphUiPreview.exe
+      - name: Test that the preview opens (without Qt on the path)
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Remove-Item Env:QT_PLUGIN_PATH, Env:QML2_IMPORT_PATH, Env:QT_ROOT_DIR -ErrorAction SilentlyContinue
+          $p = Start-Process preview\PoneglyphUiPreview.exe -ArgumentList '--check' -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "Timed out"; exit 1 }
+          if ($p.ExitCode -ne 0) { Write-Host "Exit code $($p.ExitCode)"; Get-Content preview\preview-error.txt -ErrorAction SilentlyContinue; exit 1 }
       - uses: actions/upload-artifact@v4
         with: { name: Poneglyph_Qt_preview, path: preview }

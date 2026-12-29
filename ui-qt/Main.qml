@@ -57,12 +57,12 @@ ApplicationWindow {
     component Tog: RowLayout {
         id: tog
         property string label
-        property bool on: true
+        property bool checkedAtStart: true
         Layout.fillWidth: true
         Label2 { text: tog.label; Layout.fillWidth: true }
         Switch {
             id: sw
-            checked: tog.on
+            checked: tog.checkedAtStart
             indicator: Rectangle {
                 implicitWidth: 38; implicitHeight: 22; radius: 11
                 color: sw.checked ? win.t.accent : "#1cffffff"
@@ -118,13 +118,13 @@ ApplicationWindow {
             ShapePath { strokeColor: win.glow; strokeWidth: 2; fillColor: "transparent"; PathPolyline { path: spark.values.map((v, i) => Qt.point(i * spark.width / 49, spark.height * (1 - v))) } }
         }
     }
-    component Page: ScrollView {
+    component Screen: ScrollView {
         id: page
         default property alias content: inner.data
         contentWidth: availableWidth
         clip: true
-        opacity: StackLayout.isCurrentItem ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 220 } }
+        NumberAnimation on opacity { id: fade; from: 0; to: 1; duration: 220 }
+        onVisibleChanged: if (visible) fade.restart()
         ColumnLayout { id: inner; width: page.availableWidth; spacing: 12 }
     }
 
@@ -175,7 +175,7 @@ ApplicationWindow {
                 Layout.fillWidth: true; Layout.fillHeight: true
                 currentIndex: [0,6,7,8,1,9,2,10,11,3,4][nav.currentIndex] < 6 ? [0,6,7,8,1,9,2,10,11,3,4][nav.currentIndex] : 5
 
-                Page {  // 0 Home
+                Screen {  // 0 Home
                     Card {
                         title: "Ready to play"
                         RowLayout { Label2 { text: "Poneglyph is installed and checked"; color: win.dim; Layout.fillWidth: true } Btn { text: "▶  Play the Game"; primary: true } }
@@ -187,7 +187,7 @@ ApplicationWindow {
                         Card { title: "Graphics"; Label2 { text: "DXVK (Vulkan)" } Label2 { text: "Change in Game Options"; color: win.dim } }
                     }
                 }
-                Page {  // 1 Game Options
+                Screen {  // 1 Game Options
                     RowLayout {
                         spacing: 12
                         Card {
@@ -196,20 +196,20 @@ ApplicationWindow {
                             Drop { label: "Resolution"; options: ["Game default"] }
                             Drop { label: "Frame limit"; options: ["Uncapped","30 FPS","60 FPS"] }
                         }
-                        Card { title: "While playing"; Tog { label: "FPS overlay"; on: false } Tog { label: "Load add-ons" } Tog { label: "Poneglyph engine" } }
+                        Card { title: "While playing"; Tog { label: "FPS overlay"; checkedAtStart: false } Tog { label: "Load add-ons" } Tog { label: "Poneglyph engine" } }
                     }
                 }
-                Page {  // 2 Settings
+                Screen {  // 2 Settings
                     RowLayout {
                         spacing: 12
                         Card {
                             title: "Look"
                             Drop { label: "Theme"; options: win.themes.map(x => x.name); current: win.themeIndex; onPicked: i => win.themeIndex = i }
                             Drop { label: "Font"; options: ["Nunito","Inter","Segoe UI"] }
-                            Tog { label: "Bold text"; on: false }
+                            Tog { label: "Bold text"; checkedAtStart: false }
                             Tog { label: "Welcome note" }
                         }
-                        Card { title: "Engine"; Tog { label: "Poneglyph engine" } Tog { label: "Load add-ons" } Tog { label: "Frame statistics"; on: false } Drop { label: "Log detail"; options: ["Normal","Detailed"] } }
+                        Card { title: "Engine"; Tog { label: "Poneglyph engine" } Tog { label: "Load add-ons" } Tog { label: "Frame statistics"; checkedAtStart: false } Drop { label: "Log detail"; options: ["Normal","Detailed"] } }
                     }
                     RowLayout {
                         spacing: 12
@@ -217,7 +217,7 @@ ApplicationWindow {
                         Card { title: "This PC"; Btn { text: "Scan my PC (specs)"; Layout.fillWidth: true } Btn { text: "Save Settings"; primary: true; Layout.fillWidth: true } }
                     }
                 }
-                Page {  // 3 Developers Lounge
+                Screen {  // 3 Developers Lounge
                     Card {
                         title: "Brain Evolution"
                         ProgressBar {
@@ -245,7 +245,7 @@ ApplicationWindow {
                         }
                     }
                 }
-                Page {  // 4 Trading
+                Screen {  // 4 Trading
                     RowLayout { Btn { text: "Start bot"; primary: true } Btn { text: "Pause" } Btn { text: "Close all bot trades" } Btn { text: "Show overlay"; onClicked: botOverlay.visible = !botOverlay.visible } }
                     RowLayout {
                         spacing: 12
@@ -255,7 +255,7 @@ ApplicationWindow {
                     }
                     Card { title: "Market (sample)"; Spark {} }
                 }
-                Page {  // 5 other screens
+                Screen {  // 5 other screens
                     Card { title: win.names[nav.currentIndex]; Label2 { text: "Same style. Built after you approve the screens above."; color: win.dim } }
                 }
             }

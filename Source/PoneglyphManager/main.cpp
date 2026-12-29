@@ -4742,7 +4742,7 @@ static std::string TrHtfWhy(const std::map<int,std::vector<TrBar>>& htf,double p
         // levels: swing highs and lows (5 candles each side) of the last 150 candles. Below the price they are support, above it resistance.
         std::vector<double> piv; for(int i=std::max(5,n-150);i<n-5;i++){ bool hi=true, lo=true; for(int j=i-5;j<=i+5;j++){ if(b[j].h>b[i].h) hi=false; if(b[j].l<b[i].l) lo=false; } if(hi) piv.push_back(b[i].h); if(lo) piv.push_back(b[i].l); }
         const bool big=q.first==1440||q.first==9999; std::vector<double> major;
-        for(double x:piv){ int near=0; for(double y:piv) if(std::fabs(x-y)<=0.5*atr) near++; if(big||near>=2) major.push_back(x); }
+        for(double x:piv){ int hits=0; for(double y:piv) if(std::fabs(x-y)<=0.5*atr) hits++; if(big||hits>=2) major.push_back(x); }
         double top=b[n-1].h, bot=b[n-1].l; for(int i=std::max(0,n-50);i<n;i++){ top=std::max(top,b[i].h); bot=std::min(bot,b[i].l); } major.push_back(top); major.push_back(bot);   // the 50-candle range edges
         const double room=std::max(slDist,(big?0.2:0.5)*atr);
         for(double x:major){ const double ahead=dir>0?x-price:price-x;   // distance to the level in the direction of the trade

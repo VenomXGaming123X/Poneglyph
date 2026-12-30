@@ -1,272 +1,144 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-import QtQuick.Shapes
-import QtCore
 
-ApplicationWindow {
+Window {
     id: win
     required property var bridge
-    width: 1140; height: 720; minimumWidth: 1000; minimumHeight: 660
-    visible: true
     title: "Poneglyph Trading"
-    color: t.bg
-    font.family: "Segoe UI Variable Text"; font.pixelSize: 14
-    Behavior on color { ColorAnimation { duration: 260 } }
-    palette.base: t.ctl
-    palette.text: ink
-    palette.button: t.ctl
-    palette.buttonText: ink
-    palette.mid: t.side
-    onClosing: Qt.quit()
-
-    readonly property var themes: [
-        { name: "Silver Chrome", bg: "#10151d", side: "#161d27", ctl: "#1e2633", accent: "#7fa9c9" },
-        { name: "Dark Purple Chrome", bg: "#14111f", side: "#1a1628", ctl: "#241f36", accent: "#a292c4" },
-        { name: "Elbaf Aurora", bg: "#0e1613", side: "#131e1a", ctl: "#1c2a24", accent: "#b9a474" },
-        { name: "Wano Night", bg: "#171115", side: "#1f171c", ctl: "#2a2027", accent: "#b9828a" },
-        { name: "Egghead Lab", bg: "#0f171b", side: "#152025", ctl: "#1e2d33", accent: "#7db4bd" }]
-    property int themeIndex: 0
-    readonly property var t: themes[themeIndex]
-    readonly property color ink: "#d9dee5"
-    readonly property color dim: "#8f99a6"
+    visible: false
+    width: 900; height: 640
+    readonly property var t: bridge.theme
+    readonly property color bg: t.bg ?? "#0f171b"
+    readonly property color side: t.side ?? "#152025"
+    readonly property color ctl: t.ctl ?? "#1e2d33"
+    readonly property color accent: t.accent ?? "#7db4bd"
+    readonly property color ink: t.text ?? "#d9dee5"
+    readonly property color dim: t.dim ?? "#8f99a6"
+    readonly property color onAccent: t.onAccent ?? "#0b1014"
     readonly property color glow: "#6fc2bc"
-
-    component Label2: Text { color: win.ink; elide: Text.ElideRight }
-    component Btn: Button {
-        id: btn
-        property bool primary: false
-        implicitHeight: 38; leftPadding: 16; rightPadding: 16
-        scale: down ? 0.97 : 1
-        Behavior on scale { NumberAnimation { duration: 90 } }
-        contentItem: Label2 { text: btn.text; font.bold: btn.primary; color: btn.primary ? "#0b1014" : win.ink; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-        background: Rectangle {
-            radius: 9; color: btn.primary ? win.t.accent : win.t.ctl
-            border.width: btn.hovered || btn.visualFocus ? 2 : 1
-            border.color: btn.hovered || btn.visualFocus ? win.glow : "#14ffffff"
-            Behavior on border.color { ColorAnimation { duration: 140 } }
-        }
-    }
-    component Card: Rectangle {
-        id: card
-        property string title
-        default property alias content: col.data
-        Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.alignment: Qt.AlignTop
-        implicitHeight: col.implicitHeight + 32
-        radius: 13; color: win.t.side; border.color: "#10ffffff"
-        ColumnLayout {
-            id: col
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16 }
-            spacing: 10
-            Label2 { text: card.title; color: win.t.accent; font.bold: true }
-        }
-    }
-    component Tog: RowLayout {
-        id: tog
-        property string label
-        property bool checkedAtStart: true
-        Layout.fillWidth: true
-        Label2 { text: tog.label; Layout.fillWidth: true }
-        Switch {
-            id: sw
-            checked: tog.checkedAtStart
-            indicator: Rectangle {
-                implicitWidth: 38; implicitHeight: 22; radius: 11
-                color: sw.checked ? win.t.accent : "#1cffffff"
-                border.width: sw.hovered || sw.visualFocus ? 2 : 0; border.color: win.glow
-                Behavior on color { ColorAnimation { duration: 180 } }
-                Rectangle {
-                    y: 4; width: 14; height: 14; radius: 7
-                    x: sw.checked ? 20 : 4
-                    color: sw.checked ? "#0b1014" : "#aab0bb"
-                    Behavior on x { SpringAnimation { spring: 4; damping: 0.35 } }
-                }
-            }
-        }
-    }
-    component Drop: RowLayout {
-        id: drop
-        property string label
-        property var options: []
-        property int current: 0
-        signal picked(int index)
-        Layout.fillWidth: true
-        Label2 { text: drop.label; Layout.fillWidth: true }
-        ComboBox {
-            id: box
-            model: drop.options; currentIndex: drop.current
-            implicitWidth: 190; implicitHeight: 36
-            onActivated: index => drop.picked(index)
-            contentItem: Label2 { text: box.displayText; leftPadding: 12; verticalAlignment: Text.AlignVCenter }
-            background: Rectangle { radius: 8; color: win.t.ctl; border.color: box.hovered || box.visualFocus ? win.glow : "#14ffffff" }
-        }
-    }
-    component Ring: Shape {
-        implicitWidth: 44; implicitHeight: 44
-        preferredRendererType: Shape.CurveRenderer
-        ShapePath {
-            strokeColor: win.glow; strokeWidth: 4; fillColor: "transparent"; capStyle: ShapePath.RoundCap
-            PathAngleArc { centerX: 22; centerY: 22; radiusX: 18; radiusY: 18; startAngle: 0; sweepAngle: 240 }
-        }
-        RotationAnimator on rotation { from: 0; to: 360; duration: 1400; loops: Animation.Infinite }
-    }
-    component Spark: Item {
-        id: spark
-        Layout.fillWidth: true; implicitHeight: 110
-        property var values: []
-        readonly property real lo: values.length ? Math.min(...values) : 0
-        readonly property real hi: values.length ? Math.max(...values) : 1
-        function points() { return values.map((v, i) => Qt.point(i * width / Math.max(1, values.length - 1), 4 + (height - 8) * (1 - (v - lo) / Math.max(1e-9, hi - lo)))) }
-        Label2 { anchors.centerIn: parent; visible: spark.values.length < 2; text: "Waiting for candles"; color: win.dim }
-        Shape {
-            anchors.fill: parent; visible: spark.values.length > 1; preferredRendererType: Shape.CurveRenderer
-            ShapePath { strokeColor: "#306fc2bc"; strokeWidth: 7; fillColor: "transparent"; PathPolyline { path: spark.points() } }
-            ShapePath { strokeColor: win.glow; strokeWidth: 2; fillColor: "transparent"; PathPolyline { path: spark.points() } }
-        }
-    }
-    component Pick: ComboBox {
-        id: pick
-        implicitHeight: 36
-        contentItem: Label2 { text: pick.displayText; leftPadding: 12; verticalAlignment: Text.AlignVCenter }
-        indicator: Label2 { text: "\u2304"; x: pick.width - width - 12; y: (pick.height - height) / 2 - 3; color: win.dim }
-        background: Rectangle { radius: 9; color: win.t.ctl; border.color: pick.hovered ? win.glow : "#14ffffff" }
-        delegate: ItemDelegate {
-            id: opt
-            required property string modelData
-            required property int index
-            width: pick.width; height: 34
-            contentItem: Label2 { text: opt.modelData; verticalAlignment: Text.AlignVCenter }
-            background: Rectangle { radius: 7; color: opt.hovered || pick.currentIndex === opt.index ? win.t.ctl : "transparent" }
-        }
-        popup: Popup {
-            y: pick.height + 4; width: pick.width; padding: 4
-            contentItem: ListView { implicitHeight: contentHeight; model: pick.delegateModel; clip: true }
-            background: Rectangle { radius: 10; color: win.t.side; border.color: "#22ffffff" }
-        }
-    }
-    component Screen: ScrollView {
-        id: page
-        default property alias content: inner.data
-        contentWidth: availableWidth
-        clip: true
-        NumberAnimation on opacity { id: fade; from: 0; to: 1; duration: 220 }
-        onVisibleChanged: if (visible) fade.restart()
-        ColumnLayout { id: inner; width: page.availableWidth; spacing: 12 }
-    }
-
-    readonly property var d: bridge.data
-    property string page: "Dashboard"
-    property string note: ""
-    property int pending: 0
+    color: bg
+    property int pendingId: 0
     property string pendingText: ""
-    function run(id) { note = bridge.press(id); noteTimer.restart() }
-    function ask(id, what) { pending = id; pendingText = what; confirm.open() }
-    function num(v) { return v === undefined ? "-" : Number(v).toFixed(2) }
-    Timer { id: noteTimer; interval: 4000; onTriggered: win.note = "" }
-    Settings { property alias theme: win.themeIndex }
 
-    component Actions: Flow {
-        Layout.fillWidth: true; spacing: 8
-        Btn { text: win.d.startText || "Start bot"; primary: true; onClicked: win.run(6010) }
-        Btn { text: win.d.pauseText || "Pause"; onClicked: win.run(6011) }
-        Btn { text: "Close all bot trades"; onClicked: win.ask(6012, "Close ALL trades opened by the bot?") }
-        Btn { text: "Close profitable positions"; onClicked: win.ask(6600, "Close every bot trade that is in profit?") }
-    }
-    component TradeList: Card {
-        title: "Open trades"
-        Label2 { visible: !(win.d.positions && win.d.positions.length); text: "No open trades"; color: win.dim }
-        Repeater {
-            model: win.d.positions || []
-            RowLayout {
-                required property var modelData
-                Label2 { text: modelData.symbol; Layout.fillWidth: true }
-                Label2 { text: modelData.side + "  " + modelData.lots.toFixed(2) + (modelData.bot ? "  bot" : "  yours"); color: win.dim }
-                Label2 { text: modelData.profit.toFixed(2); color: modelData.profit > 0 ? "#7cc4a0" : "#d08a90"; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight }
-            }
+    component Ink: Text { color: win.ink; font.family: "Segoe UI Variable Text"; font.pixelSize: 14 }
+    component Btn: Button {
+        id: b
+        property bool drop: false
+        property bool strong: false
+        implicitHeight: 38; leftPadding: 14; rightPadding: 14
+        contentItem: RowLayout {
+            Ink { text: b.text; Layout.fillWidth: true; elide: Text.ElideRight; font.bold: b.strong; color: b.strong ? win.onAccent : win.ink; opacity: b.enabled ? 1 : 0.45; horizontalAlignment: b.drop ? Text.AlignLeft : Text.AlignHCenter }
+            Ink { visible: b.drop; text: "\u2304"; color: win.dim }
+        }
+        background: Rectangle {
+            radius: 9; color: b.strong ? win.accent : win.ctl
+            border.width: 1; border.color: b.hovered ? win.glow : "#14ffffff"
+            Behavior on border.color { ColorAnimation { duration: 120 } }
         }
     }
 
-    Dialog {
-        id: confirm
-        anchors.centerIn: parent; modal: true; width: 400; padding: 20
-        Overlay.modal: Rectangle { color: "#99000000" }
-        background: Rectangle { radius: 14; color: win.t.side; border.color: win.t.accent }
-        contentItem: ColumnLayout {
-            spacing: 14
-            Label2 { text: "Please confirm"; font.bold: true; font.pixelSize: 17 }
-            Label2 { text: win.pendingText; Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight; spacing: 8
-                Btn { text: "No"; onClicked: confirm.reject() }
-                Btn { text: "Yes"; primary: true; onClicked: confirm.accept() }
-            }
-        }
-        onAccepted: win.run(win.pending)
-    }
-
-    ColumnLayout {
-        anchors.fill: parent; anchors.margins: 18; spacing: 12
-        RowLayout {
+    Flickable {
+        id: flick
+        anchors.fill: parent; anchors.margins: 16
+        contentHeight: page.implicitHeight; clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar {}
+        ColumnLayout {
+            id: page
+            width: flick.width - 10
             spacing: 10
-            Image { source: "qrc:/brand/logo.png"; Layout.preferredWidth: 34; Layout.preferredHeight: 34; fillMode: Image.PreserveAspectFit; mipmap: true }
-            Label2 { text: "PONEGLYPH TRADING"; font.bold: true; font.pixelSize: 17; font.letterSpacing: 1.5 }
-            Rectangle { width: 9; height: 9; radius: 5; color: win.d.connected ? win.glow : "#d08a90" }
-            Label2 { text: !win.d.app ? "Open Poneglyph and its Trading window" : win.d.connected ? (win.d.mode || "") + " account, live" : "MetaTrader 5 is not sending data"; color: win.dim; Layout.fillWidth: true }
-            Label2 { text: win.note; color: win.glow }
-            Pick { model: win.themes.map(x => x.name); currentIndex: win.themeIndex; onActivated: i => win.themeIndex = i; implicitWidth: 190 }
-            Btn { text: "All settings"; onClicked: win.note = win.bridge.showPanel() }
-        }
-        Flow {
-            Layout.fillWidth: true; spacing: 6
             Repeater {
-                model: ["Dashboard","Trades","Journal","News","Setup"]
-                Btn { required property string modelData; text: modelData; primary: win.page === modelData; onClicked: win.page = modelData }
-            }
-        }
-        Actions {}
-        StackLayout {
-            Layout.fillWidth: true; Layout.fillHeight: true
-            currentIndex: ["Dashboard","Trades","Journal","News","Setup"].indexOf(win.page)
-            Screen {
+                model: win.bridge.rows.length
                 RowLayout {
-                    spacing: 12
-                    Card { title: "Balance"; Label2 { text: win.num(win.d.balance); font.pixelSize: 20 } }
-                    Card { title: "Equity"; Label2 { text: win.num(win.d.equity); font.pixelSize: 20 } }
-                    Card { title: "Margin level"; Label2 { text: win.d.marginLevel ? win.num(win.d.marginLevel) + "%" : "-"; font.pixelSize: 20 } }
-                }
-                GridLayout {
-                    Layout.fillWidth: true; columns: width > 820 ? 3 : 2; columnSpacing: 12; rowSpacing: 12
+                    id: line
+                    required property int index
+                    readonly property var items: win.bridge.rows[index] ?? []
+                    Layout.fillWidth: true; spacing: 10
                     Repeater {
-                        model: win.d.cards || []
-                        Card {
-                            required property var modelData
-                            title: modelData.symbol
-                            Label2 { text: modelData.count ? modelData.count + " open, " + modelData.profit.toFixed(2) : "No open trade"; color: modelData.profit > 0 ? "#7cc4a0" : win.dim }
-                            Spark { values: modelData.points }
+                        model: line.items.length
+                        Loader {
+                            required property int index
+                            readonly property var entry: line.items[index] ?? ({ kind: "button", text: "" })
+                            Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.alignment: Qt.AlignTop
+                            sourceComponent: entry.kind === "table" ? tableView : entry.kind === "info" ? infoView : buttonView
                         }
                     }
                 }
-                Card {
-                    title: "Bot report (Sogeking, Local AI, last decision)"
-                    Label2 { text: win.d.report || "Appears here when Poneglyph's Trading window is on its Dashboard section."; Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone }
+            }
+        }
+    }
+
+    Component {
+        id: buttonView
+        Btn {
+            readonly property var entry: parent ? parent.entry : ({ kind: "button", text: "", table: ({}) })
+            text: entry.text ?? ""; enabled: entry.enabled !== false; drop: entry.kind === "drop"
+            strong: entry.text === "START BOT" || entry.text === "STOP BOT"
+            onClicked: {
+                if (text.indexOf("CLOSE") === 0) { win.pendingId = entry.id; win.pendingText = text; confirm.open() }
+                else win.bridge.press(entry.id, drop)
+            }
+        }
+    }
+    Component {
+        id: infoView
+        Rectangle {
+            readonly property var entry: parent ? parent.entry : ({ kind: "button", text: "", table: ({}) })
+            implicitHeight: body.implicitHeight + 28; radius: 13; color: win.side; border.color: "#10ffffff"
+            TextEdit {
+                id: body
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
+                text: (parent && parent.entry ? parent.entry.text ?? "" : "").replace(/\r/g, ""); readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
+                color: win.ink; font.family: "Segoe UI Variable Text"; font.pixelSize: 14
+            }
+        }
+    }
+    Component {
+        id: tableView
+        Rectangle {
+            id: box
+            readonly property var entry: parent ? parent.entry : ({ kind: "button", text: "", table: ({}) })
+            readonly property var head: (entry.table ?? ({})).head ?? []
+            readonly property var lines: (entry.table ?? ({})).rows ?? []
+            implicitHeight: 46 + Math.min(lines.length, 14) * 28; radius: 13; color: win.side; border.color: "#10ffffff"
+            ColumnLayout {
+                anchors.fill: parent; anchors.margins: 10; spacing: 4
+                RowLayout {
+                    Repeater { model: box.head; Ink { required property string modelData; text: modelData; color: win.accent; font.bold: true; Layout.fillWidth: true; Layout.preferredWidth: 1; elide: Text.ElideRight } }
+                }
+                ListView {
+                    Layout.fillWidth: true; Layout.fillHeight: true; clip: true; model: box.lines.length
+                    delegate: Rectangle {
+                        id: rowBox
+                        required property int index
+                        readonly property var row: box.lines[index] ?? ({ cells: [], selected: false })
+                        width: ListView.view.width; height: 28; radius: 6; color: row.selected ? win.ctl : "transparent"
+                        RowLayout {
+                            anchors.fill: parent
+                            Repeater { model: rowBox.row.cells; Ink { required property string modelData; text: modelData; Layout.fillWidth: true; Layout.preferredWidth: 1; elide: Text.ElideRight } }
+                        }
+                        TapHandler { onTapped: win.bridge.selectRow(box.entry.id, rowBox.index, !rowBox.row.selected) }
+                    }
                 }
             }
-            Screen {
-                Flow { Layout.fillWidth: true; spacing: 8
-                    Btn { text: "Close all in profits (includes yours)"; onClicked: win.ask(6515, "Close EVERY profitable trade on the account, including your own?") }
-                }
-                TradeList {}
+        }
+    }
+
+    Popup {
+        id: confirm
+        anchors.centerIn: parent; modal: true; width: 420; padding: 20
+        Overlay.modal: Rectangle { color: "#99000000" }
+        background: Rectangle { radius: 14; color: win.side; border.color: win.accent }
+        contentItem: ColumnLayout {
+            spacing: 14
+            Ink { text: "Please confirm"; font.bold: true; font.pixelSize: 17 }
+            Ink { text: win.pendingText + "?"; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Btn { text: "No"; onClicked: confirm.close() }
+                Btn { text: "Yes"; strong: true; onClicked: { confirm.close(); win.bridge.press(win.pendingId, false) } }
             }
-            Screen { Flow { Layout.fillWidth: true; spacing: 8
-                Btn { text: "Refresh"; onClicked: win.run(6016) }
-                Btn { text: "Open the journal folder"; onClicked: win.run(6017) } } }
-            Screen { Card { title: "News from MetaTrader 5"
-                Label2 { visible: !(win.d.news && win.d.news.length); text: "No news received"; color: win.dim }
-                Repeater { model: win.d.news || []; Label2 { required property string modelData; text: modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap } } } }
-            Screen { Flow { Layout.fillWidth: true; spacing: 8
-                Btn { text: "Set up the bridge for me"; onClicked: win.run(6018) }
-                Btn { text: "Open the MetaTrader data folder"; onClicked: win.run(6019) }
-                Btn { text: "Check the connection"; onClicked: win.run(6020) } } }
         }
     }
 }

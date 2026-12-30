@@ -414,7 +414,7 @@ static void LoungeScrollEnd(){ HWND h=g_pages[PG_LOUNGE].main; if(!h) return; Se
 enum { WM_APP_WS=WM_APP+11, WM_APP_CHAT=WM_APP+12, WM_APP_SOG=WM_APP+13, WM_APP_UPD=WM_APP+14, WM_APP_SOGF=WM_APP+15, WM_APP_SOGT=WM_APP+16 };
 static std::string g_attachText; static HWND g_wsEdit=nullptr, g_wsCode=nullptr, g_loungeAttach=nullptr; static std::string g_wsText; static bool g_wsView=false; static int g_busyBtn=0; static HWND g_evoWnd=nullptr; static void RefreshEvolution();
 static std::string CodeAnalyze(const std::string& text,const std::string& lang); static std::string BrainNotes(const std::string& query,int* ev=nullptr);
-static bool TrBotBusy(); static void LoungeTrain(); static void TradeShowPanel(); static void TrShowTab(int t); static void TrShowSection(int t); static bool TradeCommand(const std::string& q,const std::string& low); static void OnDropdownPick(int id,int i); static void ShowHelpTopic(int idx); static void StartTrainLoop(); static void StopTrainLoop(); static void BrainLearn(const std::string& q,const std::string& a); static bool SogModCmd(const std::string& q,const std::string& low); static bool RecCommand(const std::string& q,const std::string& low); static void LocalFeedback(const std::string& low); static std::string LocalLearnStatus(); static bool IdeasMoreCmd(const std::string& q,const std::string& low);
+static bool TrBotBusy(); static void LoungeTrain(); static void TradeShowPanel(); static bool TrQtWndOpen(); static void TrShowTab(int t); static void TrShowSection(int t); static void TrQtHide(); static void TrQtPlace(); static bool TradeCommand(const std::string& q,const std::string& low); static void OnDropdownPick(int id,int i); static void ShowHelpTopic(int idx); static void StartTrainLoop(); static void StopTrainLoop(); static void BrainLearn(const std::string& q,const std::string& a); static bool SogModCmd(const std::string& q,const std::string& low); static bool RecCommand(const std::string& q,const std::string& low); static void LocalFeedback(const std::string& low); static std::string LocalLearnStatus(); static bool IdeasMoreCmd(const std::string& q,const std::string& low);
 static void WsLog(const std::string& line,int who=-1){ if(!g_hwnd) return; static const char* nm[3]={"Poneglyph","Sogeking","Both"}; SYSTEMTIME t; GetLocalTime(&t); char b[40]; std::snprintf(b,sizeof b,"[%02d:%02d:%02d] ",(int)t.wHour,(int)t.wMinute,(int)t.wSecond); int w2=who<0?g_loungeWho:who; PostMessageW(g_hwnd,WM_APP_WS,0,(LPARAM)new std::string(std::string(b)+nm[std::clamp(w2,0,2)]+": "+line+"\n")); }
 static void ChatPost(const std::string& text){ if(g_hwnd) PostMessageW(g_hwnd,WM_APP_CHAT,0,(LPARAM)new std::string(text)); }
 static COLORREF SpeakerCol(int s){ return s==0?RGB(94,208,255):s==1?RGB(255,196,87):s==2?RGB(196,150,255):RGB(150,160,180); }   // Poneglyph, Sogeking, Both, You
@@ -2477,7 +2477,7 @@ static void OpenDropdown(int id){
     int cols=(n+rows-1)/rows; rows=(n+cols-1)/cols; g_dd.rows=rows; g_dd.cols=cols; int colw=cols>1?S(230):std::max((int)(br.right-br.left),S(220))-2*pd; g_dd.colw=colw;
     int w=cols*colw+2*pd, hgt=rows*ih+2*pd, x=(int)br.left, y=below?(int)br.bottom+S(4):(int)br.top-hgt-S(4);
     y=std::min(y,bdB-hgt-S(4)); y=std::max(y,bdT+S(4)); x=std::min(x,bdR-w-S(4)); x=std::max(x,bdL+S(4));
-    g_ddWnd=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,L"PGDropdown",L"",WS_POPUP,x,y,w,hgt,trId?TrDdOwner(id):g_hwnd,nullptr,g_inst,nullptr); if(!g_ddWnd) return;
+    g_ddWnd=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_TOPMOST,L"PGDropdown",L"",WS_POPUP,x,y,w,hgt,trId?TrDdOwner(id):g_hwnd,nullptr,g_inst,nullptr); if(!g_ddWnd) return;
     ShowWindow(g_ddWnd,SW_SHOWNOACTIVATE); SetCapture(g_ddWnd);
 }
 static void ApplyFonts(); static void ApplyTheme(); static void ShowPage(int p);
@@ -3002,7 +3002,7 @@ static void LayoutSidebar(){
     for(int i=0;i<3;i++) ShowWindow(GetDlgItem(g_hwnd,ID_PROFILE+i),g_navGroup==0?SW_SHOWNA:SW_HIDE); }
 static void Layout(){
     if(!g_hwnd) return; RECT rc; GetClientRect(g_hwnd,&rc); int tb=TB(), sw=S(216), sh=S(30), pad=S(18), tabBar=S(62);
-    LayoutSidebar();
+    LayoutSidebar(); TrQtPlace();
     int tabsX=sw+pad, gapT=S(10), tabW=(rc.right-tabsX-pad-2*gapT)/3, tabH=S(40); for(int i=0;i<3;i++) SetWindowPos(GetDlgItem(g_hwnd,ID_PROFILE+i),nullptr,tabsX+i*(tabW+gapT),tb+(tabBar-tabH)/2,tabW,tabH,SWP_NOZORDER);
     SetWindowPos(g_status,nullptr,sw+pad,rc.bottom-sh,rc.right-sw-pad-S(190),sh,SWP_NOZORDER); SetWindowPos(g_progress,nullptr,rc.right-S(180),rc.bottom-sh+S(8),S(164),S(14),SWP_NOZORDER);
     RECT c={sw+pad,tb+tabBar+pad,rc.right-pad,rc.bottom-sh-S(6)}; int gap=S(10), bh=S(40);
@@ -3064,8 +3064,9 @@ static const char* AppEventName(int id){ switch(id){ case B_INSTALL_ENGINE: retu
 static void OnCommand(int id){
     if(IsDropdownId(id)){ OpenDropdown(id); return; }
     if(const char* ev=AppEventName(id)){ SYSTEMTIME st; GetLocalTime(&st); char db[16]; std::snprintf(db,sizeof db,"%04d-%02d-%02d",(int)st.wYear,(int)st.wMonth,(int)st.wDay); BrainLearn(std::string("was this done in Poneglyph: the owner ")+ev+"?",std::string("Yes, the owner ")+ev+" (last on "+db+"). This records that the button was used, not that it succeeded."); }
-    if(id==ID_GRP0||id==ID_GRP1){ g_navGroup=id-ID_GRP0; LayoutSidebar(); InvalidateRect(g_hwnd,nullptr,TRUE); return; }
+    if(id==ID_GRP0||id==ID_GRP1){ g_navGroup=id-ID_GRP0; if(g_navGroup==1){ TradeShowPanel(); TrShowSection(g_navSec); } else TrQtHide(); LayoutSidebar(); InvalidateRect(g_hwnd,nullptr,TRUE); return; }
     if(id>=ID_SEC0&&id<ID_SEC0+kSecN){ g_navSec=id-ID_SEC0; LayoutSidebar(); TradeShowPanel(); TrShowSection(g_navSec); return; }
+    if(id>=ID_NAV&&id<ID_NAV+PG_COUNT) TrQtHide();
     if(id>=ID_NAV&&id<ID_NAV+PG_COUNT){ if(id-ID_NAV==PG_TRADING){ TradeShowPanel(); return; } ShowPage(id-ID_NAV); return; } if(id>=ID_PROFILE&&id<ID_PROFILE+3){ SwitchProfile(id-ID_PROFILE); return; }
     switch(id){
     case ID_QUICKPLAY: { DWORD pid=LaunchGame(); if(pid) WatchStart(pid); } break;
@@ -4741,14 +4742,27 @@ static int g_trMajPct=65, g_trPerTf=1;   // majority rule: agreement needed in %
 static int g_trGoldPct=60;   // gold strict mode: needed indicator agreement in %, 0 = off
 static TrCfg TrCfgFor(const std::string& sym);
 static TrCfg g_tc; static TrGuard g_tg; static TrState g_ts; static HWND g_trWnd=nullptr; static bool g_trConn=false, g_trSeenInit=false, g_trRealOk=false, g_trFixedOn=false, g_trHaltSeen=false;
-// The Qt Trading window ships in the "Trading" folder beside Poneglyph.exe. It drives the panel below, which then stays hidden.
+// The Qt Trading view ships in the "Trading" folder beside Poneglyph.exe and sits INSIDE this window, right of the
+// sidebar. The classic panel stays hidden and does the work.
+static HWND TrQtWnd(){ return g_hwnd?FindWindowExW(g_hwnd,nullptr,nullptr,L"Poneglyph Trading"):nullptr; }
+static bool TrQtWndOpen(){ HWND q=TrQtWnd(); return q&&IsWindowVisible(q); }
+static void TrQtHide(){ if(HWND q=TrQtWnd()) ShowWindow(q,SW_HIDE); }
+static void TrQtPlace(){
+    auto col=[](const wchar_t* k,COLORREF c){ SetPropW(g_hwnd,k,(HANDLE)(INT_PTR)(c+1)); };
+    col(L"PgBg",T().bg); col(L"PgSide",T().sidebar); col(L"PgCtl",T().panelLo); col(L"PgAccent",T().accent); col(L"PgText",T().text); col(L"PgDim",T().dim); col(L"PgOnAccent",T().accentText);
+    const int x=S(216), y=TB(); SetPropW(g_hwnd,L"PgX",(HANDLE)(INT_PTR)x); SetPropW(g_hwnd,L"PgY",(HANDLE)(INT_PTR)y);
+    if(HWND q=TrQtWnd()){ RECT rc; GetClientRect(g_hwnd,&rc); SetWindowPos(q,HWND_TOP,x,y,rc.right-x,rc.bottom-y,SWP_NOACTIVATE|(IsWindowVisible(q)?0:SWP_NOZORDER)); } }
 static bool TrOpenQt(){
-    wchar_t me[MAX_PATH]={0}; if(!GetModuleFileNameW(nullptr,me,MAX_PATH)) return false; std::wstring dir(me); dir.erase(dir.find_last_of(L"\\/")+1); dir+=L"Trading";
+    wchar_t me[MAX_PATH]={0}; if(!g_hwnd||!GetModuleFileNameW(nullptr,me,MAX_PATH)) return false; std::wstring dir(me); dir.erase(dir.find_last_of(L"\\/")+1); dir+=L"Trading";
     const std::wstring exe=dir+L"\\PoneglyphTrading.exe"; if(GetFileAttributesW(exe.c_str())==INVALID_FILE_ATTRIBUTES) return false;
-    if(HWND q=FindWindowW(nullptr,L"Poneglyph Trading")){ ShowWindow(q,SW_RESTORE); SetForegroundWindow(q); return true; }
-    return (INT_PTR)ShellExecuteW(nullptr,L"open",exe.c_str(),nullptr,dir.c_str(),SW_SHOWNORMAL)>32; }
-// Timeframes, Strategy and Risk are only in the classic panel so far, so those open it.
-static void TrShowSection(int t){ if(!g_trWnd) return; TrShowTab(t); if(t>=2&&t<=4){ ShowWindow(g_trWnd,SW_SHOW); SetForegroundWindow(g_trWnd); } else if(TrOpenQt()) ShowWindow(g_trWnd,SW_HIDE); }
+    SetWindowLongPtrW(g_hwnd,GWL_STYLE,GetWindowLongPtrW(g_hwnd,GWL_STYLE)|WS_CLIPCHILDREN);
+    EnumChildWindows(g_hwnd,[](HWND c,LPARAM)->BOOL{ if(GetParent(c)==g_hwnd) SetWindowLongPtrW(c,GWL_STYLE,GetWindowLongPtrW(c,GWL_STYLE)|WS_CLIPSIBLINGS); return TRUE; },0);
+    TrQtPlace();
+    if(HWND q=TrQtWnd()){ ShowWindow(q,SW_SHOW); SetWindowPos(q,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE); return true; }
+    static ULONGLONG last=0; if(GetTickCount64()-last<4000) return true; last=GetTickCount64();
+    const std::wstring args=L"--host "+std::to_wstring((unsigned long long)(UINT_PTR)g_hwnd);
+    return (INT_PTR)ShellExecuteW(nullptr,L"open",exe.c_str(),args.c_str(),dir.c_str(),SW_SHOWNORMAL)>32; }
+static void TrShowSection(int t){ if(!g_trWnd) return; TrShowTab(t); if(TrOpenQt()) ShowWindow(g_trWnd,SW_HIDE); }
 static double g_trFixedPick=0.01; static long long g_trCmdLast=0; static std::set<long long> g_trSeen; static std::string g_trWhy="not started yet", g_trAckRaw; static std::vector<std::string> g_trLog, g_trCmds; static int g_trClosedN=0;
 static HWND g_trAcctLine=nullptr; static HWND g_trTabs[8]={}, g_trList=nullptr, g_trText[8]={}; struct TrCtl{ HWND h; int tab; bool full,tall; }; static std::vector<TrCtl> g_trCtl;   // every button with its tab and size
 static std::string g_trShown[8]; static std::map<int,std::string> g_trTfWhy; static std::map<std::string,long long> g_trTfLast; static std::string g_trListSig;
@@ -4760,7 +4774,7 @@ struct TrPend{ int dir=0; int tf=0; std::string sym; TrSignal sg; ULONGLONG at=0
 static std::string g_trScanText; static ULONGLONG g_trScanAt=0;
 static std::vector<std::string> g_trAccts; static std::set<std::string> g_trWl;
 static bool TrBotBusy(){ return g_trFocus&&g_tc.mode==1&&g_trConn; }   // focus mode: while the bot trades, background studying and syncing wait
-static void TrMinMain(){ if(g_trKeepMin&&g_hwnd&&!IsIconic(g_hwnd)) ShowWindow(g_hwnd,SW_MINIMIZE); }
+static void TrMinMain(){ if(g_trKeepMin&&g_hwnd&&!IsIconic(g_hwnd)&&!TrQtWndOpen()) ShowWindow(g_hwnd,SW_MINIMIZE); }
 static HWND g_hudWnd=nullptr; static bool g_hudOn=false, g_hudCollapsed=false, g_hudPin=true, g_hudModal=false; static int g_hudOpac=0, g_hudView=0, g_hudX=-32000, g_hudY=-32000;
 static std::string g_hudSigSym; static ULONGLONG g_hudScanTick=0, g_hudSigTick=0, g_hudSigShown=0, g_hudModalAt=0, g_hudNoteTick=0; static int g_hudSigDir=0, g_hudSigTf=0, g_hudScore=-1; static std::string g_hudSigHint, g_hudNote; static long long g_trAgeMs=-1;
 static bool TrCreatePanel(); static void HudShow(bool on); static void HudApply(); static void TrDdTexts();
@@ -5603,7 +5617,7 @@ static bool TrPutQuiet(HWND h,const std::string& text,bool mono){
     PutText(h,text,mono); SendMessageW(h,EM_SETSEL,0,0); SendMessageW(h,EM_SETSCROLLPOS,0,(LPARAM)&at);
     SendMessageW(h,WM_SETREDRAW,TRUE,0); InvalidateRect(h,nullptr,FALSE); return true; }
 static void TrTradesRefresh(){
-    if(!g_trWnd||!IsWindowVisible(g_trWnd)) return;
+    if(!g_trWnd||!(IsWindowVisible(g_trWnd)||(TrQtWndOpen()))) return;
     if(g_trTab==1&&g_trAcctLine){ std::string a="Balance  "+TrFmt(g_ts.balance,2)+"      Equity  "+TrFmt(g_ts.equity,2)+"      Margin  "+(g_ts.margin>=0?TrFmt(g_ts.margin,2):std::string("n/a"))+"      Free  "+(g_ts.freeMargin>=0?TrFmt(g_ts.freeMargin,2):std::string("n/a"))+"      Level  "+(g_ts.marginLevel>0?TrFmt(g_ts.marginLevel,0)+"%":std::string("-")); if(!g_trConn) a="MetaTrader 5 is not connected: account figures are not available."; std::wstring w2=W(a); wchar_t cur[300]={0}; GetWindowTextW(g_trAcctLine,cur,300); if(w2!=cur) SetWindowTextW(g_trAcctLine,w2.c_str()); }
     if(g_trTab==1&&g_trList){ std::string sig=std::to_string(g_trSortCol)+(g_trSortAsc?"a":"d"); for(auto& p:g_ts.pos) sig+=std::to_string(p.ticket)+TrFmt(p.profit,2)+TrFmt(p.sl,2)+TrHoldText(p)+TrPipTrailText(p)+";"; if(sig!=g_trListSig){ g_trListSig=sig; int sel=SelRow(g_trList); long long keep=0; if(sel>=0){ wchar_t b[40]={0}; ListView_GetItemText(g_trList,sel,0,b,40); keep=_wtoi64(b); }
         std::vector<TrPos> sv=g_ts.pos; if(g_trSortCol>=0){ int sc=g_trSortCol; bool as=g_trSortAsc; std::stable_sort(sv.begin(),sv.end(),[sc,as](const TrPos& a,const TrPos& b){ int c=0; switch(sc){ case 0: c=(a.ticket<b.ticket)?-1:(a.ticket>b.ticket?1:0); break; case 1: c=a.symbol.compare(b.symbol); break; case 2: c=TrKeyOf(a.comment)-TrKeyOf(b.comment); break; case 3: c=(a.type<b.type)?-1:(a.type>b.type?1:0); break; case 4: c=(a.lots<b.lots)?-1:(a.lots>b.lots?1:0); break; case 5: c=(a.open<b.open)?-1:(a.open>b.open?1:0); break; case 6: c=(a.sl<b.sl)?-1:(a.sl>b.sl?1:0); break; case 7: c=(a.profit<b.profit)?-1:(a.profit>b.profit?1:0); break; case 8: c=(TrCurPips(a)<TrCurPips(b))?-1:(TrCurPips(a)>TrCurPips(b)?1:0); break; case 9: c=TrHoldText(a).compare(TrHoldText(b)); break; default: c=(int)(a.magic==kTrMagic)-(int)(b.magic==kTrMagic); break; } return as?(c<0):(c>0); }); }
@@ -5614,7 +5628,7 @@ static void TrTradesRefresh(){
             else for(int k=1;k<11;k++){ wchar_t cur[200]={0}; ListView_GetItemText(g_trList,row,k,cur,200); if(c[k]!=cur) ListView_SetItemText(g_trList,row,k,(LPWSTR)c[k].c_str()); } } if(!same){ TrListKeepTop(g_trList,top); SendMessageW(g_trList,WM_SETREDRAW,TRUE,0); InvalidateRect(g_trList,nullptr,FALSE); } } }
 }
 static void TrRefresh(){
-    if(!g_trWnd||!IsWindowVisible(g_trWnd)) return; TrThemeList(); if(g_trLuxDone.exchange(false)){ std::string lt; { std::lock_guard<std::mutex> lk(g_trLuxMu); lt=g_trLuxTxt; } if(!lt.empty()) BrainLearn("What new indicator ideas does the LuxAlgo library have?",lt.substr(0,1500)); TrLog("LuxAlgo library check finished."); g_trShown[6].clear(); }
+    if(!g_trWnd||!(IsWindowVisible(g_trWnd)||(TrQtWndOpen()))) return; TrThemeList(); if(g_trLuxDone.exchange(false)){ std::string lt; { std::lock_guard<std::mutex> lk(g_trLuxMu); lt=g_trLuxTxt; } if(!lt.empty()) BrainLearn("What new indicator ideas does the LuxAlgo library have?",lt.substr(0,1500)); TrLog("LuxAlgo library check finished."); g_trShown[6].clear(); }
     auto put=[&](int tab,const std::string& s){ if(g_trText[tab]&&g_trShown[tab]!=s&&TrPutQuiet(g_trText[tab],s,tab==0||tab==2||tab==5||tab==6)) g_trShown[tab]=s; };
     if(g_trTab==0) put(0,TrDash()); if(g_trTab==6){ put(6,g_trJView==0?TrIdleText()+"\n"+TrJournalText():g_trJView==2?TrBrainstormText():TrStudyText()); if(g_trJView==0) TrBoardFill(); } if(g_trTab==7) put(7,(g_trDiag.empty()?std::string():g_trDiag+"\n")+TrSetupText()); if(g_trTab==5) put(5,TrNewsText()); if(g_trTab==2) put(2,TrTfText());
     TrDdTexts();
@@ -6250,7 +6264,7 @@ static bool TrCreatePanel(){
         HWND p=CreateWindowExW(WS_EX_APPWINDOW,L"PGTradePanel",L"Poneglyph BOT - Trading",(WS_OVERLAPPEDWINDOW&~WS_MAXIMIZEBOX)|WS_CLIPCHILDREN,x,y,w,h,nullptr,nullptr,g_inst,nullptr); if(!p){ Msg("Trading panel","The panel window could not be created."); return false; } ThemeFrame(p); }
     return true; }
 static void TrPullBrain(){ static ULONGLONG last=0; ULONGLONG now=GetTickCount64(); if(g_autoSync<1||g_memBusy||g_memPend||g_recOff||(last&&now-last<15ull*60ull*1000ull)) return; std::string tok; if(!GhTokenLoad(tok)) return; last=now; MemPlanSync(false,true,true); }
-static void TradeShowPanel(){ if(!TrCreatePanel()) return; TrPullBrain(); if(TrOpenQt()){ ShowWindow(g_trWnd,SW_HIDE); TrMinMain(); TrTick(); return; } ShowWindow(g_trWnd,SW_SHOW); TrMinMain(); SetForegroundWindow(g_trWnd); TrTick(); }
+static void TradeShowPanel(){ if(!TrCreatePanel()) return; TrPullBrain(); if(TrOpenQt()){ ShowWindow(g_trWnd,SW_HIDE); TrTick(); return; } ShowWindow(g_trWnd,SW_SHOW); TrMinMain(); SetForegroundWindow(g_trWnd); TrTick(); }
 static bool TradeCommand(const std::string& q,const std::string& low){
     (void)q; bool news=(low=="trading news"||low=="news bias"||low=="market news"||low=="gold news"||low=="trading headlines"); bool panel=(low=="trading"||low=="trading panel"||low=="open trading"||low=="open trading panel"||low=="show trading panel"||low=="open the trading panel");
     bool closeAll=(low=="close all trades"||low=="close all bot trades"||low=="close all trades now"||low=="stop trading and close all"), status=(low=="trading status"||low=="bot status"||low=="trading bot status"), stop=(low=="stop trading"||low=="stop the bot"||low=="stop trading bot");

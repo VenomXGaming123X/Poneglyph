@@ -42,11 +42,11 @@ static QVariantMap table(HWND lv){
 
 class Bridge : public QObject {
     Q_OBJECT
-    Q_PROPERTY(QVariantList rows READ rows NOTIFY changed)
+    Q_PROPERTY(QVariantMap view READ view NOTIFY changed)
     Q_PROPERTY(QVariantMap theme READ theme NOTIFY themed)
 public:
     Bridge(){ connect(&timer,&QTimer::timeout,this,&Bridge::refresh); timer.start(400); refresh(); }
-    QVariantList rows() const { return r; }
+    QVariantMap view() const { return r; }
     QVariantMap theme() const { return th; }
     Q_INVOKABLE void press(int id,bool dropdown){
         const HWND p=FindWindowW(L"PGTradePanel",nullptr), b=p?GetDlgItem(p,id):nullptr; if(!b) return;
@@ -63,21 +63,22 @@ signals:
     void changed();
     void themed();
 private:
-    QTimer timer; QVariantList r; QVariantMap th;
+    QTimer timer; QVariantMap r; QVariantMap th;
     void refresh(){
         if(g_host){ const wchar_t* keys[]={L"PgBg",L"PgSide",L"PgCtl",L"PgAccent",L"PgText",L"PgDim",L"PgOnAccent"}; const char* names[]={"bg","side","ctl","accent","text","dim","onAccent"};
             QVariantMap t; for(int i=0;i<7;i++){ const INT_PTR v=(INT_PTR)GetPropW(g_host,keys[i]); if(v){ const COLORREF c=(COLORREF)(v-1); t[names[i]]=QColor(GetRValue(c),GetGValue(c),GetBValue(c)); } }
             if(t!=th){ th=t; emit themed(); } }
         const HWND p=FindWindowW(L"PGTradePanel",nullptr); if(!p) return;
-        struct C{ HWND h; RECT rc; }; std::vector<C> list;
-        for(HWND c=GetWindow(p,GW_CHILD);c;c=GetWindow(c,GW_HWNDNEXT)){ if(!(GetWindowLongPtrW(c,GWL_STYLE)&WS_VISIBLE)||GetDlgCtrlID(c)==6000) continue; RECT rc; GetWindowRect(c,&rc); if(rc.right>rc.left&&rc.bottom>rc.top) list.push_back({c,rc}); }
-        std::sort(list.begin(),list.end(),[](const C& a,const C& b){ return a.rc.top!=b.rc.top?a.rc.top<b.rc.top:a.rc.left<b.rc.left; });
-        QVariantList out,row; LONG top=LONG_MIN;
-        for(const C& c:list){ wchar_t cls[64]={0}; GetClassNameW(c.h,cls,63); const QString k=QString::fromWCharArray(cls).toUpper(); QVariantMap m{{"id",GetDlgCtrlID(c.h)},{"enabled",IsWindowEnabled(c.h)!=0}};
-            if(k.contains("LISTVIEW")){ m["kind"]="table"; m["table"]=table(c.h); }
-            else { const QString t=text(c.h); m["text"]=t; m["kind"]=k=="BUTTON"?(t.contains(": ")?"drop":"button"):"info"; if(t.isEmpty()) continue; }
-            if(qAbs(c.rc.top-top)>6&&!row.isEmpty()){ out<<QVariant(row); row.clear(); } top=c.rc.top; row<<m; }
-        if(!row.isEmpty()) out<<QVariant(row);
+        // The old panel is hidden, so its positions are not used. Controls are grouped by kind, in their own number order.
+        std::vector<std::pair<int,HWND>> list;
+        for(HWND h=GetWindow(p,GW_CHILD);h;h=GetWindow(h,GW_HWNDNEXT)){ const int id=GetDlgCtrlID(h); if((GetWindowLongPtrW(h,GWL_STYLE)&WS_VISIBLE)&&id!=6000) list.push_back({id,h}); }
+        std::sort(list.begin(),list.end(),[](const std::pair<int,HWND>& x,const std::pair<int,HWND>& y){ return x.first<y.first; });
+        QVariantList buttons,tables,infos;
+        for(const auto& it:list){ wchar_t cls[64]={0}; GetClassNameW(it.second,cls,63); const QString k=QString::fromWCharArray(cls).toUpper(); QVariantMap m{{"id",it.first},{"enabled",IsWindowEnabled(it.second)!=0}};
+            if(k.contains("LISTVIEW")){ m["table"]=table(it.second); tables<<m; continue; }
+            const QString t=text(it.second).trimmed(); if(t.isEmpty()) continue; m["text"]=t;
+            if(k=="BUTTON"){ m["kind"]=t.contains(": ")?"drop":"button"; buttons<<m; } else infos<<m; }
+        const QVariantMap out{{"buttons",buttons},{"tables",tables},{"infos",infos}};
         if(out!=r){ r=out; emit changed(); }
     }
 };

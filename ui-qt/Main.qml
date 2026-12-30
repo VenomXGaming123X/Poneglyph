@@ -26,9 +26,9 @@ Window {
         id: b
         property bool drop: false
         property bool strong: false
-        implicitHeight: 50; implicitWidth: 100; leftPadding: 14; rightPadding: 14
+        implicitHeight: 36; implicitWidth: 60; leftPadding: 10; rightPadding: 8; topPadding: 2; bottomPadding: 2
         contentItem: RowLayout {
-            Ink { text: b.text; Layout.fillWidth: true; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; font.bold: b.strong; color: b.strong ? win.onAccent : win.ink; opacity: b.enabled ? 1 : 0.45; horizontalAlignment: b.drop ? Text.AlignLeft : Text.AlignHCenter }
+            Ink { text: b.text; Layout.fillWidth: true; font.pixelSize: 12; lineHeight: 0.95; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; font.bold: b.strong; color: b.strong ? win.onAccent : win.ink; opacity: b.enabled ? 1 : 0.45; horizontalAlignment: b.drop ? Text.AlignLeft : Text.AlignHCenter }
             Ink { visible: b.drop; text: "\u2304"; color: win.dim }
         }
         background: Rectangle {
@@ -38,49 +38,80 @@ Window {
         }
     }
 
-    Flickable {
-        id: flick
-        anchors.fill: parent; anchors.margins: 16
-        contentHeight: page.implicitHeight; clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar {}
-        ColumnLayout {
-            id: page
-            width: flick.width - 10
-            spacing: 10
+    readonly property var buttons: bridge.view.buttons ?? []
+    readonly property var tables: bridge.view.tables ?? []
+    readonly property var infos: bridge.view.infos ?? []
+    readonly property var mainKeys: ["Indicators that must agree", "Stop loss distance", "Take profit distance"]
+    function isMain(b) { return mainKeys.some(k => b.text.indexOf(k) === 0) }
+    readonly property bool strategy: buttons.some(b => isMain(b))
+    readonly property var actions: buttons.filter(b => b.kind !== "drop")
+    readonly property var top3: strategy ? buttons.filter(b => isMain(b)) : []
+    readonly property var settings: buttons.filter(b => b.kind === "drop" && !(strategy && isMain(b)))
+
+    component Group: Rectangle {
+        id: group
+        property var list: []
+        property int cols: 4
+        property real cap: 200
+        visible: list.length > 0
+        Layout.fillWidth: true
+        implicitHeight: Math.min(grid.implicitHeight + 16, cap)
+        Layout.preferredHeight: implicitHeight
+        radius: 12; color: win.side; border.color: Qt.alpha(win.accent, 0.28)
+        Flickable {
+            id: area
+            anchors.fill: parent; anchors.margins: 8
+            contentHeight: grid.implicitHeight; clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar { policy: area.contentHeight > area.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
             GridLayout {
-                Layout.fillWidth: true
-                columns: Math.max(1, Math.floor(page.width / 300)); columnSpacing: 10; rowSpacing: 10
+                id: grid
+                width: area.width - (area.contentHeight > area.height + 1 ? 12 : 0)
+                columns: group.cols; columnSpacing: 6; rowSpacing: 6
                 uniformCellWidths: true
                 Repeater {
-                    model: (win.bridge.view.buttons ?? []).length
+                    model: group.list.length
                     Loader {
                         required property int index
-                        readonly property var entry: (win.bridge.view.buttons ?? [])[index] ?? ({ kind: "button", text: "" })
+                        readonly property var entry: group.list[index] ?? ({ kind: "button", text: "" })
                         Layout.fillWidth: true
                         sourceComponent: buttonView
                     }
                 }
             }
-            Repeater {
-                model: (win.bridge.view.tables ?? []).length
-                Loader {
-                    required property int index
-                    readonly property var entry: (win.bridge.view.tables ?? [])[index] ?? ({ table: ({}) })
-                    Layout.fillWidth: true
-                    sourceComponent: tableView
-                }
-            }
-            Repeater {
-                model: (win.bridge.view.infos ?? []).length
-                Loader {
-                    required property int index
-                    readonly property var entry: (win.bridge.view.infos ?? [])[index] ?? ({ text: "" })
-                    Layout.fillWidth: true
-                    sourceComponent: infoView
-                }
+        }
+    }
+
+    ColumnLayout {
+        id: page
+        anchors.fill: parent; anchors.margins: 12
+        spacing: 8
+        readonly property int wide: width >= 1080 ? 6 : width >= 880 ? 5 : width >= 640 ? 4 : 3
+        Group { list: win.top3; cols: 3; cap: 60 }
+        Group { list: win.actions; cols: page.wide - 1; cap: page.height * 0.22 }
+        Group { list: win.settings; cols: win.strategy || win.settings.length > 12 ? page.wide : Math.max(3, page.wide - 2); cap: page.height * (win.strategy ? 0.66 : 0.45) }
+        Repeater {
+            model: win.tables.length
+            Loader {
+                required property int index
+                readonly property var entry: win.tables[index] ?? ({ table: ({}) })
+                Layout.fillWidth: true; Layout.fillHeight: true
+                Layout.preferredHeight: 100; Layout.minimumHeight: 90
+                sourceComponent: tableView
             }
         }
+        Repeater {
+            model: win.infos.length
+            Loader {
+                required property int index
+                readonly property var entry: win.infos[index] ?? ({ text: "" })
+                readonly property bool brief: entry.text.split("\n").length < 3 && entry.text.length < 200
+                Layout.fillWidth: true; Layout.fillHeight: !brief
+                Layout.preferredHeight: brief ? 46 : 100; Layout.minimumHeight: brief ? 40 : 90
+                sourceComponent: infoView
+            }
+        }
+        Item { Layout.fillHeight: true; visible: win.tables.length === 0 && win.infos.length === 0 }
     }
 
     Component {
@@ -98,13 +129,25 @@ Window {
     Component {
         id: infoView
         Rectangle {
-            readonly property var entry: parent ? parent.entry : ({ kind: "button", text: "", table: ({}) })
-            implicitHeight: body.implicitHeight + 28; radius: 13; color: win.side; border.color: "#10ffffff"
-            TextEdit {
-                id: body
-                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
-                text: (parent && parent.entry ? parent.entry.text ?? "" : "").replace(/\r/g, ""); readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
-                color: win.ink; font.family: "Segoe UI Variable Text"; font.pixelSize: 14
+            id: panel
+            readonly property var entry: parent ? parent.entry : ({ text: "" })
+            readonly property string source: (entry.text ?? "").replace(/\r/g, "")
+            radius: 12; color: win.side; border.color: Qt.alpha(win.accent, 0.28)
+            function refill() { const y = scroller.contentY; body.text = source; scroller.contentY = Math.max(0, Math.min(y, body.contentHeight - scroller.height)) }
+            onSourceChanged: refill()
+            Component.onCompleted: refill()
+            Flickable {
+                id: scroller
+                anchors.fill: parent; anchors.margins: 10
+                contentHeight: body.contentHeight; clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: scroller.contentHeight > scroller.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+                TextEdit {
+                    id: body
+                    width: scroller.width - 14
+                    readOnly: true; selectByMouse: false; wrapMode: TextEdit.Wrap
+                    color: win.ink; font.family: "Segoe UI Variable Text"; font.pixelSize: 13
+                }
             }
         }
     }
@@ -115,14 +158,20 @@ Window {
             readonly property var entry: parent ? parent.entry : ({ kind: "button", text: "", table: ({}) })
             readonly property var head: (entry.table ?? ({})).head ?? []
             readonly property var lines: (entry.table ?? ({})).rows ?? []
-            implicitHeight: 46 + Math.min(lines.length, 14) * 28; radius: 13; color: win.side; border.color: "#10ffffff"
+            radius: 12; color: win.side; border.color: Qt.alpha(win.accent, 0.28)
             ColumnLayout {
                 anchors.fill: parent; anchors.margins: 10; spacing: 4
                 RowLayout {
-                    Repeater { model: box.head; Ink { required property string modelData; text: modelData; color: win.accent; font.bold: true; Layout.fillWidth: true; Layout.preferredWidth: 1; elide: Text.ElideRight } }
+                    Repeater { model: box.head; Ink { required property string modelData; required property int index; text: modelData; color: win.accent; font.bold: true; Layout.fillWidth: true; Layout.preferredWidth: index === 0 ? 0.4 : 1; elide: Text.ElideRight } }
                 }
                 ListView {
                     Layout.fillWidth: true; Layout.fillHeight: true; clip: true; model: box.lines.length
+                    id: list
+                    property real keep: 0
+                    boundsBehavior: Flickable.StopAtBounds
+                    onContentYChanged: if (moving || bar.pressed) keep = contentY
+                    onCountChanged: Qt.callLater(() => contentY = Math.max(0, Math.min(keep, contentHeight - height)))
+                    ScrollBar.vertical: ScrollBar { id: bar; policy: list.contentHeight > list.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff; onPressedChanged: if (!pressed) list.keep = list.contentY }
                     delegate: Rectangle {
                         id: rowBox
                         required property int index
@@ -130,7 +179,7 @@ Window {
                         width: ListView.view.width; height: 28; radius: 6; color: row.selected ? win.ctl : "transparent"
                         RowLayout {
                             anchors.fill: parent
-                            Repeater { model: rowBox.row.cells; Ink { required property string modelData; text: modelData; Layout.fillWidth: true; Layout.preferredWidth: 1; elide: Text.ElideRight } }
+                            Repeater { model: rowBox.row.cells; Ink { required property string modelData; required property int index; text: modelData; Layout.fillWidth: true; Layout.preferredWidth: index === 0 ? 0.4 : 1; elide: Text.ElideRight } }
                         }
                         TapHandler { onTapped: win.bridge.selectRow(box.entry.id, rowBox.index, !rowBox.row.selected) }
                     }

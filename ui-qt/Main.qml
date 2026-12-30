@@ -46,21 +46,27 @@ Window {
     readonly property bool strategy: buttons.some(b => isMain(b))
     readonly property var actions: buttons.filter(b => b.kind !== "drop")
     readonly property var top3: strategy ? buttons.filter(b => isMain(b)) : []
-    readonly property var settings: buttons.filter(b => b.kind === "drop" && !(strategy && isMain(b)))
+    readonly property var bias: buttons.filter(b => b.id === 6119)
+    readonly property var gate: buttons.filter(b => b.id === 6120)
+    readonly property var override: buttons.filter(b => b.id === 6121)
+    readonly property var settings: buttons.filter(b => b.kind === "drop" && !(strategy && isMain(b)) && (b.id < 6119 || b.id > 6121))
 
     component Group: Rectangle {
         id: group
         property var list: []
         property int cols: 4
         property real cap: 200
+        property string title: ""
+        readonly property int head: title ? 20 : 0
         visible: list.length > 0
         Layout.fillWidth: true
-        implicitHeight: Math.min(grid.implicitHeight + 16, cap)
+        implicitHeight: Math.min(grid.implicitHeight + 16 + head, cap)
         Layout.preferredHeight: implicitHeight
         radius: 12; color: win.side; border.color: Qt.alpha(win.accent, 0.28)
+        Ink { visible: group.title !== ""; text: group.title; x: 10; y: 6; color: win.accent; font.bold: true; font.pixelSize: 12 }
         Flickable {
             id: area
-            anchors.fill: parent; anchors.margins: 8
+            anchors.fill: parent; anchors.margins: 8; anchors.topMargin: 8 + group.head
             contentHeight: grid.implicitHeight; clip: true
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: area.contentHeight > area.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
@@ -90,6 +96,13 @@ Window {
         Group { list: win.top3; cols: 3; cap: 60 }
         Group { list: win.actions; cols: page.wide - 1; cap: page.height * 0.22 }
         Group { list: win.settings; cols: win.strategy || win.settings.length > 12 ? page.wide : Math.max(3, page.wide - 2); cap: page.height * (win.strategy ? 0.66 : 0.45) }
+        RowLayout {
+            visible: win.bias.length + win.gate.length + win.override.length > 0
+            Layout.fillWidth: true; spacing: 8
+            Group { title: "Bias"; list: win.bias; cols: 1; cap: 70; Layout.preferredWidth: 1 }
+            Group { title: "Support and Resistance"; list: win.gate; cols: 1; cap: 70; Layout.preferredWidth: 1 }
+            Group { title: "Override"; list: win.override; cols: 1; cap: 70; Layout.preferredWidth: 1 }
+        }
         Repeater {
             model: win.tables.length
             Loader {

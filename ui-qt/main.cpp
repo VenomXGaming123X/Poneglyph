@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
+#include <QMap>
 #include <QMutex>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
@@ -14,6 +15,9 @@
 #include <QTimer>
 #include <QVariantMap>
 #include <QWindow>
+#include <QThread>
+#include <QElapsedTimer>
+#include <atomic>
 #include <algorithm>
 #include <vector>
 #include <windows.h>
@@ -45,7 +49,16 @@ class Bridge : public QObject {
     Q_PROPERTY(QVariantMap view READ view NOTIFY changed)
     Q_PROPERTY(QVariantMap theme READ theme NOTIFY themed)
 public:
-    Bridge(){ connect(&timer,&QTimer::timeout,this,&Bridge::refresh); timer.start(400); refresh(); }
+    Bridge(){
+        worker=QThread::create([this]{
+            unsigned pass=0;
+            while(!stop){ QElapsedTimer spent; spent.start(); const QVariantMap now=read(pass++);
+                if(!now.isEmpty()) QMetaObject::invokeMethod(this,[this,now]{ if(now!=r){ r=now; emit changed(); } },Qt::QueuedConnection);
+                // wait longer when Poneglyph is busy; a button press wakes the reader early
+                const qint64 rest=qBound<qint64>(700,spent.elapsed()*4,3000);
+                for(qint64 t=0;t<rest&&!stop&&!wake.exchange(false);t+=50) QThread::msleep(50); } });
+        connect(&timer,&QTimer::timeout,this,&Bridge::colours); timer.start(1000); colours(); worker->start(); }
+    ~Bridge(){ stop=true; if(worker){ worker->wait(3000); delete worker; } }
     QVariantMap view() const { return r; }
     QVariantMap theme() const { return th; }
     Q_INVOKABLE void press(int id,bool dropdown){
@@ -53,33 +66,38 @@ public:
         DWORD pid=0; GetWindowThreadProcessId(p,&pid); AllowSetForegroundWindow(pid);
         if(dropdown){ // the list opens under its hidden button, so bring that button under the mouse first
             POINT c; GetCursorPos(&c); RECT pr,br; GetWindowRect(p,&pr); GetWindowRect(b,&br);
-            SetWindowPos(p,nullptr,c.x-(br.left-pr.left)-24,c.y-(br.bottom-pr.top),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE); }
+            SetWindowPos(p,nullptr,c.x-(br.left-pr.left)-24,c.y-(br.bottom-pr.top),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS); }
         PostMessageW(p,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),(LPARAM)b);
+        wake=true;
     }
     Q_INVOKABLE void selectRow(int id,int row,bool on){
         const HWND p=FindWindowW(L"PGTradePanel",nullptr), lv=p?GetDlgItem(p,id):nullptr; if(!lv) return;
-        Remote m(lv); if(!m.m) return; LVITEMW it{}; it.stateMask=LVIS_SELECTED; it.state=on?LVIS_SELECTED:0; m.put(&it,sizeof it); ask(lv,LVM_SETITEMSTATE,row,(LPARAM)m.m); refresh(); }
+        Remote m(lv); if(!m.m) return; LVITEMW it{}; it.stateMask=LVIS_SELECTED; it.state=on?LVIS_SELECTED:0; m.put(&it,sizeof it); ask(lv,LVM_SETITEMSTATE,row,(LPARAM)m.m); wake=true; }
 signals:
     void changed();
     void themed();
 private:
     QTimer timer; QVariantMap r; QVariantMap th;
-    void refresh(){
+    QThread* worker=nullptr; std::atomic<bool> stop{false}, wake{false}; QMap<int,QVariantMap> cache;
+    void colours(){
         if(g_host){ const wchar_t* keys[]={L"PgBg",L"PgSide",L"PgCtl",L"PgAccent",L"PgText",L"PgDim",L"PgOnAccent"}; const char* names[]={"bg","side","ctl","accent","text","dim","onAccent"};
             QVariantMap t; for(int i=0;i<7;i++){ const INT_PTR v=(INT_PTR)GetPropW(g_host,keys[i]); if(v){ const COLORREF c=(COLORREF)(v-1); t[names[i]]=QColor(GetRValue(c),GetGValue(c),GetBValue(c)); } }
             if(t!=th){ th=t; emit themed(); } }
-        const HWND p=FindWindowW(L"PGTradePanel",nullptr); if(!p) return;
+    }
+    QVariantMap read(unsigned pass){   // background thread only
+        const HWND p=FindWindowW(L"PGTradePanel",nullptr); if(!p) return {};
+        if(g_host){ const HWND me=FindWindowExW(g_host,nullptr,nullptr,L"Poneglyph Trading"); if(me&&!IsWindowVisible(me)) return {}; }
         // The old panel is hidden, so its positions are not used. Controls are grouped by kind, in their own number order.
         std::vector<std::pair<int,HWND>> list;
         for(HWND h=GetWindow(p,GW_CHILD);h;h=GetWindow(h,GW_HWNDNEXT)){ const int id=GetDlgCtrlID(h); if((GetWindowLongPtrW(h,GWL_STYLE)&WS_VISIBLE)&&id!=6000) list.push_back({id,h}); }
         std::sort(list.begin(),list.end(),[](const std::pair<int,HWND>& x,const std::pair<int,HWND>& y){ return x.first<y.first; });
         QVariantList buttons,tables,infos;
         for(const auto& it:list){ wchar_t cls[64]={0}; GetClassNameW(it.second,cls,63); const QString k=QString::fromWCharArray(cls).toUpper(); QVariantMap m{{"id",it.first},{"enabled",IsWindowEnabled(it.second)!=0}};
-            if(k.contains("LISTVIEW")){ m["table"]=table(it.second); tables<<m; continue; }
+            if(k.contains("LISTVIEW")){ if(pass%3==0||!cache.contains(it.first)) cache[it.first]=table(it.second); m["table"]=cache[it.first]; tables<<m; continue; }
             const QString t=text(it.second).trimmed(); if(t.isEmpty()) continue; m["text"]=t;
             if(k=="BUTTON"){ m["kind"]=t.contains(": ")?"drop":"button"; buttons<<m; } else infos<<m; }
         const QVariantMap out{{"buttons",buttons},{"tables",tables},{"infos",infos}};
-        if(out!=r){ r=out; emit changed(); }
+        return out;
     }
 };
 

@@ -55,7 +55,7 @@ public:
             while(!stop){ QElapsedTimer spent; spent.start(); const QVariantMap now=read(pass++);
                 if(!now.isEmpty()) QMetaObject::invokeMethod(this,[this,now]{ if(now!=r){ r=now; emit changed(); } },Qt::QueuedConnection);
                 // wait longer when Poneglyph is busy; a button press wakes the reader early
-                const qint64 rest=qBound<qint64>(700,spent.elapsed()*4,3000);
+                const qint64 rest=qBound(qint64(700),qint64(spent.elapsed()*4),qint64(3000));
                 for(qint64 t=0;t<rest&&!stop&&!wake.exchange(false);t+=50) QThread::msleep(50); } });
         connect(&timer,&QTimer::timeout,this,&Bridge::colours); timer.start(1000); colours(); worker->start(); }
     ~Bridge(){ stop=true; if(worker){ worker->wait(3000); delete worker; } }

@@ -5102,7 +5102,7 @@ static int TrMajorityDir(const std::vector<TrBar>& b,const TrMask& mask,int pct,
 // ---- Consensus override of a support / resistance block, and the multi-timeframe bounce.
 static const int kTrOvPct=70;            // this share of the indicators with an opinion overrides a level
 static const int kTrBounceTfs=3;         // timeframes (of 15m, 30m, 1h, 4h, 1d, 1w) that must share the level
-static const int kTrBounceDef=5;         // default indicators that must agree at the level
+static const int kTrBounceDef=3;         // default indicators that must agree at the level
 // Share of the indicators with an opinion that point dir, each weighted by how its earlier override trades ended. code = their journal letters.
 static bool TrConsensus(const std::vector<TrBar>& b,const TrMask& mask,int dir,int& yes,int& total,std::string& code){
     yes=0; total=0; code.clear(); if(b.size()<80) return false; const double atr=TrAtr(b); if(atr<=0) return false; double wy=0,wt=0;
@@ -5110,16 +5110,16 @@ static bool TrConsensus(const std::vector<TrBar>& b,const TrMask& mask,int dir,i
         total++; wt+=w; if(v==dir){ yes++; wy+=w; if(code.size()<12) code+=TrIndChar(i); } }
     int d[5]; TrDefaultVotes(b,d); for(int i=0;i<5;i++){ if(d[i]==0) continue; total++; wt+=1; if(d[i]==dir){ yes++; wy+=1; } }
     return yes>=kTrMajMin&&wy*100.0>=kTrOvPct*wt; }
-// +1 buy off support, -1 sell off resistance, 0 none. A level counts when 3 of the 6 timeframes have it and all default indicators agree there.
+// +1 buy off support, -1 sell off resistance, 0 none. A level counts when 3 of the 6 timeframes have it and at least 3 of the 9 default indicators (the 5 plus ADX, MACD, moving average, OBV) agree there.
 static int TrBounceDir(const std::map<int,std::vector<TrBar>>& htf,const std::vector<TrBar>& b,std::string& why){
     if(b.size()<80) return 0; const double atr=TrAtr(b), price=b.back().c; if(atr<=0) return 0; double tol=0.5*atr;
     auto f=htf.find(15); if(f!=htf.end()&&f->second.size()>=20) tol=std::max(tol,0.5*TrAtr(f->second));
     std::vector<TrLevel> lv; for(const auto& v:TrHtfLevels(htf)) if(v.tf==15||v.tf==30||v.tf==60||v.tf==240||v.tf==1440||v.tf==9999) lv.push_back(v);
-    int d[5]; bool voted=false; int out=0; std::string text;
+    int d[9]={0}; bool voted=false; int out=0; std::string text;
     for(const auto& x:lv){ if(std::fabs(x.price-price)>atr) continue; std::vector<int> tfs; for(const auto& y:lv) if(std::fabs(y.price-x.price)<=tol&&std::find(tfs.begin(),tfs.end(),y.tf)==tfs.end()) tfs.push_back(y.tf); if((int)tfs.size()<kTrBounceTfs) continue;
         const int dir=b[b.size()-6].c>x.price?1:-1;               // came from above: support. From below: resistance.
-        if(!voted){ TrDefaultVotes(b,d); voted=true; } int yes=0; for(int i=0;i<5;i++) if(d[i]==dir) yes++; if(yes<kTrBounceDef) continue;
-        if(out!=0&&out!=dir) return 0; out=dir; char m[160]; std::snprintf(m,sizeof m,"bounce off %s %.5g: %d of 6 timeframes and %d of 5 default indicators agree",dir>0?"SUPPORT":"RESISTANCE",x.price,(int)tfs.size(),yes); text=m; }
+        if(!voted){ int five[5]; TrDefaultVotes(b,five); for(int i=0;i<5;i++) d[i]=five[i]; TrBias4(b,d[5],d[6],d[7],d[8]); voted=true; } int yes=0; for(int i=0;i<9;i++) if(d[i]==dir) yes++; if(yes<kTrBounceDef) continue;
+        if(out!=0&&out!=dir) return 0; out=dir; char m[160]; std::snprintf(m,sizeof m,"bounce off %s %.5g: %d of 6 timeframes and %d of 9 default indicators agree",dir>0?"SUPPORT":"RESISTANCE",x.price,(int)tfs.size(),yes); text=m; }
     why=text; return out; }
 static std::string TrGateWhy(const TrSignal& sg){
     int own=0; for(auto& p:g_ts.pos) if(p.magic==kTrMagic) own++; int hour=(int)((g_ts.t/3600)%24); long long day=g_ts.t/86400;
@@ -5446,7 +5446,7 @@ static std::string TrDash(){
     { std::string tfs; for(int k=0;k<kTrTfN;k++) if((g_tc.tfMask>>k)&1) tfs+=(tfs.empty()?"":", ")+std::string(kTrTfs[k].name); t+="\nActive timeframes: "+tfs+"\n"; }
     { std::string src; double bi=TrBiasNow(src); std::string blk=g_tc.newsBlock?TrNewsBlock(TrAllEvents(),(long long)time(nullptr),g_tc.newsBefore,g_tc.newsAfter,TrSymCur(g_ts.symbol)):std::string(); t+=blk.empty()?std::string("News: quiet. "):"News: STAY OUT - "+blk+". "; char bb[96]; std::snprintf(bb,sizeof bb,"News mood %+.2f (%s)\n",bi,src.c_str()); t+=bb; }
     t+="Last decision: "+g_trWhy+"\n"; t+=TrPlanText()+TrWhyNot();
-    if(g_ts.dayHalt||g_tg.dayHalt) t+="Today: daily loss limit reached. No new trades until tomorrow.\n"; else if(g_tg.dayStartEq>0&&g_trConn) t+="Today: "+std::to_string(g_tg.tradesToday)+" trade(s) sent, equity change "+TrFmt(g_ts.equity-g_tg.dayStartEq,2)+" (limit "+TrFmt(g_tc.dailyLossPct,1)+" % loss)\n";
+    if(g_ts.dayHalt||g_tg.dayHalt) t+="Today: daily loss limit reached. No new trades until tomorrow.\n"; else if(g_tg.dayStartEq>0&&g_trConn) t+="Today: "+std::to_string(g_tg.tradesToday)+" trade(s) sent, equity change "+TrFmt(g_ts.equity-g_tg.dayStartEq,2)+(g_tc.dailyLossPct>0&&g_tc.dailyLossPct<1e8?" (limit "+TrFmt(g_tc.dailyLossPct,1)+" % loss)":std::string(" (no daily loss limit)"))+"\n";
     t+="\nWHAT JUST HAPPENED\n"; int n=0; for(size_t i=g_trLog.size();i-->0&&n<12;n++) t+=g_trLog[i]+"\n"; if(g_trLog.empty()) t+="(nothing yet)\n";
     t+="\nIf you close a trade yourself in MetaTrader 5, the bot pauses on its own. Press Resume to let it trade again."; if(g_trPending.dir!=0) t="WAITING FOR YOU: "+std::string(g_trPending.dir>0?"BUY":"SELL")+" on "+TrTfShort(g_trPending.tf)+" ("+g_trPending.sg.why+"). Press Execute in the overlay.\n\n"+t; if(!g_trScanText.empty()&&GetTickCount64()-g_trScanAt<120000ull) t=g_trScanText+"------------------------------\n"+t; return t; }
 static HWND g_trBoard=nullptr; static int g_trJView=0; static std::string g_trBoardSig; static std::mutex g_trLuxMu; static std::atomic<bool> g_trLuxBusy(false), g_trLuxDone(false);

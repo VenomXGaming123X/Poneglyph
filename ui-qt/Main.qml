@@ -20,6 +20,10 @@ Window {
     color: bg
     property int pendingId: 0
     property string pendingText: ""
+    property string said: ""
+    property int before: 0
+    Timer { id: check; interval: 6000; onTriggered: { const now = win.bridge.live.count ?? 0; win.said = now < win.before ? (win.before - now) + " trade(s) closed" : "Nothing was closed. Check the message in Poneglyph."; hide.restart() } }
+    Timer { id: hide; interval: 8000; onTriggered: win.said = "" }
 
     component Ink: Text { color: win.ink; font.family: "Segoe UI Variable Text"; font.pixelSize: 14 }
     component Btn: Button {
@@ -38,9 +42,9 @@ Window {
         }
     }
 
-    readonly property var buttons: bridge.view.buttons ?? []
-    readonly property var tables: bridge.view.tables ?? []
-    readonly property var infos: bridge.view.infos ?? []
+    readonly property var buttons: bridge.buttons ?? []
+    readonly property var tables: bridge.tables ?? []
+    readonly property var infos: bridge.infos ?? []
     readonly property var mainKeys: ["Indicators that must agree", "Stop loss distance", "Take profit distance"]
     function isMain(b) { return mainKeys.some(k => b.text.indexOf(k) === 0) }
     readonly property bool strategy: buttons.some(b => isMain(b))
@@ -95,7 +99,7 @@ Window {
         readonly property int wide: width >= 1080 ? 6 : width >= 880 ? 5 : width >= 640 ? 4 : 3
         Rectangle {
             id: strip
-            readonly property var live: win.bridge.view.live ?? ({ state: "nodata" })
+            readonly property var live: win.bridge.live ?? ({ state: "nodata" })
             Layout.fillWidth: true; Layout.preferredHeight: 40; radius: 10; color: win.side; border.color: Qt.alpha(win.accent, 0.28)
             function money(v) { return v === undefined ? "-" : Number(v).toFixed(2) }
             RowLayout {
@@ -110,7 +114,8 @@ Window {
                 Ink { text: "Balance " + strip.money(strip.live.balance) }
                 Ink { text: "Equity " + strip.money(strip.live.equity) }
                 Ink { text: "Floating " + strip.money(strip.live.floating); font.bold: true; color: (strip.live.floating ?? 0) >= 0 ? "#7cc4a0" : "#e07a82" }
-                Ink { text: "Open " + (strip.live.count ?? "-"); Layout.fillWidth: true }
+                Ink { text: "Open " + (strip.live.count ?? "-") }
+                Ink { text: win.said; color: win.glow; Layout.fillWidth: true; elide: Text.ElideRight }
             }
         }
         Group { list: win.top3; cols: 3; cap: 60 }
@@ -164,7 +169,8 @@ Window {
         Rectangle {
             id: panel
             readonly property var entry: parent ? parent.entry : ({ text: "" })
-            readonly property string source: (entry.text ?? "").replace(/\r/g, "")
+            readonly property string raw: (entry.text ?? "").replace(/\r/g, "")
+            readonly property string source: raw.indexOf("Balance") === 0 && win.bridge.live.floating !== undefined ? raw + "    |    Floating P&L " + Number(win.bridge.live.floating).toFixed(2) : raw
             radius: 12; color: win.side; border.color: Qt.alpha(win.accent, 0.28)
             function refill() { const y = scroller.contentY; body.text = source; scroller.contentY = Math.max(0, Math.min(y, body.contentHeight - scroller.height)) }
             onSourceChanged: refill()
@@ -230,7 +236,6 @@ Window {
                                 text: (box.head[column.index] ?? "") + (box.sortBy === column.index ? (box.up ? " \u25B4" : " \u25BE") : "") }
                             MouseArea { anchors.fill: parent; anchors.rightMargin: 8; cursorShape: Qt.PointingHandCursor
                                 onClicked: { if (box.sortBy === column.index) box.up = !box.up; else { box.sortBy = column.index; box.up = true } } }
-                            Rectangle { anchors.right: parent.right; width: 2; height: parent.height; color: grip.containsMouse || grip.pressed ? win.glow : "#22ffffff" }
                             MouseArea {
                                 id: grip
                                 anchors.right: parent.right; anchors.rightMargin: -3; width: 9; height: parent.height
@@ -286,7 +291,7 @@ Window {
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 Btn { text: "No"; onClicked: confirm.close() }
-                Btn { text: "Yes"; strong: true; onClicked: { confirm.close(); win.bridge.press(win.pendingId, false) } }
+                Btn { text: "Yes"; strong: true; onClicked: { confirm.close(); win.before = win.bridge.live.count ?? 0; win.said = "Sent to Poneglyph..."; win.bridge.press(win.pendingId, false); check.restart() } }
             }
         }
     }

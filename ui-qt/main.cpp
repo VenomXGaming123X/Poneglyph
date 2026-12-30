@@ -42,7 +42,7 @@ struct Remote {
 };
 static QVariantMap table(HWND lv){
     QVariantMap t; QVariantList head,rows; Remote r(lv); if(!r.m) return t;
-    const int cols=(int)ask((HWND)ask(lv,LVM_GETHEADER,0,0),HDM_GETITEMCOUNT,0,0), n=std::min<int>((int)ask(lv,LVM_GETITEMCOUNT,0,0),100);
+    const int cols=(int)ask((HWND)ask(lv,LVM_GETHEADER,0,0),HDM_GETITEMCOUNT,0,0), n=std::min<int>((int)ask(lv,LVM_GETITEMCOUNT,0,0),500);
     for(int c=0;c<cols;c++){ LVCOLUMNW col{}; col.mask=LVCF_TEXT; col.pszText=(LPWSTR)(r.m+1024); col.cchTextMax=255; r.put(&col,sizeof col); ask(lv,LVM_GETCOLUMNW,c,(LPARAM)r.m); head<<r.str(1024); }
     for(int i=0;i<n;i++){ QStringList cells; for(int c=0;c<cols;c++){ LVITEMW it{}; it.iSubItem=c; it.pszText=(LPWSTR)(r.m+1024); it.cchTextMax=255; r.put(&it,sizeof it); ask(lv,LVM_GETITEMTEXTW,i,(LPARAM)r.m); cells<<r.str(1024); }
         rows<<QVariantMap{{"cells",cells},{"selected",(ask(lv,LVM_GETITEMSTATE,i,LVIS_SELECTED)&LVIS_SELECTED)!=0}}; }
@@ -51,19 +51,32 @@ static QVariantMap table(HWND lv){
 
 class Bridge : public QObject {
     Q_OBJECT
-    Q_PROPERTY(QVariantMap view READ view NOTIFY changed)
+    Q_PROPERTY(QVariantList buttons READ buttons NOTIFY buttonsChanged)
+    Q_PROPERTY(QVariantList infos READ infos NOTIFY infosChanged)
+    Q_PROPERTY(QVariantList tables READ tables NOTIFY tablesChanged)
+    Q_PROPERTY(QVariantMap live READ live NOTIFY liveChanged)
     Q_PROPERTY(QVariantMap theme READ theme NOTIFY themed)
 public:
     Bridge(){
         worker=QThread::create([this]{
-            unsigned pass=0;
-            while(!stop){ QElapsedTimer spent; spent.start(); const QVariantMap now=read(pass++);
-                QMetaObject::invokeMethod(this,[this,now]{ if(!now.isEmpty()&&now!=r){ r=now; emit changed(); } },Qt::QueuedConnection);
-                const qint64 rest=500;   // MT5 figures twice a second
-                for(qint64 t=0;t<rest&&!stop&&!wake.exchange(false);t+=50) QThread::msleep(50); } });
+            quint64 shape=0; QElapsedTimer clock; clock.start(); qint64 lastRead=-10000, lastPanel=-10000, lastTable=-10000;
+            while(!stop){
+                const quint64 s=signature(); const qint64 t=clock.elapsed(); const bool jump=(s!=shape)||wake.exchange(false); shape=s;
+                if(jump||t-lastRead>=500){ lastRead=t;
+                    const bool panel=jump||t-lastPanel>=1000, tab=jump||t-lastTable>=6000; if(panel) lastPanel=t; if(tab) lastTable=t;
+                    const QVariantMap now=read(panel,tab);
+                    if(!now.isEmpty()) QMetaObject::invokeMethod(this,[this,now]{
+                        const QVariantMap old=r; r=now;
+                        if(old["buttons"]!=now["buttons"]) emit buttonsChanged(); if(old["infos"]!=now["infos"]) emit infosChanged();
+                        if(old["tables"]!=now["tables"]) emit tablesChanged(); if(old["live"]!=now["live"]) emit liveChanged(); },Qt::QueuedConnection);
+                }
+                QThread::msleep(60); } });
         connect(&timer,&QTimer::timeout,this,&Bridge::colours); timer.start(1000); colours(); worker->start(); }
     ~Bridge(){ stop=true; if(worker){ worker->wait(3000); delete worker; } }
-    QVariantMap view() const { return r; }
+    QVariantList buttons() const { return r["buttons"].toList(); }
+    QVariantList infos() const { return r["infos"].toList(); }
+    QVariantList tables() const { return r["tables"].toList(); }
+    QVariantMap live() const { return r["live"].toMap(); }
     QVariantMap theme() const { return th; }
     Q_INVOKABLE void press(int id,bool dropdown){
         const HWND p=FindWindowW(L"PGTradePanel",nullptr), b=p?GetDlgItem(p,id):nullptr; if(!b) return;
@@ -81,7 +94,10 @@ public:
             LVITEMW it{}; it.stateMask=LVIS_SELECTED; it.state=on?LVIS_SELECTED:0; m.put(&it,sizeof it); ask(lv,LVM_SETITEMSTATE,i,(LPARAM)m.m); { QMutexLocker l(&pickLock); picked[key]=on; } break; }
         wake=true; }
 signals:
-    void changed();
+    void buttonsChanged();
+    void infosChanged();
+    void tablesChanged();
+    void liveChanged();
     void themed();
 private:
     QTimer timer; QVariantMap r; QVariantMap th;
@@ -91,16 +107,19 @@ private:
             QVariantMap t; for(int i=0;i<7;i++){ const INT_PTR v=(INT_PTR)GetPropW(g_host,keys[i]); if(v){ const COLORREF c=(COLORREF)(v-1); t[names[i]]=QColor(GetRValue(c),GetGValue(c),GetBValue(c)); } }
             if(t!=th){ th=t; emit themed(); } }
     }
+    // Which controls are showing (no messages sent, so it costs Poneglyph nothing).
+    quint64 signature(){ const HWND p=FindWindowW(L"PGTradePanel",nullptr); quint64 s=0; if(p) for(HWND h=GetWindow(p,GW_CHILD);h;h=GetWindow(h,GW_HWNDNEXT)) if(GetWindowLongPtrW(h,GWL_STYLE)&WS_VISIBLE) s=s*131+quint64(GetDlgCtrlID(h)); return s; }
+    QHash<int,QString> lastText; QHash<int,int> shortSeen; QHash<QString,QStringList> lastRow;
     // Figures straight from the MT5 bridge file, so they stay current even when Poneglyph is busy.
-    struct Pos{ QString symbol,side; double lots,profit; };
-    QMap<QString,Pos> openNow; QVariantMap account; QVariantList panelButtons,panelInfos,panelTables; QHash<QString,bool> picked; QMutex pickLock;
+    struct Pos{ QString symbol,side; double lots,profit; QString entry,stop; };
+    QMap<QString,Pos> openNow; QVariantMap account; QVariantList panelButtons,panelInfos,panelTables; QHash<QString,bool> picked; QMutex pickLock; qint64 lastAge=-1;
     void readBridge(){
         const QString path=qEnvironmentVariable("APPDATA")+"/MetaQuotes/Terminal/Common/Files/Poneglyph/state.txt";
         const qint64 age=QFileInfo(path).lastModified().secsTo(QDateTime::currentDateTime());
-        QFile f(path); account["age"]=f.exists()?age:-1; if(!f.open(QIODevice::ReadOnly)) return;
+        QFile f(path); lastAge=f.exists()?age:-1; if(!f.open(QIODevice::ReadOnly)) return;
         QMap<QString,Pos> pos; double floating=0; bool balance=false;
         for(const QString& raw:QString::fromLocal8Bit(f.readAll()).split('\n')){ const QString ln=raw.trimmed(); const QStringList v=ln.split('|');
-            if(v[0]=="POS"&&v.size()>=10){ pos[v[1]]={v[9],v[2].toInt()==0?"Buy":"Sell",v[3].toDouble(),v[7].toDouble()}; floating+=v[7].toDouble(); }
+            if(v[0]=="POS"&&v.size()>=10){ pos[v[1]]={v[9],v[2].toInt()==0?"Buy":"Sell",v[3].toDouble(),v[7].toDouble(),v[4],v[5]}; floating+=v[7].toDouble(); }
             else if(ln.startsWith("BALANCE=")){ account["balance"]=ln.mid(8).toDouble(); balance=true; }
             else if(ln.startsWith("EQUITY=")) account["equity"]=ln.mid(7).toDouble(); }
         if(!balance) return;   // file caught half written: keep the last good figures
@@ -115,8 +134,10 @@ private:
         for(const auto& it:list){ wchar_t cls[64]={0}; GetClassNameW(it.second,cls,63); const QString k=QString::fromWCharArray(cls).toUpper(); QVariantMap m{{"id",it.first},{"enabled",IsWindowEnabled(it.second)!=0}};
             if(k.contains("LISTVIEW")){ if(withTables||!cache.contains(it.first)){ const QVariantMap t=table(it.second); if(g_slow) return; if(!t.isEmpty()) cache[it.first]=t; } if(cache.contains(it.first)){ m["table"]=cache[it.first]; tables<<m; } continue; }
             const QString t=text(it.second).trimmed(); if(g_slow) return;   // busy: keep what is on screen
-            if(t.isEmpty()) continue; m["text"]=t;
-            if(k=="BUTTON"){ m["kind"]=t.contains(": ")?"drop":"button"; buttons<<m; } else infos<<m; }
+            QString shown=t; const int id=it.first; const QString before=lastText.value(id);
+            if(k!="BUTTON"&&!before.isEmpty()&&shown.size()<before.size()/3&&++shortSeen[id]<4) shown=before; else shortSeen[id]=0;
+            if(shown.isEmpty()) continue; lastText[id]=shown; m["text"]=shown;
+            if(k=="BUTTON"){ m["kind"]=shown.contains(": ")?"drop":"button"; buttons<<m; } else infos<<m; }
         if(buttons.isEmpty()&&infos.isEmpty()&&tables.isEmpty()) return;
         panelButtons=buttons; panelInfos=infos; panelTables=tables;
     }
@@ -127,8 +148,9 @@ private:
             const int tk=head.indexOf("Ticket"), pr=head.indexOf("Profit");
             if(fresh&&tk>=0&&pr>=0){ QVariantList rows; QSet<QString> have;
                 for(const QVariant& rv:t["rows"].toList()){ QVariantMap row=rv.toMap(); QStringList cells=row["cells"].toStringList(); if(cells.size()<=pr) continue; const QString id=cells[tk]; if(!openNow.contains(id)) continue;
-                    cells[pr]=QString::number(openNow[id].profit,'f',2); row["cells"]=cells; { QMutexLocker l(&pickLock); if(picked.contains(id)) row["selected"]=picked.value(id); } rows<<row; have.insert(id); }
-                for(auto i=openNow.cbegin();i!=openNow.cend();++i){ if(have.contains(i.key())) continue; QStringList cells; for(int c=0;c<head.size();c++) cells<<"-";
+                    cells[pr]=QString::number(openNow[id].profit,'f',2); lastRow[id]=cells; row["cells"]=cells; { QMutexLocker l(&pickLock); if(picked.contains(id)) row["selected"]=picked.value(id); } rows<<row; have.insert(id); }
+                for(auto i=openNow.cbegin();i!=openNow.cend();++i){ if(have.contains(i.key())) continue; QStringList cells=lastRow.value(i.key()); if(cells.size()!=head.size()){ cells.clear(); for(int c=0;c<head.size();c++) cells<<"\u2026"; }
+                    const int en=head.indexOf("Entry Price"), sp=head.indexOf("Stop"); if(en>=0) cells[en]=i->entry; if(sp>=0) cells[sp]=i->stop;
                     cells[tk]=i.key(); cells[pr]=QString::number(i->profit,'f',2);
                     const int s=head.indexOf("Symbol"), ty=head.indexOf("Type"), l=head.indexOf("Lots"); if(s>=0) cells[s]=i->symbol; if(ty>=0) cells[ty]=i->side; if(l>=0) cells[l]=QString::number(i->lots,'f',2);
                     rows<<QVariantMap{{"cells",cells},{"selected",false}}; }
@@ -136,13 +158,13 @@ private:
             out<<m; }
         return out;
     }
-    QVariantMap read(unsigned pass){   // background thread only
+    QVariantMap read(bool panelToo,bool tablesToo){   // background thread only
         const HWND p=FindWindowW(L"PGTradePanel",nullptr); if(!p) return {};
         if(g_host){ const HWND me=FindWindowExW(g_host,nullptr,nullptr,L"Poneglyph Trading"); if(me&&!IsWindowVisible(me)) return {}; }
         readBridge();
         const bool hung=IsHungAppWindow(p)!=0;
-        if(!hung&&pass%2==0) readPanel(p,pass%8==0);
-        const qint64 age=account.value("age",-1).toLongLong(); const bool fresh=age>=0&&age<=5;
+        if(!hung&&panelToo) readPanel(p,tablesToo);
+        const qint64 age=lastAge; const bool fresh=age>=0&&age<=5;
         account["state"]=hung||g_slow?"busy":fresh?"running":"nodata";
         QVariantList infos; for(const QVariant& v:panelInfos) if(!(fresh&&v.toMap()["text"].toString().contains("account figures are not available"))) infos<<v;
         return {{"buttons",panelButtons},{"infos",infos},{"tables",liveTables(fresh)},{"live",account}};

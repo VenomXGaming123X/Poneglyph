@@ -55,6 +55,7 @@ class Bridge : public QObject {
     Q_PROPERTY(QVariantList infos READ infos NOTIFY infosChanged)
     Q_PROPERTY(QVariantList tables READ tables NOTIFY tablesChanged)
     Q_PROPERTY(QVariantMap live READ live NOTIFY liveChanged)
+    Q_PROPERTY(QString log READ log NOTIFY logChanged)
     Q_PROPERTY(QVariantMap theme READ theme NOTIFY themed)
 public:
     Bridge(){
@@ -68,7 +69,7 @@ public:
                     if(!now.isEmpty()) QMetaObject::invokeMethod(this,[this,now]{
                         const QVariantMap old=r; r=now;
                         if(old["buttons"]!=now["buttons"]) emit buttonsChanged(); if(old["infos"]!=now["infos"]) emit infosChanged();
-                        if(old["tables"]!=now["tables"]) emit tablesChanged(); if(old["live"]!=now["live"]) emit liveChanged(); },Qt::QueuedConnection);
+                        if(old["tables"]!=now["tables"]) emit tablesChanged(); if(old["live"]!=now["live"]) emit liveChanged(); if(old["log"]!=now["log"]) emit logChanged(); },Qt::QueuedConnection);
                 }
                 QThread::msleep(60); } });
         connect(&timer,&QTimer::timeout,this,&Bridge::colours); timer.start(1000); colours(); worker->start(); }
@@ -77,6 +78,7 @@ public:
     QVariantList infos() const { return r["infos"].toList(); }
     QVariantList tables() const { return r["tables"].toList(); }
     QVariantMap live() const { return r["live"].toMap(); }
+    QString log() const { return r["log"].toString(); }
     QVariantMap theme() const { return th; }
     Q_INVOKABLE void press(int id,bool dropdown){
         const HWND p=FindWindowW(L"PGTradePanel",nullptr), b=p?GetDlgItem(p,id):nullptr; if(!b) return;
@@ -98,6 +100,7 @@ signals:
     void infosChanged();
     void tablesChanged();
     void liveChanged();
+    void logChanged();
     void themed();
 private:
     QTimer timer; QVariantMap r; QVariantMap th;
@@ -110,6 +113,14 @@ private:
     // Which controls are showing (no messages sent, so it costs Poneglyph nothing).
     quint64 signature(){ const HWND p=FindWindowW(L"PGTradePanel",nullptr); quint64 s=0; if(p) for(HWND h=GetWindow(p,GW_CHILD);h;h=GetWindow(h,GW_HWNDNEXT)) if(GetWindowLongPtrW(h,GWL_STYLE)&WS_VISIBLE) s=s*131+quint64(GetDlgCtrlID(h)); return s; }
     QHash<int,QString> lastText; QHash<int,int> shortSeen; QHash<QString,QStringList> lastRow;
+    QVariantList lastInfos; qint64 lastChange=0; QString eventLog; qint64 logSize=-1;
+    void readLog(){   // the bot's own event log, newest first
+        QFile f(qEnvironmentVariable("APPDATA")+"/Poneglyph/Brain/trading_events.log"); if(f.size()==logSize||!f.open(QIODevice::ReadOnly)) return; logSize=f.size();
+        if(logSize>60000) f.seek(logSize-60000);
+        const QStringList all=QString::fromUtf8(f.readAll()).split('\n',Qt::SkipEmptyParts); QStringList out;
+        static const char* keys[]={"bias","s&r","support","resistance","override","consensus","skip","refus","block"};
+        for(int i=all.size()-1;i>=0&&out.size()<150;i--) for(const char* k:keys) if(all[i].contains(k,Qt::CaseInsensitive)){ out<<all[i].trimmed(); break; }
+        eventLog=out.join("\n"); }
     // Figures straight from the MT5 bridge file, so they stay current even when Poneglyph is busy.
     struct Pos{ QString symbol,side; double lots,profit; QString entry,stop; };
     QMap<QString,Pos> openNow; QVariantMap account; QVariantList panelButtons,panelInfos,panelTables; QHash<QString,bool> picked; QMutex pickLock; qint64 lastAge=-1;
@@ -166,8 +177,11 @@ private:
         if(!hung&&panelToo) readPanel(p,tablesToo);
         const qint64 age=lastAge; const bool fresh=age>=0&&age<=5;
         account["state"]=hung||g_slow?"busy":fresh?"running":"nodata";
+        readLog();
+        const qint64 nowMs=QDateTime::currentMSecsSinceEpoch(); if(panelInfos!=lastInfos){ lastInfos=panelInfos; lastChange=nowMs; }
+        DWORD_PTR res=0; account["settled"]=!hung&&nowMs-lastChange>2000&&SendMessageTimeoutW(p,WM_NULL,0,0,SMTO_ABORTIFHUNG,100,&res)!=0;
         QVariantList infos; for(const QVariant& v:panelInfos) if(!(fresh&&v.toMap()["text"].toString().contains("account figures are not available"))) infos<<v;
-        return {{"buttons",panelButtons},{"infos",infos},{"tables",liveTables(fresh)},{"live",account}};
+        return {{"buttons",panelButtons},{"infos",infos},{"tables",liveTables(fresh)},{"live",account},{"log",eventLog}};
     }
 };
 

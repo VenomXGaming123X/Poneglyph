@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Shapes
 import QtQuick.Layouts
 
 Window {
@@ -21,6 +22,15 @@ Window {
     property int pendingId: 0
     property string pendingText: ""
     property string said: ""
+    property var running: ({})
+    readonly property var slow: /^(Scan|Check|Refresh|Update|Train|Study|Set up|Read the|Send to|Diagnostic)/i
+    function mark(id, on) { const m = Object.assign({}, running); if (on) m[id] = Date.now(); else delete m[id]; running = m }
+    Timer {
+        interval: 300; repeat: true; running: Object.keys(win.running).length > 0
+        onTriggered: {
+            for (const id in win.running) { const t = Date.now() - win.running[id]; if ((t > 1500 && win.bridge.live.settled) || t > 120000) win.mark(id, false) }
+        }
+    }
     property int before: 0
     Timer { id: check; interval: 6000; onTriggered: { const now = win.bridge.live.count ?? 0; win.said = now < win.before ? (win.before - now) + " trade(s) closed" : "Nothing was closed. Check the message in Poneglyph."; hide.restart() } }
     Timer { id: hide; interval: 8000; onTriggered: win.said = "" }
@@ -30,6 +40,7 @@ Window {
         id: b
         property bool drop: false
         property bool strong: false
+        property bool busy: false
         implicitHeight: 36; implicitWidth: 60; leftPadding: 10; rightPadding: 8; topPadding: 2; bottomPadding: 2
         contentItem: RowLayout {
             Ink { text: b.text; Layout.fillWidth: true; font.pixelSize: 12; lineHeight: 0.95; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; font.bold: b.strong; color: b.strong ? win.onAccent : win.ink; opacity: b.enabled ? 1 : 0.45; horizontalAlignment: b.drop ? Text.AlignLeft : Text.AlignHCenter }
@@ -39,13 +50,24 @@ Window {
             radius: 9; color: b.strong ? win.accent : win.ctl
             border.width: 1; border.color: b.hovered ? win.glow : "#14ffffff"
             Behavior on border.color { ColorAnimation { duration: 120 } }
+            Shape {
+                id: beam
+                anchors.fill: parent; visible: b.busy; preferredRendererType: Shape.CurveRenderer
+                readonly property real around: 2 * (width + height) - 16
+                ShapePath {
+                    strokeColor: "#8ff0e8"; strokeWidth: 2; fillColor: "transparent"; strokeStyle: ShapePath.DashLine; capStyle: ShapePath.RoundCap
+                    dashPattern: [beam.around * 0.25 / 2, beam.around * 0.75 / 2]
+                    NumberAnimation on dashOffset { from: 0; to: -beam.around / 2; duration: 1400; loops: Animation.Infinite; running: b.busy }
+                    PathRectangle { x: 1; y: 1; width: beam.width - 2; height: beam.height - 2; radius: 9 }
+                }
+            }
         }
     }
 
     readonly property var buttons: bridge.buttons ?? []
     readonly property var tables: bridge.tables ?? []
     readonly property var infos: bridge.infos ?? []
-    readonly property var mainKeys: ["Indicators that must agree", "Stop loss distance", "Take profit distance"]
+    readonly property var mainKeys: ["Indicators that must agree", "Stop loss distance", "Take profit distance", "Trades per timeframe"]
     function isMain(b) { return mainKeys.some(k => b.text.indexOf(k) === 0) }
     readonly property bool strategy: buttons.some(b => isMain(b))
     readonly property var actions: buttons.filter(b => b.kind !== "drop")
@@ -118,9 +140,9 @@ Window {
                 Ink { text: win.said; color: win.glow; Layout.fillWidth: true; elide: Text.ElideRight }
             }
         }
-        Group { list: win.top3; cols: 3; cap: 60 }
+        Group { list: win.top3; cols: win.top3.length > 3 ? 4 : 3; cap: 60 }
         Group { list: win.actions; cols: page.wide - 1; cap: page.height * 0.22 }
-        Group { list: win.settings; cols: win.strategy || win.settings.length > 12 ? page.wide : Math.max(3, page.wide - 2); cap: page.height * (win.strategy ? 0.66 : 0.45) }
+        Group { list: win.settings; cols: win.strategy || win.settings.length > 12 ? page.wide : Math.max(3, page.wide - 2); cap: page.height * (win.strategy ? 0.40 : 0.45) }
         RowLayout {
             visible: win.bias.length + win.gate.length + win.override.length > 0
             Layout.fillWidth: true; spacing: 8
@@ -143,24 +165,32 @@ Window {
             Loader {
                 required property int index
                 readonly property var entry: win.infos[index] ?? ({ text: "" })
+                property string title: win.strategy && !brief ? "LOG INFORMATION OF INDICATORS" : ""
                 readonly property bool brief: entry.text.split("\n").length < 3 && entry.text.length < 200
                 Layout.fillWidth: true; Layout.fillHeight: !brief
                 Layout.preferredHeight: brief ? 46 : 100; Layout.minimumHeight: brief ? 40 : 90
                 sourceComponent: infoView
             }
         }
-        Item { Layout.fillHeight: true; visible: win.tables.length === 0 && win.infos.length === 0 }
+        Loader {
+            readonly property var entry: ({ text: win.bridge.log || "No Bias, S&R or Override events have been logged yet." })
+            readonly property string title: "LOG INFORMATION"
+            active: win.bias.length > 0; visible: active
+            Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 120
+            sourceComponent: infoView
+        }
+        Item { Layout.fillHeight: true; visible: win.bias.length === 0 && win.tables.length === 0 && win.infos.length === 0 }
     }
 
     Component {
         id: buttonView
         Btn {
             readonly property var entry: parent ? parent.entry : ({ kind: "button", text: "", table: ({}) })
-            text: entry.text ?? ""; enabled: entry.enabled !== false; drop: entry.kind === "drop"
+            text: entry.text ?? ""; busy: win.running[entry.id] !== undefined; enabled: entry.enabled !== false && !busy; drop: entry.kind === "drop"
             strong: entry.text === "START BOT" || entry.text === "STOP BOT"
             onClicked: {
                 if (text.indexOf("CLOSE") === 0) { win.pendingId = entry.id; win.pendingText = text; confirm.open() }
-                else win.bridge.press(entry.id, drop)
+                else { if (!drop && win.slow.test(text)) win.mark(entry.id, true); win.bridge.press(entry.id, drop) }
             }
         }
     }
@@ -175,9 +205,11 @@ Window {
             function refill() { const y = scroller.contentY; body.text = source; scroller.contentY = Math.max(0, Math.min(y, body.contentHeight - scroller.height)) }
             onSourceChanged: refill()
             Component.onCompleted: refill()
+            readonly property string title: parent && parent.title ? parent.title : ""
+            Ink { visible: panel.title !== ""; text: panel.title; x: 10; y: 8; color: win.accent; font.bold: true; font.pixelSize: 12 }
             Flickable {
                 id: scroller
-                anchors.fill: parent; anchors.margins: 10
+                anchors.fill: parent; anchors.margins: 10; anchors.topMargin: panel.title ? 30 : 10
                 contentHeight: body.contentHeight; clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: scroller.contentHeight > scroller.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }

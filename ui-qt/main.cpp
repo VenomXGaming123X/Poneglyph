@@ -33,6 +33,12 @@ public:
         PostMessageW(p,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(b));
         return "Sent to Poneglyph.";
     }
+    // Shows Poneglyph's full Trading panel (timeframes, strategy, risk, overlay options).
+    Q_INVOKABLE QString showPanel(){
+        const HWND p=FindWindowW(L"PGTradePanel",nullptr);
+        if(!p) return "Open Trading in Poneglyph first.";
+        ShowWindow(p,SW_SHOW); SetForegroundWindow(p); return QString();
+    }
 signals:
     void changed();
 private:

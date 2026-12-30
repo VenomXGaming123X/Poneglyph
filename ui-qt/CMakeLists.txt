@@ -8,3 +8,4 @@ qt_add_qml_module(PoneglyphUiPreview URI PgPreview VERSION 1.0 RESOURCE_PREFIX /
 # The application's own icon at full size (a one-picture .ico loads its smallest, blurry frame).
 qt_add_resources(PoneglyphUiPreview "brand" PREFIX "/brand" FILES logo.png)
 target_link_libraries(PoneglyphUiPreview PRIVATE Qt6::Quick Qt6::QuickControls2 dwmapi)
+set_target_properties(PoneglyphUiPreview PROPERTIES OUTPUT_NAME PoneglyphTrading)

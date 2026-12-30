@@ -4741,7 +4741,14 @@ static int g_trMajPct=65, g_trPerTf=1;   // majority rule: agreement needed in %
 static int g_trGoldPct=60;   // gold strict mode: needed indicator agreement in %, 0 = off
 static TrCfg TrCfgFor(const std::string& sym);
 static TrCfg g_tc; static TrGuard g_tg; static TrState g_ts; static HWND g_trWnd=nullptr; static bool g_trConn=false, g_trSeenInit=false, g_trRealOk=false, g_trFixedOn=false, g_trHaltSeen=false;
-static void TrShowSection(int t){ if(g_trWnd) TrShowTab(t); }
+// The Qt Trading window ships in the "Trading" folder beside Poneglyph.exe. It drives the panel below, which then stays hidden.
+static bool TrOpenQt(){
+    wchar_t me[MAX_PATH]={0}; if(!GetModuleFileNameW(nullptr,me,MAX_PATH)) return false; std::wstring dir(me); dir.erase(dir.find_last_of(L"\\/")+1); dir+=L"Trading";
+    const std::wstring exe=dir+L"\\PoneglyphTrading.exe"; if(GetFileAttributesW(exe.c_str())==INVALID_FILE_ATTRIBUTES) return false;
+    if(HWND q=FindWindowW(nullptr,L"Poneglyph Trading")){ ShowWindow(q,SW_RESTORE); SetForegroundWindow(q); return true; }
+    return (INT_PTR)ShellExecuteW(nullptr,L"open",exe.c_str(),nullptr,dir.c_str(),SW_SHOWNORMAL)>32; }
+// Timeframes, Strategy and Risk are only in the classic panel so far, so those open it.
+static void TrShowSection(int t){ if(!g_trWnd) return; TrShowTab(t); if(t>=2&&t<=4){ ShowWindow(g_trWnd,SW_SHOW); SetForegroundWindow(g_trWnd); } else if(TrOpenQt()) ShowWindow(g_trWnd,SW_HIDE); }
 static double g_trFixedPick=0.01; static long long g_trCmdLast=0; static std::set<long long> g_trSeen; static std::string g_trWhy="not started yet", g_trAckRaw; static std::vector<std::string> g_trLog, g_trCmds; static int g_trClosedN=0;
 static HWND g_trAcctLine=nullptr; static HWND g_trTabs[8]={}, g_trList=nullptr, g_trText[8]={}; struct TrCtl{ HWND h; int tab; bool full,tall; }; static std::vector<TrCtl> g_trCtl;   // every button with its tab and size
 static std::string g_trShown[8]; static std::map<int,std::string> g_trTfWhy; static std::map<std::string,long long> g_trTfLast; static std::string g_trListSig;
@@ -6243,7 +6250,7 @@ static bool TrCreatePanel(){
         HWND p=CreateWindowExW(WS_EX_APPWINDOW,L"PGTradePanel",L"Poneglyph BOT - Trading",(WS_OVERLAPPEDWINDOW&~WS_MAXIMIZEBOX)|WS_CLIPCHILDREN,x,y,w,h,nullptr,nullptr,g_inst,nullptr); if(!p){ Msg("Trading panel","The panel window could not be created."); return false; } ThemeFrame(p); }
     return true; }
 static void TrPullBrain(){ static ULONGLONG last=0; ULONGLONG now=GetTickCount64(); if(g_autoSync<1||g_memBusy||g_memPend||g_recOff||(last&&now-last<15ull*60ull*1000ull)) return; std::string tok; if(!GhTokenLoad(tok)) return; last=now; MemPlanSync(false,true,true); }
-static void TradeShowPanel(){ if(!TrCreatePanel()) return; TrPullBrain(); ShowWindow(g_trWnd,SW_SHOW); TrMinMain(); SetForegroundWindow(g_trWnd); TrTick(); }
+static void TradeShowPanel(){ if(!TrCreatePanel()) return; TrPullBrain(); if(TrOpenQt()){ ShowWindow(g_trWnd,SW_HIDE); TrMinMain(); TrTick(); return; } ShowWindow(g_trWnd,SW_SHOW); TrMinMain(); SetForegroundWindow(g_trWnd); TrTick(); }
 static bool TradeCommand(const std::string& q,const std::string& low){
     (void)q; bool news=(low=="trading news"||low=="news bias"||low=="market news"||low=="gold news"||low=="trading headlines"); bool panel=(low=="trading"||low=="trading panel"||low=="open trading"||low=="open trading panel"||low=="show trading panel"||low=="open the trading panel");
     bool closeAll=(low=="close all trades"||low=="close all bot trades"||low=="close all trades now"||low=="stop trading and close all"), status=(low=="trading status"||low=="bot status"||low=="trading bot status"), stop=(low=="stop trading"||low=="stop the bot"||low=="stop trading bot");

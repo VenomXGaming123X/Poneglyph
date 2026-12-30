@@ -124,6 +124,26 @@ ApplicationWindow {
             ShapePath { strokeColor: win.glow; strokeWidth: 2; fillColor: "transparent"; PathPolyline { path: spark.points() } }
         }
     }
+    component Pick: ComboBox {
+        id: pick
+        implicitHeight: 36
+        contentItem: Label2 { text: pick.displayText; leftPadding: 12; verticalAlignment: Text.AlignVCenter }
+        indicator: Label2 { text: "\u2304"; x: pick.width - width - 12; y: (pick.height - height) / 2 - 3; color: win.dim }
+        background: Rectangle { radius: 9; color: win.t.ctl; border.color: pick.hovered ? win.glow : "#14ffffff" }
+        delegate: ItemDelegate {
+            id: opt
+            required property string modelData
+            required property int index
+            width: pick.width; height: 34
+            contentItem: Label2 { text: opt.modelData; verticalAlignment: Text.AlignVCenter }
+            background: Rectangle { radius: 7; color: opt.hovered || pick.currentIndex === opt.index ? win.t.ctl : "transparent" }
+        }
+        popup: Popup {
+            y: pick.height + 4; width: pick.width; padding: 4
+            contentItem: ListView { implicitHeight: contentHeight; model: pick.delegateModel; clip: true }
+            background: Rectangle { radius: 10; color: win.t.side; border.color: "#22ffffff" }
+        }
+    }
     component Screen: ScrollView {
         id: page
         default property alias content: inner.data
@@ -168,9 +188,19 @@ ApplicationWindow {
 
     Dialog {
         id: confirm
-        anchors.centerIn: parent; modal: true; title: "Please confirm"
-        standardButtons: Dialog.Yes | Dialog.No
-        Label2 { text: win.pendingText }
+        anchors.centerIn: parent; modal: true; width: 400; padding: 20
+        Overlay.modal: Rectangle { color: "#99000000" }
+        background: Rectangle { radius: 14; color: win.t.side; border.color: win.t.accent }
+        contentItem: ColumnLayout {
+            spacing: 14
+            Label2 { text: "Please confirm"; font.bold: true; font.pixelSize: 17 }
+            Label2 { text: win.pendingText; Layout.fillWidth: true; wrapMode: Text.WordWrap; elide: Text.ElideNone }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight; spacing: 8
+                Btn { text: "No"; onClicked: confirm.reject() }
+                Btn { text: "Yes"; primary: true; onClicked: confirm.accept() }
+            }
+        }
         onAccepted: win.run(win.pending)
     }
 
@@ -183,8 +213,8 @@ ApplicationWindow {
             Rectangle { width: 9; height: 9; radius: 5; color: win.d.connected ? win.glow : "#d08a90" }
             Label2 { text: !win.d.app ? "Open Poneglyph and its Trading window" : win.d.connected ? (win.d.mode || "") + " account, live" : "MetaTrader 5 is not sending data"; color: win.dim; Layout.fillWidth: true }
             Label2 { text: win.note; color: win.glow }
-            ComboBox { model: win.themes.map(x => x.name); currentIndex: win.themeIndex; onActivated: i => win.themeIndex = i; implicitWidth: 190 }
-            Btn { text: "Overlay"; onClicked: botOverlay.visible = !botOverlay.visible }
+            Pick { model: win.themes.map(x => x.name); currentIndex: win.themeIndex; onActivated: i => win.themeIndex = i; implicitWidth: 190 }
+            Btn { text: "All settings"; onClicked: win.note = win.bridge.showPanel() }
         }
         Flow {
             Layout.fillWidth: true; spacing: 6
@@ -237,33 +267,6 @@ ApplicationWindow {
                 Btn { text: "Set up the bridge for me"; onClicked: win.run(6018) }
                 Btn { text: "Open the MetaTrader data folder"; onClicked: win.run(6019) }
                 Btn { text: "Check the connection"; onClicked: win.run(6020) } } }
-        }
-    }
-
-    Window {
-        id: botOverlay
-        width: 310; height: 520; x: 60; y: 80
-        visible: false
-        flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus
-        color: "transparent"
-        Rectangle {
-            anchors.fill: parent; radius: 16; color: win.t.bg; border.color: "#20ffffff"
-            DragHandler { target: null; onActiveChanged: if (active) botOverlay.startSystemMove() }
-            ColumnLayout {
-                anchors { fill: parent; margins: 12 }
-                spacing: 8
-                RowLayout { Label2 { text: "PG  Poneglyph BOT"; font.bold: true; Layout.fillWidth: true } Btn { text: "\u2715"; onClicked: botOverlay.visible = false } }
-                ComboBox { id: view; Layout.fillWidth: true; model: ["Signal","Trades","Risk","News"] }
-                StackLayout {
-                    Layout.fillWidth: true; Layout.fillHeight: true; currentIndex: view.currentIndex
-                    ColumnLayout { Card { title: win.d.symbol || "No symbol"; Spark { values: win.d.cards && win.d.cards.length ? win.d.cards[0].points : [] } } Item { Layout.fillHeight: true } }
-                    ColumnLayout { TradeList {} Item { Layout.fillHeight: true } }
-                    ColumnLayout { Card { title: "Account"; Label2 { text: "Balance " + win.num(win.d.balance) } Label2 { text: "Equity " + win.num(win.d.equity) } } Item { Layout.fillHeight: true } }
-                    ColumnLayout { Card { title: "News"; Repeater { model: (win.d.news || []).slice(0, 4); Label2 { required property string modelData; text: modelData; Layout.fillWidth: true } } } Item { Layout.fillHeight: true } }
-                }
-                Btn { text: "Close profitable positions"; Layout.fillWidth: true; onClicked: { win.requestActivate(); win.ask(6600, "Close every bot trade that is in profit?") } }
-                Btn { text: "Close all bot trades"; Layout.fillWidth: true; onClicked: { win.requestActivate(); win.ask(6012, "Close ALL trades opened by the bot?") } }
-            }
         }
     }
 }

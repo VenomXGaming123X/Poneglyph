@@ -93,15 +93,35 @@ Window {
         anchors.fill: parent; anchors.margins: 12
         spacing: 8
         readonly property int wide: width >= 1080 ? 6 : width >= 880 ? 5 : width >= 640 ? 4 : 3
+        Rectangle {
+            id: strip
+            readonly property var live: win.bridge.view.live ?? ({ state: "nodata" })
+            Layout.fillWidth: true; Layout.preferredHeight: 40; radius: 10; color: win.side; border.color: Qt.alpha(win.accent, 0.28)
+            function money(v) { return v === undefined ? "-" : Number(v).toFixed(2) }
+            RowLayout {
+                anchors.fill: parent; anchors.margins: 10; spacing: 18
+                Rectangle {
+                    width: 14; height: 14; radius: 7; color: "transparent"; border.width: 3
+                    border.color: strip.live.state === "running" ? win.glow : strip.live.state === "busy" ? "#e0b060" : "#d08a90"
+                    Rectangle { width: 5; height: 5; radius: 3; color: parent.border.color; x: 4.5; y: -1 }
+                    RotationAnimator on rotation { from: 0; to: 360; duration: 1000; loops: Animation.Infinite; running: strip.live.state === "running" }
+                }
+                Ink { text: strip.live.state === "running" ? "Running" : strip.live.state === "busy" ? "Poneglyph is busy" : "No fresh MT5 data"; font.bold: true }
+                Ink { text: "Balance " + strip.money(strip.live.balance) }
+                Ink { text: "Equity " + strip.money(strip.live.equity) }
+                Ink { text: "Floating " + strip.money(strip.live.floating); font.bold: true; color: (strip.live.floating ?? 0) >= 0 ? "#7cc4a0" : "#e07a82" }
+                Ink { text: "Open " + (strip.live.count ?? "-"); Layout.fillWidth: true }
+            }
+        }
         Group { list: win.top3; cols: 3; cap: 60 }
         Group { list: win.actions; cols: page.wide - 1; cap: page.height * 0.22 }
         Group { list: win.settings; cols: win.strategy || win.settings.length > 12 ? page.wide : Math.max(3, page.wide - 2); cap: page.height * (win.strategy ? 0.66 : 0.45) }
         RowLayout {
             visible: win.bias.length + win.gate.length + win.override.length > 0
             Layout.fillWidth: true; spacing: 8
-            Group { title: "Bias"; list: win.bias; cols: 1; cap: 70; Layout.preferredWidth: 1 }
-            Group { title: "Support and Resistance"; list: win.gate; cols: 1; cap: 70; Layout.preferredWidth: 1 }
-            Group { title: "Override"; list: win.override; cols: 1; cap: 70; Layout.preferredWidth: 1 }
+            Group { title: "Bias"; list: win.bias; cols: 1; cap: 96; Layout.preferredWidth: 1 }
+            Group { title: "Support and Resistance"; list: win.gate; cols: 1; cap: 96; Layout.preferredWidth: 1 }
+            Group { title: "Override"; list: win.override; cols: 1; cap: 96; Layout.preferredWidth: 1 }
         }
         Repeater {
             model: win.tables.length
@@ -168,33 +188,86 @@ Window {
         id: tableView
         Rectangle {
             id: box
-            readonly property var entry: parent ? parent.entry : ({ kind: "button", text: "", table: ({}) })
+            readonly property var entry: parent ? parent.entry : ({ table: ({}) })
             readonly property var head: (entry.table ?? ({})).head ?? []
-            readonly property var lines: (entry.table ?? ({})).rows ?? []
+            readonly property var source: (entry.table ?? ({})).rows ?? []
+            property var widths: ({})
+            property int sortBy: -1
+            property bool up: true
+            readonly property var lines: sorted(source, sortBy, up)
+            function start(name) { return ({ "Ticket": 110, "Symbol": 100, "TF": 56, "Type": 60, "Type ": 60, "Lots": 60, "Entry Price": 100, "Stop": 90, "Profit": 90, "Pips / Trail": 190, "Hold": 260, "By": 60, "Rank": 60, "Indicator": 280, "Win rate": 110, "Effective to": 220 })[name] ?? 130 }
+            function widthOf(i) { return widths[head[i]] ?? start(head[i]) }
+            readonly property real total: head.reduce((sum, name) => sum + (widths[name] ?? start(name)), 0)
+            function num(s) { const v = parseFloat(String(s).replace("#", "")); return isNaN(v) ? null : v }
+            function sorted(rows, col, asc) {
+                if (col < 0) return rows
+                return rows.slice().sort((a, b) => {
+                    const x = num(a.cells[col]), y = num(b.cells[col])
+                    const d = x !== null && y !== null ? x - y : String(a.cells[col]).localeCompare(String(b.cells[col]))
+                    return asc ? d : -d
+                })
+            }
+            function tint(name, value, fallback) {
+                if (name === "Type") return value.toLowerCase().indexOf("buy") === 0 ? "#5fd08a" : value.toLowerCase().indexOf("sell") === 0 ? "#ef6b73" : fallback
+                if (name === "Profit") return value.indexOf("-") === 0 ? "#ef6b73" : num(value) > 0 ? "#5fd08a" : fallback
+                return fallback
+            }
             radius: 12; color: win.side; border.color: Qt.alpha(win.accent, 0.28)
-            ColumnLayout {
-                anchors.fill: parent; anchors.margins: 10; spacing: 4
-                RowLayout {
-                    Repeater { model: box.head; Ink { required property string modelData; required property int index; text: modelData; color: win.accent; font.bold: true; Layout.fillWidth: true; Layout.preferredWidth: index === 0 ? 0.4 : 1; elide: Text.ElideRight } }
+            Flickable {
+                id: across
+                anchors.fill: parent; anchors.margins: 8
+                contentWidth: Math.max(width, box.total); contentHeight: height; clip: true
+                flickableDirection: Flickable.HorizontalFlick; boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.horizontal: ScrollBar { policy: across.contentWidth > across.width + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+                Row {
+                    Repeater {
+                        model: box.head.length
+                        Item {
+                            id: column
+                            required property int index
+                            width: box.widthOf(index); height: 24
+                            Ink { anchors.fill: parent; anchors.rightMargin: 8; elide: Text.ElideRight; font.bold: true; color: win.accent
+                                text: (box.head[column.index] ?? "") + (box.sortBy === column.index ? (box.up ? " \u25B4" : " \u25BE") : "") }
+                            MouseArea { anchors.fill: parent; anchors.rightMargin: 8; cursorShape: Qt.PointingHandCursor
+                                onClicked: { if (box.sortBy === column.index) box.up = !box.up; else { box.sortBy = column.index; box.up = true } } }
+                            Rectangle { anchors.right: parent.right; width: 2; height: parent.height; color: grip.containsMouse || grip.pressed ? win.glow : "#22ffffff" }
+                            MouseArea {
+                                id: grip
+                                anchors.right: parent.right; anchors.rightMargin: -3; width: 9; height: parent.height
+                                hoverEnabled: true; preventStealing: true; cursorShape: Qt.SplitHCursor
+                                property real from: 0
+                                onPressed: mouse => from = mouse.x
+                                onPositionChanged: mouse => { if (pressed) { const w = Object.assign({}, box.widths); w[box.head[column.index]] = Math.max(44, box.widthOf(column.index) + mouse.x - from); box.widths = w } }
+                            }
+                        }
+                    }
                 }
                 ListView {
-                    Layout.fillWidth: true; Layout.fillHeight: true; clip: true; model: box.lines.length
                     id: list
+                    y: 28; width: across.contentWidth; height: across.height - 40; clip: true; model: box.lines.length
                     property real keep: 0
                     boundsBehavior: Flickable.StopAtBounds
                     onContentYChanged: if (moving || bar.pressed) keep = contentY
                     onCountChanged: Qt.callLater(() => contentY = Math.max(0, Math.min(keep, contentHeight - height)))
-                    ScrollBar.vertical: ScrollBar { id: bar; policy: list.contentHeight > list.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff; onPressedChanged: if (!pressed) list.keep = list.contentY }
+                    ScrollBar.vertical: ScrollBar { id: bar; parent: across.parent; anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.topMargin: 36
+                        policy: list.contentHeight > list.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff; onPressedChanged: if (!pressed) list.keep = list.contentY }
                     delegate: Rectangle {
                         id: rowBox
                         required property int index
                         readonly property var row: box.lines[index] ?? ({ cells: [], selected: false })
-                        width: ListView.view.width; height: 28; radius: 6; color: row.selected ? win.ctl : "transparent"
-                        RowLayout {
-                            anchors.fill: parent
-                            Repeater { model: rowBox.row.cells; Ink { required property string modelData; required property int index; text: modelData; Layout.fillWidth: true; Layout.preferredWidth: index === 0 ? 0.4 : 1; elide: Text.ElideRight } }
+                        width: list.width; height: 26; radius: 5; color: row.selected ? win.ctl : index % 2 ? "#08ffffff" : "transparent"
+                        TapHandler { onTapped: win.bridge.selectRow(box.entry.id, rowBox.row.cells[0], !rowBox.row.selected) }
+                        Row {
+                            Repeater {
+                                model: box.head.length
+                                Ink {
+                                    required property int index
+                                    width: box.widthOf(index); height: 26; rightPadding: 8; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter
+                                    text: rowBox.row.cells[index] ?? ""
+                                    color: box.tint(box.head[index], String(text), win.ink)
+                                }
+                            }
                         }
-                        TapHandler { onTapped: win.bridge.selectRow(box.entry.id, rowBox.index, !rowBox.row.selected) }
                     }
                 }
             }

@@ -3,6 +3,10 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <QDateTime>
+#include <QFileInfo>
+#include <QSet>
+#include <QHash>
 #include <QColor>
 #include <QDir>
 #include <QFile>
@@ -24,8 +28,9 @@
 #include <commctrl.h>
 
 static HWND g_host=nullptr;
-static QString text(HWND h){ static wchar_t b[65536]; DWORD_PTR n=0; b[0]=0; if(!SendMessageTimeoutW(h,WM_GETTEXT,65535,(LPARAM)b,SMTO_ABORTIFHUNG,300,&n)) return {}; return QString::fromWCharArray(b,int(n)); }
-static LRESULT ask(HWND h,UINT m,WPARAM w,LPARAM l){ DWORD_PTR r=0; SendMessageTimeoutW(h,m,w,l,SMTO_ABORTIFHUNG,300,&r); return (LRESULT)r; }
+static std::atomic<bool> g_slow{false};   // a read timed out: Poneglyph is busy (background thread only)
+static QString text(HWND h){ static wchar_t b[65536]; DWORD_PTR n=0; b[0]=0; if(!SendMessageTimeoutW(h,WM_GETTEXT,65535,(LPARAM)b,SMTO_ABORTIFHUNG,300,&n)){ g_slow=true; return {}; } return QString::fromWCharArray(b,int(n)); }
+static LRESULT ask(HWND h,UINT m,WPARAM w,LPARAM l){ DWORD_PTR r=0; if(!SendMessageTimeoutW(h,m,w,l,SMTO_ABORTIFHUNG,300,&r)) g_slow=true; return (LRESULT)r; }
 // List rows live in Poneglyph's memory, so a small buffer is borrowed there to read them.
 struct Remote {
     HANDLE p=nullptr; BYTE* m=nullptr;
@@ -53,9 +58,8 @@ public:
         worker=QThread::create([this]{
             unsigned pass=0;
             while(!stop){ QElapsedTimer spent; spent.start(); const QVariantMap now=read(pass++);
-                if(!now.isEmpty()) QMetaObject::invokeMethod(this,[this,now]{ if(now!=r){ r=now; emit changed(); } },Qt::QueuedConnection);
-                // wait longer when Poneglyph is busy; a button press wakes the reader early
-                const qint64 rest=qBound(qint64(700),qint64(spent.elapsed()*4),qint64(3000));
+                QMetaObject::invokeMethod(this,[this,now]{ if(!now.isEmpty()&&now!=r){ r=now; emit changed(); } },Qt::QueuedConnection);
+                const qint64 rest=500;   // MT5 figures twice a second
                 for(qint64 t=0;t<rest&&!stop&&!wake.exchange(false);t+=50) QThread::msleep(50); } });
         connect(&timer,&QTimer::timeout,this,&Bridge::colours); timer.start(1000); colours(); worker->start(); }
     ~Bridge(){ stop=true; if(worker){ worker->wait(3000); delete worker; } }
@@ -70,9 +74,12 @@ public:
         PostMessageW(p,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),(LPARAM)b);
         wake=true;
     }
-    Q_INVOKABLE void selectRow(int id,int row,bool on){
-        const HWND p=FindWindowW(L"PGTradePanel",nullptr), lv=p?GetDlgItem(p,id):nullptr; if(!lv) return;
-        Remote m(lv); if(!m.m) return; LVITEMW it{}; it.stateMask=LVIS_SELECTED; it.state=on?LVIS_SELECTED:0; m.put(&it,sizeof it); ask(lv,LVM_SETITEMSTATE,row,(LPARAM)m.m); wake=true; }
+    Q_INVOKABLE void selectRow(int id,const QString& key,bool on){
+        const HWND p=FindWindowW(L"PGTradePanel",nullptr), lv=p?GetDlgItem(p,id):nullptr; if(!lv||IsHungAppWindow(p)) return;
+        Remote m(lv); if(!m.m) return; const int n=(int)ask(lv,LVM_GETITEMCOUNT,0,0);
+        for(int i=0;i<n;i++){ LVITEMW g{}; g.pszText=(LPWSTR)(m.m+1024); g.cchTextMax=255; m.put(&g,sizeof g); ask(lv,LVM_GETITEMTEXTW,i,(LPARAM)m.m); if(m.str(1024)!=key) continue;
+            LVITEMW it{}; it.stateMask=LVIS_SELECTED; it.state=on?LVIS_SELECTED:0; m.put(&it,sizeof it); ask(lv,LVM_SETITEMSTATE,i,(LPARAM)m.m); { QMutexLocker l(&pickLock); picked[key]=on; } break; }
+        wake=true; }
 signals:
     void changed();
     void themed();
@@ -84,20 +91,61 @@ private:
             QVariantMap t; for(int i=0;i<7;i++){ const INT_PTR v=(INT_PTR)GetPropW(g_host,keys[i]); if(v){ const COLORREF c=(COLORREF)(v-1); t[names[i]]=QColor(GetRValue(c),GetGValue(c),GetBValue(c)); } }
             if(t!=th){ th=t; emit themed(); } }
     }
-    QVariantMap read(unsigned pass){   // background thread only
-        const HWND p=FindWindowW(L"PGTradePanel",nullptr); if(!p) return {};
-        if(g_host){ const HWND me=FindWindowExW(g_host,nullptr,nullptr,L"Poneglyph Trading"); if(me&&!IsWindowVisible(me)) return {}; }
-        // The old panel is hidden, so its positions are not used. Controls are grouped by kind, in their own number order.
+    // Figures straight from the MT5 bridge file, so they stay current even when Poneglyph is busy.
+    struct Pos{ QString symbol,side; double lots,profit; };
+    QMap<QString,Pos> openNow; QVariantMap account; QVariantList panelButtons,panelInfos,panelTables; QHash<QString,bool> picked; QMutex pickLock;
+    void readBridge(){
+        const QString path=qEnvironmentVariable("APPDATA")+"/MetaQuotes/Terminal/Common/Files/Poneglyph/state.txt";
+        const qint64 age=QFileInfo(path).lastModified().secsTo(QDateTime::currentDateTime());
+        QFile f(path); account["age"]=f.exists()?age:-1; if(!f.open(QIODevice::ReadOnly)) return;
+        QMap<QString,Pos> pos; double floating=0; bool balance=false;
+        for(const QString& raw:QString::fromLocal8Bit(f.readAll()).split('\n')){ const QString ln=raw.trimmed(); const QStringList v=ln.split('|');
+            if(v[0]=="POS"&&v.size()>=10){ pos[v[1]]={v[9],v[2].toInt()==0?"Buy":"Sell",v[3].toDouble(),v[7].toDouble()}; floating+=v[7].toDouble(); }
+            else if(ln.startsWith("BALANCE=")){ account["balance"]=ln.mid(8).toDouble(); balance=true; }
+            else if(ln.startsWith("EQUITY=")) account["equity"]=ln.mid(7).toDouble(); }
+        if(!balance) return;   // file caught half written: keep the last good figures
+        openNow=pos; account["floating"]=floating; account["count"]=int(pos.size());
+    }
+    void readPanel(HWND p,bool withTables){
+        g_slow=false;
         std::vector<std::pair<int,HWND>> list;
         for(HWND h=GetWindow(p,GW_CHILD);h;h=GetWindow(h,GW_HWNDNEXT)){ const int id=GetDlgCtrlID(h); if((GetWindowLongPtrW(h,GWL_STYLE)&WS_VISIBLE)&&id!=6000) list.push_back({id,h}); }
         std::sort(list.begin(),list.end(),[](const std::pair<int,HWND>& x,const std::pair<int,HWND>& y){ return x.first<y.first; });
-        QVariantList buttons,tables,infos;
+        QVariantList buttons,infos,tables; QSet<int> seen;
         for(const auto& it:list){ wchar_t cls[64]={0}; GetClassNameW(it.second,cls,63); const QString k=QString::fromWCharArray(cls).toUpper(); QVariantMap m{{"id",it.first},{"enabled",IsWindowEnabled(it.second)!=0}};
-            if(k.contains("LISTVIEW")){ if(pass%3==0||!cache.contains(it.first)) cache[it.first]=table(it.second); m["table"]=cache[it.first]; tables<<m; continue; }
-            const QString t=text(it.second).trimmed(); if(t.isEmpty()) continue; m["text"]=t;
+            if(k.contains("LISTVIEW")){ if(withTables||!cache.contains(it.first)){ const QVariantMap t=table(it.second); if(g_slow) return; if(!t.isEmpty()) cache[it.first]=t; } if(cache.contains(it.first)){ m["table"]=cache[it.first]; tables<<m; } continue; }
+            const QString t=text(it.second).trimmed(); if(g_slow) return;   // busy: keep what is on screen
+            if(t.isEmpty()) continue; m["text"]=t;
             if(k=="BUTTON"){ m["kind"]=t.contains(": ")?"drop":"button"; buttons<<m; } else infos<<m; }
-        const QVariantMap out{{"buttons",buttons},{"tables",tables},{"infos",infos}};
+        if(buttons.isEmpty()&&infos.isEmpty()&&tables.isEmpty()) return;
+        panelButtons=buttons; panelInfos=infos; panelTables=tables;
+    }
+    // Puts the newest profit into the trade rows, drops closed trades and adds new ones.
+    QVariantList liveTables(bool fresh){
+        QVariantList out;
+        for(const QVariant& v:panelTables){ QVariantMap m=v.toMap(), t=m["table"].toMap(); const QStringList head=t["head"].toStringList();
+            const int tk=head.indexOf("Ticket"), pr=head.indexOf("Profit");
+            if(fresh&&tk>=0&&pr>=0){ QVariantList rows; QSet<QString> have;
+                for(const QVariant& rv:t["rows"].toList()){ QVariantMap row=rv.toMap(); QStringList cells=row["cells"].toStringList(); if(cells.size()<=pr) continue; const QString id=cells[tk]; if(!openNow.contains(id)) continue;
+                    cells[pr]=QString::number(openNow[id].profit,'f',2); row["cells"]=cells; { QMutexLocker l(&pickLock); if(picked.contains(id)) row["selected"]=picked.value(id); } rows<<row; have.insert(id); }
+                for(auto i=openNow.cbegin();i!=openNow.cend();++i){ if(have.contains(i.key())) continue; QStringList cells; for(int c=0;c<head.size();c++) cells<<"-";
+                    cells[tk]=i.key(); cells[pr]=QString::number(i->profit,'f',2);
+                    const int s=head.indexOf("Symbol"), ty=head.indexOf("Type"), l=head.indexOf("Lots"); if(s>=0) cells[s]=i->symbol; if(ty>=0) cells[ty]=i->side; if(l>=0) cells[l]=QString::number(i->lots,'f',2);
+                    rows<<QVariantMap{{"cells",cells},{"selected",false}}; }
+                t["rows"]=rows; m["table"]=t; }
+            out<<m; }
         return out;
+    }
+    QVariantMap read(unsigned pass){   // background thread only
+        const HWND p=FindWindowW(L"PGTradePanel",nullptr); if(!p) return {};
+        if(g_host){ const HWND me=FindWindowExW(g_host,nullptr,nullptr,L"Poneglyph Trading"); if(me&&!IsWindowVisible(me)) return {}; }
+        readBridge();
+        const bool hung=IsHungAppWindow(p)!=0;
+        if(!hung&&pass%2==0) readPanel(p,pass%8==0);
+        const qint64 age=account.value("age",-1).toLongLong(); const bool fresh=age>=0&&age<=5;
+        account["state"]=hung||g_slow?"busy":fresh?"running":"nodata";
+        QVariantList infos; for(const QVariant& v:panelInfos) if(!(fresh&&v.toMap()["text"].toString().contains("account figures are not available"))) infos<<v;
+        return {{"buttons",panelButtons},{"infos",infos},{"tables",liveTables(fresh)},{"live",account}};
     }
 };
 

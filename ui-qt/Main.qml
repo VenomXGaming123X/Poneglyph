@@ -26,9 +26,9 @@ Window {
         id: b
         property bool drop: false
         property bool strong: false
-        implicitHeight: 50; implicitWidth: 100; leftPadding: 14; rightPadding: 14
+        implicitHeight: 38; leftPadding: 14; rightPadding: 14
         contentItem: RowLayout {
-            Ink { text: b.text; Layout.fillWidth: true; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; font.bold: b.strong; color: b.strong ? win.onAccent : win.ink; opacity: b.enabled ? 1 : 0.45; horizontalAlignment: b.drop ? Text.AlignLeft : Text.AlignHCenter }
+            Ink { text: b.text; Layout.fillWidth: true; elide: Text.ElideRight; font.bold: b.strong; color: b.strong ? win.onAccent : win.ink; opacity: b.enabled ? 1 : 0.45; horizontalAlignment: b.drop ? Text.AlignLeft : Text.AlignHCenter }
             Ink { visible: b.drop; text: "\u2304"; color: win.dim }
         }
         background: Rectangle {
@@ -48,36 +48,22 @@ Window {
             id: page
             width: flick.width - 10
             spacing: 10
-            GridLayout {
-                Layout.fillWidth: true
-                columns: Math.max(1, Math.floor(page.width / 300)); columnSpacing: 10; rowSpacing: 10
-                uniformCellWidths: true
-                Repeater {
-                    model: (win.bridge.view.buttons ?? []).length
-                    Loader {
-                        required property int index
-                        readonly property var entry: (win.bridge.view.buttons ?? [])[index] ?? ({ kind: "button", text: "" })
-                        Layout.fillWidth: true
-                        sourceComponent: buttonView
+            Repeater {
+                model: win.bridge.rows.length
+                RowLayout {
+                    id: line
+                    required property int index
+                    readonly property var items: win.bridge.rows[index] ?? []
+                    Layout.fillWidth: true; spacing: 10
+                    Repeater {
+                        model: line.items.length
+                        Loader {
+                            required property int index
+                            readonly property var entry: line.items[index] ?? ({ kind: "button", text: "" })
+                            Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.alignment: Qt.AlignTop
+                            sourceComponent: entry.kind === "table" ? tableView : entry.kind === "info" ? infoView : buttonView
+                        }
                     }
-                }
-            }
-            Repeater {
-                model: (win.bridge.view.tables ?? []).length
-                Loader {
-                    required property int index
-                    readonly property var entry: (win.bridge.view.tables ?? [])[index] ?? ({ table: ({}) })
-                    Layout.fillWidth: true
-                    sourceComponent: tableView
-                }
-            }
-            Repeater {
-                model: (win.bridge.view.infos ?? []).length
-                Loader {
-                    required property int index
-                    readonly property var entry: (win.bridge.view.infos ?? [])[index] ?? ({ text: "" })
-                    Layout.fillWidth: true
-                    sourceComponent: infoView
                 }
             }
         }

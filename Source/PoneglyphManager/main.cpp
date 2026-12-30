@@ -413,7 +413,7 @@ static void LoungeScrollEnd(){ HWND h=g_pages[PG_LOUNGE].main; if(!h) return; Se
 enum { WM_APP_WS=WM_APP+11, WM_APP_CHAT=WM_APP+12, WM_APP_SOG=WM_APP+13, WM_APP_UPD=WM_APP+14, WM_APP_SOGF=WM_APP+15, WM_APP_SOGT=WM_APP+16 };
 static std::string g_attachText; static HWND g_wsEdit=nullptr, g_wsCode=nullptr, g_loungeAttach=nullptr; static std::string g_wsText; static bool g_wsView=false; static int g_busyBtn=0; static HWND g_evoWnd=nullptr; static void RefreshEvolution();
 static std::string CodeAnalyze(const std::string& text,const std::string& lang); static std::string BrainNotes(const std::string& query,int* ev=nullptr);
-static bool TrBotBusy(); static void LoungeTrain(); static void TradeShowPanel(); static void TrShowTab(int t); static bool TradeCommand(const std::string& q,const std::string& low); static void OnDropdownPick(int id,int i); static void ShowHelpTopic(int idx); static void StartTrainLoop(); static void StopTrainLoop(); static void BrainLearn(const std::string& q,const std::string& a); static bool SogModCmd(const std::string& q,const std::string& low); static bool RecCommand(const std::string& q,const std::string& low); static void LocalFeedback(const std::string& low); static std::string LocalLearnStatus(); static bool IdeasMoreCmd(const std::string& q,const std::string& low);
+static bool TrBotBusy(); static void LoungeTrain(); static void TradeShowPanel(); static void TrShowTab(int t); static void TrShowSection(int t); static bool TradeCommand(const std::string& q,const std::string& low); static void OnDropdownPick(int id,int i); static void ShowHelpTopic(int idx); static void StartTrainLoop(); static void StopTrainLoop(); static void BrainLearn(const std::string& q,const std::string& a); static bool SogModCmd(const std::string& q,const std::string& low); static bool RecCommand(const std::string& q,const std::string& low); static void LocalFeedback(const std::string& low); static std::string LocalLearnStatus(); static bool IdeasMoreCmd(const std::string& q,const std::string& low);
 static void WsLog(const std::string& line,int who=-1){ if(!g_hwnd) return; static const char* nm[3]={"Poneglyph","Sogeking","Both"}; SYSTEMTIME t; GetLocalTime(&t); char b[40]; std::snprintf(b,sizeof b,"[%02d:%02d:%02d] ",(int)t.wHour,(int)t.wMinute,(int)t.wSecond); int w2=who<0?g_loungeWho:who; PostMessageW(g_hwnd,WM_APP_WS,0,(LPARAM)new std::string(std::string(b)+nm[std::clamp(w2,0,2)]+": "+line+"\n")); }
 static void ChatPost(const std::string& text){ if(g_hwnd) PostMessageW(g_hwnd,WM_APP_CHAT,0,(LPARAM)new std::string(text)); }
 static COLORREF SpeakerCol(int s){ return s==0?RGB(94,208,255):s==1?RGB(255,196,87):s==2?RGB(196,150,255):RGB(150,160,180); }   // Poneglyph, Sogeking, Both, You
@@ -3064,7 +3064,7 @@ static void OnCommand(int id){
     if(IsDropdownId(id)){ OpenDropdown(id); return; }
     if(const char* ev=AppEventName(id)){ SYSTEMTIME st; GetLocalTime(&st); char db[16]; std::snprintf(db,sizeof db,"%04d-%02d-%02d",(int)st.wYear,(int)st.wMonth,(int)st.wDay); BrainLearn(std::string("was this done in Poneglyph: the owner ")+ev+"?",std::string("Yes, the owner ")+ev+" (last on "+db+"). This records that the button was used, not that it succeeded."); }
     if(id==ID_GRP0||id==ID_GRP1){ g_navGroup=id-ID_GRP0; LayoutSidebar(); InvalidateRect(g_hwnd,nullptr,TRUE); return; }
-    if(id>=ID_SEC0&&id<ID_SEC0+kSecN){ g_navSec=id-ID_SEC0; LayoutSidebar(); TradeShowPanel(); if(g_trWnd) TrShowTab(g_navSec); return; }
+    if(id>=ID_SEC0&&id<ID_SEC0+kSecN){ g_navSec=id-ID_SEC0; LayoutSidebar(); TradeShowPanel(); TrShowSection(g_navSec); return; }
     if(id>=ID_NAV&&id<ID_NAV+PG_COUNT){ if(id-ID_NAV==PG_TRADING){ TradeShowPanel(); return; } ShowPage(id-ID_NAV); return; } if(id>=ID_PROFILE&&id<ID_PROFILE+3){ SwitchProfile(id-ID_PROFILE); return; }
     switch(id){
     case ID_QUICKPLAY: { DWORD pid=LaunchGame(); if(pid) WatchStart(pid); } break;
@@ -4662,6 +4662,7 @@ static int g_trMajPct=65, g_trPerTf=1;   // majority rule: agreement needed in %
 static int g_trGoldPct=60;   // gold strict mode: needed indicator agreement in %, 0 = off
 static TrCfg TrCfgFor(const std::string& sym);
 static TrCfg g_tc; static TrGuard g_tg; static TrState g_ts; static HWND g_trWnd=nullptr; static bool g_trConn=false, g_trSeenInit=false, g_trRealOk=false, g_trFixedOn=false, g_trHaltSeen=false;
+static void TrShowSection(int t){ if(g_trWnd) TrShowTab(t); }
 static double g_trFixedPick=0.01; static long long g_trCmdLast=0; static std::set<long long> g_trSeen; static std::string g_trWhy="not started yet", g_trAckRaw; static std::vector<std::string> g_trLog, g_trCmds; static int g_trClosedN=0;
 static HWND g_trAcctLine=nullptr; static HWND g_trTabs[8]={}, g_trList=nullptr, g_trText[8]={}; struct TrCtl{ HWND h; int tab; bool full,tall; }; static std::vector<TrCtl> g_trCtl;   // every button with its tab and size
 static std::string g_trShown[8]; static std::map<int,std::string> g_trTfWhy; static std::map<std::string,long long> g_trTfLast; static std::string g_trListSig;

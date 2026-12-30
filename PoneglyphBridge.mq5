@@ -4,7 +4,7 @@
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "1.95"
+#property version   "1.96"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -388,7 +388,7 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
-   s += "EAVER=1.95\n";
+   s += "EAVER=1.96\n";
    string syms = "";
    int ns = SymbolsTotal(true);
    for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
@@ -851,7 +851,7 @@ int OnInit()
    g_token = (double)MathRand() * 32768.0 + (double)MathRand() + 1.0;
    GlobalVariableSet("PGB_OWNER", g_token);
    EventSetMillisecondTimer(200);
-   Print("PoneglyphBridge 1.95 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+   Print("PoneglyphBridge 1.96 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 
@@ -927,14 +927,14 @@ void StyleCharts()
    }
 }
 
-// Higher-timeframe candles (30m to 1 week) for the support / resistance guard, written to htf.txt every 20 seconds.
+// Higher-timeframe candles (15m to 1 week) for the support / resistance guard, written to htf.txt every 20 seconds.
 string HtfLines(const string sym)
 {
-   ENUM_TIMEFRAMES tfs[7] = { PERIOD_M30, PERIOD_H1, PERIOD_H2, PERIOD_H3, PERIOD_H4, PERIOD_D1, PERIOD_W1 };
-   int keys[7] = { 30, 60, 120, 180, 240, 1440, 9999 };
+   ENUM_TIMEFRAMES tfs[8] = { PERIOD_M15, PERIOD_M30, PERIOD_H1, PERIOD_H2, PERIOD_H3, PERIOD_H4, PERIOD_D1, PERIOD_W1 };
+   int keys[8] = { 15, 30, 60, 120, 180, 240, 1440, 9999 };
    int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
    string s = "";
-   for(int k = 0; k < 7; k++)
+   for(int k = 0; k < 8; k++)
    {
       MqlRates r[];
       ArraySetAsSeries(r, false);

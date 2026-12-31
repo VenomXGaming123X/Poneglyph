@@ -97,7 +97,7 @@ static const int kFontCount=6; static const wchar_t* kFontNames[kFontCount]={L"I
 static const wchar_t* kSizeNames[4]={L"Small",L"Medium",L"Large",L"Extra large"}; static const int kSizeTenths[4]={90,100,110,130};
 static int g_fontIdx=0,g_sizeIdx=1,g_hover=0,g_capHover=0,g_homeScroll=0; static bool g_bold=false,g_welcome=true,g_helpOpen=false; static RECT g_helpRect{}; static int g_renderMode=0; static std::string g_exitText; static bool g_trayOpt=false,g_explainOpt=true; static bool g_running=false, g_fpsOverlay=false; static int g_playHz=0; static bool g_hzChanged=false; static std::vector<int> g_hzList; static HWND g_loungeEdit=nullptr,g_loungeSend=nullptr; static int g_loungeWho=0; static bool g_loungeLearn=false;
 enum { B_SOG_TAB0=900,B_SOG_TAB1,B_SOG_TAB2,B_SOG_TAB3,B_SOG_FOLDER,B_SOG_FOLDERSTOP,B_SOG_SCANMOD,B_SOG_TEST,B_SOG_UNTEST,B_SOG_OPENMODS,B_SOG_IDEAS,B_SOG_WEBRES,B_SOG_STUDY,B_SOG_ANALYZE,B_SOG_WS,B_SOG_ATTACH,B_SOG_MEM,B_SOG_SYNC };   // Sogeking panel: 4 tabs and their buttons
-enum { TRP_TAB0=6000, TRP_TF0=6070, TRP_NBLOCK=6046,TRP_NBIAS,TRP_NWEB,TRP_NREFRESH, TRP_START=6010,TRP_PAUSE,TRP_CLOSEBOT,TRP_CLOSEALL,TRP_CLOSEBOT2,TRP_CLOSESEL,TRP_REFRESH,TRP_OPENJ,TRP_INSTALL,TRP_OPENMT5,TRP_CHECK,TRP_IICHI,TRP_IOB,TRP_IFVG,TRP_ISWEEP, TRP_LIST=6050, TRP_TEXT0=6060, TRP_OPT0=6100, TRP_GATENOW=6990, TRP_OVSHOW=6200,TRP_OVSTATE,TRP_OVOPAC,TRP_OVPIN, HUD_TABSEL=6300, TRP_IND0=6400, TRP_SCANI=6500,TRP_SCANS,TRP_AUTOMAN,TRP_ACCT,TRP_WLIST,TRP_AUTOSETUP,TRP_FOCUS,TRP_MINIMAIN,TRP_RESUME,TRP_SCANM,TRP_SCANC,TRP_TRAIN,TRP_AUTOTRAIN,TRP_HOLD,TRP_QUAL,TRP_CLOSEPROF,TRP_BALLINE,TRP_TRAIL,TRP_GOLD,TRP_DIAG,TRP_SURGE,TRP_BOARD,TRP_JVIEW,TRP_STUDY,TRP_SENDBRAIN,TRP_LUX,TRP_MATH,TRP_RUN };   // Trading panel ids
+enum { TRP_TAB0=6000, TRP_TF0=6070, TRP_NBLOCK=6046,TRP_NBIAS,TRP_NWEB,TRP_NREFRESH, TRP_START=6010,TRP_PAUSE,TRP_CLOSEBOT,TRP_CLOSEALL,TRP_CLOSEBOT2,TRP_CLOSESEL,TRP_REFRESH,TRP_OPENJ,TRP_INSTALL,TRP_OPENMT5,TRP_CHECK,TRP_IICHI,TRP_IOB,TRP_IFVG,TRP_ISWEEP, TRP_LIST=6050, TRP_TEXT0=6060, TRP_OPT0=6100, TRP_GATENOW=6990, TRP_OVSHOW=6200,TRP_OVSTATE,TRP_OVOPAC,TRP_OVPIN, HUD_TABSEL=6300, TRP_IND0=6700, TRP_SCANI=6500,TRP_SCANS,TRP_AUTOMAN,TRP_ACCT,TRP_WLIST,TRP_AUTOSETUP,TRP_FOCUS,TRP_MINIMAIN,TRP_RESUME,TRP_SCANM,TRP_SCANC,TRP_TRAIN,TRP_AUTOTRAIN,TRP_HOLD,TRP_QUAL,TRP_CLOSEPROF,TRP_BALLINE,TRP_TRAIL,TRP_GOLD,TRP_DIAG,TRP_SURGE,TRP_BOARD,TRP_JVIEW,TRP_STUDY,TRP_SENDBRAIN,TRP_LUX,TRP_MATH,TRP_RUN };   // Trading panel ids
 static int g_trTab=0;
 static int g_sogTab=0, g_inputPref=0, g_inputArea=0, g_inputBottom=0; static RECT g_inputSplit{}; static bool g_inputDrag=false;   // Sogeking tab; Lounge input box: preferred height, area height, drag state
 static int g_autoSync=1; static bool g_recPendingUp=false, g_recDone=false; static ULONGLONG g_recStartTick=0; static std::string g_lastLocalAns;   // crash recovery + automatic GitHub backup (0 off, 1 on, 2 on and announced)
@@ -3161,6 +3161,10 @@ static void InfoFor(int id,std::wstring& title,std::wstring& body){
       L"Ask Poneglyph or Sogeking for exact, verified facts. Idle until you use it.",
       L"Opens the Trading panel: a side window for your MetaTrader 5 account. The bot follows fixed price rules, you set the limits, and you can close every trade at any time. It only watches until you press Start."};
     if(id==ID_QUICKPLAY){ title=L"Play"; body=L"Starts your game right now, using the Game Options you saved. You can press it from any page."; return; }
+    { static const wchar_t* tn[8]={L"Dashboard",L"Trades",L"Timeframes",L"Strategy",L"Risk",L"News",L"Journal",L"Setup"};
+      static const wchar_t* tt[8]={L"Start or pause the bot, see the connection and the last decision, and close trades.",L"Every open trade with entry price, stop, profit, pips and holding time.",L"Which candle sizes the bot looks at.",L"Which indicators vote, how many must agree, stop and target.",L"Lot size, limits, Bias condition, S&R gatekeeper and Consensus override.",L"Economic news and market headlines the bot watches.",L"Closed trades and how each indicator did.",L"Installs and checks the MetaTrader 5 bridge."};
+      const bool sec=id>=ID_SEC0&&id<ID_SEC0+8, grp=id==ID_GRP0||id==ID_GRP1;
+      if(sec||(!grp&&g_navGroup==1&&!(id>=ID_NAV&&id<ID_NAV+PG_COUNT)&&id!=ID_QUICKPLAY)){ const int k=sec?id-ID_SEC0:g_navSec; title=sec?std::wstring(tn[k]):std::wstring(L"You are here: ")+tn[k]; body=tt[k]; return; } }
     bool navHover=(id>=ID_NAV&&id<ID_NAV+PG_COUNT); int idx=navHover?id-ID_NAV:g_page; title=navHover?std::wstring(names[idx]):std::wstring(L"You are here: ")+names[idx]; body=text[idx];
 }
 static void DrawInfoBox(HDC dc,const RECT& rc){
@@ -3544,6 +3548,1008 @@ static int IxIchi(const IxB& b,double){ return TrIchi(b); }
 static int IxOb(const IxB& b,double a){ return TrOb(b,a); }
 static int IxFvg(const IxB& b,double a){ return TrFvg(b,a); }
 static int IxSweep(const IxB& b,double){ return TrSweep(b); }
+// batch P
+static int BxHott(const IxB& b){
+    int n=(int)b.size(); if(n<15) return 0; const double pct=0.6, al=2.0/3.0;
+    std::vector<double> l1(n),l2(n); // HOTT, LOTT
+    for(int side=0;side<2;side++){
+        std::vector<double>& out=side?l2:l1; std::vector<double> src(n),up(n,0),dn(n,0);
+        for(int i=0;i<n;i++){ src[i]=side?NxLo(b,i,10):NxHi(b,i,10); if(i){ double d=src[i]-src[i-1]; up[i]=d>0?d:0; dn[i]=d<0?-d:0; } }
+        double ma=src[0],ls=0,ss=0,su=0,sd=0; int dir=1;
+        for(int i=0;i<n;i++){ su+=up[i]; sd+=dn[i]; if(i>=9){ su-=up[i-9]; sd-=dn[i-9]; }
+            double cmo=0; if(i>=8 && su+sd>1e-12*std::fabs(src[i])) cmo=std::fabs((su-sd)/(su+sd));
+            ma=al*cmo*src[i]+(1-al*cmo)*ma;
+            double f=ma*pct*0.01, L=ma-f, S=ma+f, lp=i?ls:L, sp=i?ss:S;
+            if(ma>lp) L=std::max(L,lp);
+            if(ma<sp) S=std::min(S,sp);
+            if(dir==-1&&ma>sp) dir=1; else if(dir==1&&ma<lp) dir=-1;
+            ls=L; ss=S; double mt=dir==1?L:S; out[i]=ma>mt?mt*(200+pct)/200:mt*(200-pct)/200; } }
+    int st=0; for(int i=11;i<n;i++){ if(b[i].c>l1[i-2]) st=1; else if(b[i].c<l2[i-2]) st=-1; }
+    return st; }
+static int BxDema(const IxB& b){
+    if((int)b.size()<50) return 0; auto c=IxClose(b); double f=IxEmaS(c,50).back(), s=IxEmaS(c,200).back();
+    if(std::fabs(f-s)<=1e-12*std::fabs(s)) return 0; return f>s?1:-1; }
+static int BxHhll(const IxB& b){
+    int n=(int)b.size(); if(n<20) return 0; const int L=5;
+    int prevHl=0; double pzA=NAN,pzB=NAN,pzC=NAN; // previous raw hl, previous non-na zz seen at each valuewhen site
+    std::vector<std::pair<int,double>> ev; double res=NAN,sup=NAN; int trend=0;
+    for(int i=0;i<n;i++){
+        int p=i-L; bool ph=p>=L&&IxPivH(b,p,L,L), pl=p>=L&&IxPivL(b,p,L,L);
+        int raw=ph?1:(pl?-1:0), hl=raw; double zz=ph?b[p].h:(pl?b[p].l:NAN);
+        if(raw){
+            double z0=zz;
+            if(pl&&raw==-1&&prevHl==-1&&b[p].l>pzA) zz=NAN;
+            double z1=zz;
+            if(ph&&raw==1&&prevHl==1&&b[p].h<pzB) zz=NAN;
+            double z2=zz;
+            if(hl==-1&&prevHl==1&&zz>pzC) hl=0;
+            if(hl==1&&prevHl==-1&&zz<pzC) hl=0;
+            if(!hl) zz=NAN;
+            pzA=z0; if(!std::isnan(z1)) pzB=z1; if(!std::isnan(z2)) pzC=z2; prevHl=raw; }
+        bool hh=false,ll=false,hlo=false,lh=false;
+        if(hl&&!std::isnan(zz)){
+            double loc[4]={0,0,0,0}; int k=0;
+            for(int j=(int)ev.size()-1;j>=0&&k<4;j--){ int want=(k&1)?hl:-hl; if(ev[j].first==want) loc[k++]=ev[j].second; }
+            double a=zz,bb=loc[0],c=loc[1],d=loc[2],e=loc[3];
+            hh=a>bb&&a>c&&c>bb&&c>d; ll=a<bb&&a<c&&c<bb&&c<d;
+            hlo=(a>=c&&(bb>c&&bb>d&&d>c&&d>e))||(a<bb&&a>c&&bb<d);
+            lh=(a<=c&&(bb<c&&bb<d&&d<c&&d<e))||(a>bb&&a<c&&bb>d);
+            ev.push_back({hl,zz}); }
+        if(lh) res=zz;
+        if(hlo) sup=zz;
+        if(b[i].c>res) trend=1; else if(b[i].c<sup) trend=-1;
+        if((trend==1&&hh)||(trend==-1&&lh)) res=zz;
+        if((trend==1&&hlo)||(trend==-1&&ll)) sup=zz; }
+    return trend; }
+static int BxZigzag(const IxB& b){
+    int n=(int)b.size(); if(n<100) return 0; int st=0;
+    for(int i=99;i<n;i++){ if(b[i].h>=NxHi(b,i,100)) st=1; if(b[i].l<=NxLo(b,i,100)) st=-1; }
+    return st; }
+static int IxFibEntryBands(const IxB& b,double atr){
+    (void)atr; int n=(int)b.size(); if(n<45) return 0;
+    std::vector<double> s(n); for(int i=0;i<n;i++) s[i]=(b[i].h+b[i].l+b[i].c)/3;
+    auto e=IxEmaS(IxEmaS(s,21),21); double a=e[n-1],m=e[n-2],z=e[n-3], eps=1e-12*std::fabs(a);
+    if(a-m>eps && m-z<=eps) return 1;
+    if(m-a>eps && z-m<=eps) return -1;
+    return 0; }
+static int IxBreakoutFollower(const IxB& b,double atr){
+    (void)atr; int n=(int)b.size(); if(n<52) return 0;
+    double buyL=NAN,stopL=NAN,sum=0; bool inPos=false,pBuy=false,pSell=false; int out=0;
+    for(int i=0;i<n;i++){
+        sum+=b[i].c; if(i>=50) sum-=b[i-50].c;
+        int p=i-3; if(p>=3){ if(IxPivH(b,p,3,3)) buyL=b[p].h; if(IxPivL(b,p,3,3)) stopL=b[p].l; }
+        bool buy=i>=49&&b[i].h>buyL&&buyL>sum/50, sell=b[i].l<stopL;
+        if(pBuy) inPos=true; else if(pSell) inPos=false;
+        out=(buy&&!inPos)?1:((sell&&inPos)?-1:0);
+        pBuy=buy; pSell=sell; }
+    return out; }
+struct PBkLn{ int x1; double y1,slope; int det; bool on; };
+static int IxBreakoutLines(const IxB& b,double atr){
+    (void)atr; int n=(int)b.size(); if(n<60) return 0; const int L=20;
+    std::vector<PBkLn> ln[2]; double pp[2]={NAN,NAN}; int pb[2]={0,0}; bool brk[2]={false,false};
+    for(int i=0;i<n;i++){
+        for(int s=0;s<2;s++){
+            int p=i-L; brk[s]=false;
+            if(p>=L&&(s?IxPivL(b,p,L,L):IxPivH(b,p,L,L))){ double v=s?b[p].l:b[p].h;
+                if(!std::isnan(pp[s])) ln[s].push_back({pb[s],pp[s],p!=pb[s]?(v-pp[s])/(p-pb[s]):0.0,i,true});
+                pp[s]=v; pb[s]=p; }
+            for(auto& l:ln[s]) if(l.on){ double y=l.y1+l.slope*(i-l.x1); bool c=s?b[i].c<y:b[i].c>y;
+                if(c||i-l.det>=500){ l.on=false; if(c) brk[s]=true; } }
+            while(ln[s].size()>5) ln[s].erase(ln[s].begin()); } }
+    return (int)brk[0]-(int)brk[1]; }
+static int IxPrevDayHL(const IxB& b,double atr){
+    (void)atr; int n=(int)b.size(); if(n<3) return 0;
+    long long day=b[0].t/86400; int changes=0; double h=b[0].h,l=b[0].l,ph=0,pl=0;
+    for(int i=1;i<n;i++){ long long d=b[i].t/86400;
+        if(d!=day){ day=d; changes++; ph=h; pl=l; h=b[i].h; l=b[i].l; } else { h=std::max(h,b[i].h); l=std::min(l,b[i].l); } }
+    if(changes<2) return 0;
+    return b[n-1].c>ph?1:(b[n-1].c<pl?-1:0); }
+// Mamona candles: up arrows minus down arrows on the newest candle. In Pine v1/v2 "0.3>x>=0.1" evaluates as x<0.3, kept that way.
+static int IxMamonaCandles(const IxB& b,double atr){
+    (void)atr; int n=(int)b.size(); if(n<4) return 0;
+    double o[4],h[4],l[4],c[4],r[4],bd[4],us[4],ls[4];
+    for(int k=0;k<4;k++){ const TrBar& x=b[n-1-k]; o[k]=x.o; h[k]=x.h; l[k]=x.l; c[k]=x.c; bd[k]=std::fabs(x.c-x.o); r[k]=x.h>x.l?bd[k]/(x.h-x.l):NAN; us[k]=x.h-std::max(x.c,x.o); ls[k]=std::min(x.c,x.o)-x.l; }
+    auto W=[&](int k){return c[k]>o[k];}; auto K=[&](int k){return c[k]<o[k];};
+    auto big=[&](int k){return r[k]>=0.7;}; auto sm=[&](int k){return r[k]<0.3;}; auto dj=[&](int k){return r[k]<0.1;}; auto md=[&](int k){return r[k]<0.7;};
+    auto long2=[&](int k){return us[k]>3*bd[k]&&ls[k]>3*bd[k];};
+    double m1=(o[1]+c[1])/2,m3=(o[3]+c[3])/2; int up=0,dn=0;
+    dn+=W(1)&&big(1)&&K(0)&&big(0)&&o[0]>=c[1]&&c[0]>o[1]&&c[0]<m1;                                  // dark cloud
+    dn+=W(1)&&big(1)&&dj(0)&&c[1]<c[0]&&c[1]<o[0]&&long2(0);                                         // doji star
+    up+=dj(0)&&ls[0]>3*bd[0]&&us[0]<bd[0];                                                           // dragonfly
+    bool es=W(2)&&big(2)&&K(0)&&big(0)&&c[2]<c[1]&&c[2]<o[1]&&c[1]>o[0]&&o[1]>o[0]&&c[0]<c[2];
+    dn+=es&&sm(1); dn+=es&&dj(1)&&long2(1);                                                          // evening (doji) star
+    dn+=dj(0)&&us[0]>3*bd[0]&&ls[0]<=bd[0];                                                          // gravestone
+    dn+=(K(0)||W(0))&&sm(0)&&ls[0]>=2*bd[0]&&us[0]>0.25*bd[0];                                       // hanging man
+    bool ms=K(2)&&big(2)&&W(0)&&big(0)&&c[2]>c[1]&&c[2]>o[1]&&c[1]<o[0]&&o[1]<o[0]&&c[0]>c[2];
+    up+=ms&&sm(1); up+=ms&&dj(1)&&long2(1);                                                          // morning (doji) star
+    up+=K(1)&&big(1)&&W(0)&&big(0)&&o[0]<=c[1]&&c[0]<o[1]&&c[0]<m1;                                  // piercing
+    up+=K(1)&&big(1)&&sm(0)&&c[1]>c[0]&&c[1]>o[0];                                                   // raindrop
+    up+=K(1)&&big(1)&&dj(0)&&c[1]>c[0]&&c[1]>o[0]&&long2(0);                                         // raindrop doji
+    up+=(K(0)||W(0))&&sm(0)&&us[0]>=2*bd[0]&&ls[0]<=0.25*bd[0];                                      // inverted hammer
+    dn+=W(1)&&big(1)&&sm(0)&&c[1]<c[0]&&c[1]<o[0];                                                   // star
+    dn+=W(1)&&big(1)&&K(0)&&big(0)&&o[0]>=c[1]&&c[0]<c[1]&&c[0]>=m1;                                 // bearish thrusting
+    up+=K(1)&&big(1)&&W(0)&&big(0)&&o[0]<=c[1]&&c[0]>c[1]&&c[0]<=m1;                                 // bullish thrusting
+    up+=K(1)&&big(1)&&K(0)&&sm(0)&&std::fabs(l[0]/l[1]-1)<0.05&&bd[0]<2*ls[0];                       // tweezer bottom
+    dn+=W(1)&&big(1)&&W(0)&&sm(0)&&std::fabs(h[0]/h[1]-1)<0.05&&bd[1]<2*us[1];                       // tweezer top
+    up+=K(3)&&big(3)&&W(2)&&sm(2)&&W(1)&&sm(1)&&W(0)&&big(0)&&c[2]>c[1]&&c[1]>c[3]&&o[2]<c[3]&&o[1]<c[3]&&c[0]>m3;  // tower bottom
+    dn+=W(3)&&big(3)&&K(2)&&sm(2)&&K(1)&&sm(1)&&K(0)&&big(0)&&c[2]<c[1]&&c[1]<c[3]&&o[2]>c[3]&&o[1]>c[3]&&c[0]<m3;  // tower top
+    up+=K(1)&&md(1)&&W(0)&&md(0)&&c[0]<=c[1]&&c[0]>l[1];                                             // bullish in neck
+    dn+=W(1)&&md(1)&&K(0)&&md(0)&&c[0]>=c[1]&&c[0]<h[1];                                             // bearish in neck
+    up+=W(1)&&md(1)&&K(0)&&md(0)&&o[0]<=o[1]&&o[0]>l[1];                                             // bullish separating
+    dn+=K(1)&&md(1)&&W(0)&&md(0)&&o[0]>=o[1]&&o[0]<h[1];                                             // bearish separating
+    up+=K(1)&&big(1)&&sm(0)&&h[0]<o[1]&&l[0]>c[1];                                                   // bullish harami
+    dn+=W(1)&&big(1)&&sm(0)&&h[0]<c[1]&&l[0]>o[1];                                                   // bearish harami
+    up+=K(1)&&sm(1)&&W(0)&&big(0)&&h[1]<c[0]&&l[1]>o[0];                                             // bullish engulfing
+    dn+=W(1)&&sm(1)&&K(0)&&big(0)&&h[1]<o[0]&&l[1]>c[0];                                             // bearish engulfing
+    up+=dj(1)&&W(0)&&big(0)&&h[1]<c[0]&&l[1]>o[0]&&us[1]>3*bd[1]&&ls[1]<=bd[1];                      // doji bull engulfing
+    dn+=dj(1)&&K(0)&&big(0)&&h[1]<o[0]&&l[1]>c[0]&&us[1]>3*bd[1]&&ls[1]<=bd[1];                      // doji bear engulfing
+    return up>dn?1:(dn>up?-1:0); }
+// DGT patterns applied to b's own candles; default trend rule "No detection" (both trends true)
+static int IxDgtCandles(const IxB& b,double atr){
+    (void)atr; int n=(int)b.size(); if(n<15) return 0;
+    double av=0,av1=0,av2=0; for(int i=0;i<n;i++){ double x=std::fabs(b[i].c-b[i].o); av2=av1; av1=av; av=i?x*(2.0/15)+av*(13.0/15):x; }
+    struct K{ double o,h,l,c,hi,lo,bd,us,ds,rg,mid; bool lng,sml,wh,bk,doji,dojiS; } k[3];
+    double avs[3]={av,av1,av2};
+    for(int j=0;j<3;j++){ const TrBar& x=b[n-1-j]; K& q=k[j]; q.o=x.o; q.h=x.h; q.l=x.l; q.c=x.c; q.hi=std::max(x.o,x.c); q.lo=std::min(x.o,x.c); q.bd=q.hi-q.lo; q.us=x.h-q.hi; q.ds=q.lo-x.l; q.rg=x.h-x.l; q.mid=q.bd/2+q.lo;
+        q.lng=q.bd>avs[j]; q.sml=q.bd<avs[j]; q.wh=x.o<x.c; q.bk=x.o>x.c; q.doji=q.rg>0&&q.bd<=q.rg*0.05;
+        bool eq=q.us==q.ds||(q.ds>0&&q.us>0&&std::fabs(q.us-q.ds)/q.ds*100<100&&std::fabs(q.ds-q.us)/q.us*100<100); q.dojiS=q.doji&&eq; }
+    const K &a=k[0],&p=k[1],&z=k[2]; int up=0,dn=0;
+    bool hUp=a.us>0.05*a.bd, hDn=a.ds>0.05*a.bd, tw=!a.doji||(hUp&&hDn);
+    dn+=p.bk&&p.lng&&a.wh&&a.o<p.c&&a.sml&&a.rg!=0&&std::fabs(a.c-p.l)<=av*0.05;                     // on neck
+    up+=a.rg!=0&&p.rg!=0&&a.l>p.h;                                                                    // rising window
+    dn+=a.rg!=0&&p.rg!=0&&a.h<p.l;                                                                    // falling window
+    dn+=tw&&std::fabs(a.h-p.h)<=av*0.05&&p.wh&&a.bk&&p.lng;                                           // tweezer top
+    up+=tw&&std::fabs(a.l-p.l)<=av*0.05&&p.bk&&a.wh&&p.lng;                                           // tweezer bottom
+    dn+=p.wh&&p.lng&&a.bk&&a.o>=p.h&&a.c<p.mid&&a.c>p.o;                                              // dark cloud
+    dn+=z.lng&&p.sml&&z.bk&&p.hi<z.lo&&p.bk&&a.wh&&a.hi<=z.lo&&a.hi>=p.hi;                            // downside tasuki
+    up+=z.lng&&p.sml&&z.wh&&p.lo>z.hi&&p.wh&&a.bk&&a.lo>=z.hi&&a.lo<=p.lo;                            // upside tasuki
+    bool eStar=z.wh&&p.lo>z.hi&&a.bk&&a.lo<=z.mid&&a.lo>z.lo&&p.lo>a.hi;
+    bool mStar=z.bk&&p.hi<z.lo&&a.wh&&a.hi>=z.mid&&a.hi<z.hi&&p.hi<a.lo;
+    dn+=z.lng&&p.doji&&a.lng&&eStar; up+=z.lng&&p.doji&&a.lng&&mStar;                                  // doji stars (3)
+    up+=z.lng&&p.sml&&a.lng&&mStar; dn+=z.lng&&p.sml&&a.lng&&eStar;                                    // morning/evening star
+    dn+=p.wh&&p.lng&&a.doji&&a.lo>p.hi; up+=p.bk&&p.lng&&a.doji&&a.hi<p.lo;                           // doji star (2)
+    up+=p.bk&&p.lng&&a.wh&&a.o<=p.l&&a.c>p.mid&&a.c<p.o;                                              // piercing
+    bool ham=a.sml&&a.bd>0&&a.lo>(a.h+a.l)/2&&a.ds>=2*a.bd&&!hUp, sho=a.sml&&a.bd>0&&a.hi<(a.h+a.l)/2&&a.us>=2*a.bd&&!hDn;
+    up+=ham; dn+=ham; dn+=sho; up+=sho;                                                                // hammer+hanging man, shooting star+inverted hammer
+    bool maru=a.lng&&a.us<=0.05*a.bd&&a.ds<=0.05*a.bd, maru1=p.lng&&p.us<=0.05*p.bd&&p.ds<=0.05*p.bd;
+    up+=a.wh&&maru; dn+=a.bk&&maru;
+    dn+=a.doji&&a.ds<=a.bd; up+=a.doji&&a.us<=a.bd;                                                    // gravestone, dragonfly
+    bool inside=a.h<=p.hi&&a.l>=p.lo;
+    up+=p.lng&&p.bk&&a.doji&&inside; dn+=p.lng&&p.wh&&a.doji&&inside;                                  // harami cross
+    up+=p.lng&&p.bk&&a.wh&&a.sml&&inside; dn+=p.lng&&p.wh&&a.bk&&a.sml&&inside;                       // harami
+    up+=a.ds>a.rg*0.75; dn+=a.us>a.rg*0.75;                                                            // long shadows
+    bool lng3=a.lng&&p.lng&&z.lng;
+    up+=lng3&&a.wh&&p.wh&&z.wh&&a.c>p.c&&p.c>z.c&&a.o<p.c&&a.o>p.o&&p.o<z.c&&p.o>z.o&&a.rg*0.05>a.us&&p.rg*0.05>p.us&&z.rg*0.05>z.us;
+    dn+=lng3&&a.bk&&p.bk&&z.bk&&a.c<p.c&&p.c<z.c&&a.o>p.c&&a.o<p.o&&p.o>z.c&&p.o<z.o&&a.rg*0.05>a.ds&&p.rg*0.05>p.ds&&z.rg*0.05>z.ds;
+    up+=a.wh&&a.lng&&p.bk&&p.sml&&a.c>=p.o&&a.o<=p.c&&(a.c>p.o||a.o<p.c);                             // engulfing
+    dn+=a.bk&&a.lng&&p.wh&&p.sml&&a.c<=p.o&&a.o>=p.c&&(a.c<p.o||a.o>p.c);
+    up+=z.bk&&p.doji&&z.l>p.h&&a.wh&&p.h<a.l;                                                          // abandoned baby
+    dn+=z.wh&&p.doji&&z.h<p.l&&a.bk&&p.l>a.h;
+    bool tri=z.dojiS&&p.dojiS&&a.dojiS;
+    up+=tri&&z.lo>p.hi&&p.hi<a.lo; dn+=tri&&z.hi<p.lo&&p.lo>a.hi;                                     // tri-star
+    up+=maru1&&p.bk&&maru&&a.wh&&p.h<a.l; dn+=maru1&&p.wh&&maru&&a.bk&&p.l>a.h;                       // kicking
+    return up>dn?1:(dn>up?-1:0); }
+struct PTbSw{ double p; int aoi; bool permit; };
+static int IxTrueBreakout(const IxB& b,double atr){
+    (void)atr; int n=(int)b.size(); const int L=50, Z=1<<29; if(n<2*L+3) return 0;
+    std::vector<PTbSw> sw[2]; bool perm[2]={true,true}, cor[2]={true,true}; double hiF[2]={0,0},loF[2]={0,0}; int bar[2]={-1000,-1000}; int out=0;
+    for(int i=0;i<n;i++){
+        bool al[2]={false,false}, sig[2]={false,false}; int prevBar[2]={bar[0],bar[1]};
+        for(int s=0;s<2;s++){ // s=0 swing highs (bearish), s=1 swing lows (bullish)
+            int p=i-L; if(p>=L&&(s?IxPivL(b,p,L,L):IxPivH(b,p,L,L))) sw[s].push_back({s?b[p].l:b[p].h,Z,true});
+            if(sw[s].size()>1&&i>0) for(int k=(int)sw[s].size()-1;k>=0;k--){ PTbSw& w=sw[s][k]; if(!w.permit) continue;
+                const TrBar &x=b[i],&y=b[i-1];
+                if(i<=w.aoi+4){
+                    bool wick=s?(w.p>x.l&&w.p<x.c):(w.p<x.h&&w.p>x.c);
+                    bool sfp=s?(w.p<x.c&&w.p>y.c&&x.c>y.o&&x.h>y.h):(w.p>x.c&&w.p<y.c&&x.c<y.o&&x.l<y.l);
+                    if(wick&&w.aoi==Z) w.permit=false; else if(sfp){ w.permit=false; al[s]=true; } }
+                if((s?w.p>x.c:w.p<x.c)&&w.aoi==Z) w.aoi=i; } }
+        for(int s=0;s<2;s++){
+            if(al[s]&&perm[s]){ perm[s]=false; hiF[s]=b[i].h; loF[s]=b[i].l; bar[s]=i;
+                for(int j=std::max(0,i-4);j<i;j++){ if(s) loF[s]=std::min(loF[s],b[j].l); else hiF[s]=std::max(hiF[s],b[j].h); } }
+            if(i-bar[s]<5&&cor[s]&&(s?b[i].l>loF[s]:b[i].h<hiF[s])){
+                if(s){ hiF[s]=std::max(hiF[s],b[i].h); double y=hiF[s]+(loF[s]-hiF[s])*0.618; if(b[i].l<y&&b[i].l>loF[s]){ cor[s]=false; sig[s]=true; } }
+                else { loF[s]=std::min(loF[s],b[i].l); double y=loF[s]+(hiF[s]-loF[s])*0.618; if(b[i].h>y&&b[i].h<hiF[s]){ cor[s]=false; sig[s]=true; } } }
+            else cor[s]=false;
+            if(prevBar[s]!=bar[s]) cor[s]=true;
+            if(!al[s]) perm[s]=true; }
+        out=(int)sig[1]-(int)sig[0]; }
+    return out; }
+// Trendoscope ACP: zigzag(8, depth 55), 5 pivots, error 20%, flat 20%, bar ratio 0.382, no overlap
+struct PAcPv{ int i; double p; int d; };
+static int PAcFind(const std::vector<PAcPv>& z){
+    int m=(int)z.size(); PAcPv q[5]; for(int k=0;k<5;k++) q[k]=z[m-5+k];
+    auto at=[](const PAcPv& a,const PAcPv& c,int x){ return a.p+(c.p-a.p)*(x-a.i)/(double)(c.i-a.i); };
+    if(q[0].i>=q[2].i||q[2].i>=q[4].i||q[1].i>=q[3].i) return 0;
+    double ratio=(q[4].i-q[2].i)/(double)(q[2].i-q[0].i); if(ratio<0.382||ratio>1/0.382) return 0;
+    // three-point side: best of the three lines, the third point within 20% of the pattern height there
+    int pr[3][3]={{0,4,2},{0,2,4},{2,4,0}}; double best=1e18; int bk=-1;
+    for(int k=0;k<3;k++){ const PAcPv &a=q[pr[k][0]],&c=q[pr[k][1]],&t=q[pr[k][2]]; double h=std::fabs(at(a,c,t.i)-at(q[1],q[3],t.i)); if(h<=0) continue;
+        double e=std::fabs(t.p-at(a,c,t.i))/h; if(e<best){best=e;bk=k;} }
+    if(bk<0||best>0.2) return 0;
+    const PAcPv &a=q[pr[bk][0]],&c=q[pr[bk][1]]; int x1=q[0].i,x2=q[4].i; bool topFirst=q[0].d>0;
+    double s1=at(a,c,x1),s2=at(a,c,x2),o1=at(q[1],q[3],x1),o2=at(q[1],q[3],x2);
+    double t1=topFirst?s1:o1,t2=topFirst?s2:o2,b1=topFirst?o1:s1,b2=topFirst?o2:s2;
+    double w1=t1-b1,w2=t2-b2; if(w1<=0||w2<=0) return 0;
+    double mn=std::min(b1,b2),mx=std::max(t1,t2);
+    double ua=(std::max(t1,t2)-mn)/std::max(1e-300,std::min(t1,t2)-mn), la=(mx-std::min(b1,b2))/std::max(1e-300,mx-std::max(b1,b2));
+    int ud=ua>1.2?(t2>t1?1:-1):0, ld=la>1.2?(b2>b1?1:-1):0;
+    bool par=std::min(w1,w2)/std::max(w1,w2)>=0.8;
+    int bounce=q[4].d>0?-1:1;
+    if(par) return (ud>0&&ld>0)?1:((ud<0&&ld<0)?-1:((ud==0&&ld==0)?bounce:0));
+    if(ud>0&&ld>0) return -1;            // rising wedge
+    if(ud<0&&ld<0) return 1;             // falling wedge
+    if(ud==0&&ld!=0) return ld>0?1:-1;   // ascending / descending triangle
+    if(ld==0&&ud!=0) return ud>0?1:-1;
+    if(ud!=0&&ld!=0) return bounce;      // converging / diverging triangle
+    return 0; }
+static int IxAcpPatterns(const IxB& b,double atr){
+    (void)atr; int n=(int)b.size(); if(n<30) return 0; std::vector<PAcPv> z; int lastEnd=-1,out=0;
+    for(int i=7;i<n;i++){
+        bool hi=b[i].h>=NxHi(b,i,8), lo=b[i].l<=NxLo(b,i,8), nw=false; out=0;
+        if(z.empty()){ if(hi){z.push_back({i,b[i].h,1});nw=true;} else if(lo){z.push_back({i,b[i].l,-1});nw=true;} }
+        else { int d=z.back().d;
+            if(d>0&&hi&&b[i].h>z.back().p){ z.back()={i,b[i].h,1}; nw=true; }
+            if(d<0&&lo&&b[i].l<z.back().p){ z.back()={i,b[i].l,-1}; nw=true; }
+            if((d>0?lo:hi)&&z.back().i<i){ z.push_back({i,d>0?b[i].l:b[i].h,-d}); nw=true; } }
+        if(z.size()>55) z.erase(z.begin());
+        if(!nw||z.size()<6) continue;
+        if(z[z.size()-5].i<lastEnd) continue;
+        int r=PAcFind(z); if(r){ lastEnd=z.back().i; out=r; } }
+    return out; }
+// MarkitTick pattern detector: pivots 10, breakout = high/low beyond the line by 1 ATR within the prior 20 bars
+struct PMtC{ const IxB& b; const std::vector<double>& atr; int i; };
+static double PMtPr(double x1,double y1,double x2,double y2,double x){ return x2==x1?y1:y1+(y2-y1)/(x2-x1)*(x-x1); }
+static bool PMtNear(double a,double c,double t){ return std::fabs(a-c)<=(a+c)/2*t; }
+static int PMtBrk(const PMtC& s,double x1,double y1,double x2,double y2,bool up){
+    for(int k=20;k>=1;k--){ int j=s.i-k; if(j<0) continue; double pr=PMtPr(x1,y1,x2,y2,j);
+        if(up?s.b[j].h>pr+s.atr[j]:s.b[j].l<pr-s.atr[j]) return j; }
+    return -1; }
+// valid when the breakout exists and the measured target differs from the entry (R:R filter passes with the 25% stop)
+static bool PMtOk(const PMtC& s,int j,double tp){ return j>=0&&std::fabs(tp-s.b[j].o)>1e-9*std::fabs(s.b[j].o); }
+static int PMtDetect(const PMtC& s,const std::vector<std::pair<int,double>>& H,const std::vector<std::pair<int,double>>& L,int& start){
+    int nh=(int)H.size(),nl=(int)L.size(), i=s.i; if(nh<1||nl<1) return 0;
+    auto hi=[&](int k){return H[nh-1-k].first;}; auto hp=[&](int k){return H[nh-1-k].second;};
+    auto li=[&](int k){return L[nl-1-k].first;}; auto lp=[&](int k){return L[nl-1-k].second;};
+    double cl=s.b[i].c, a=s.atr[i];
+    auto size=[&](double h){ return h>std::max(cl*0.005,a); };
+    int j;
+    // double
+    if(nh>=2&&hi(0)>li(0)&&li(0)>hi(1)&&PMtNear(hp(0),hp(1),0.03)){ double h=(hp(0)+hp(1))/2-lp(0);
+        if(size(h)){ j=PMtBrk(s,li(0),lp(0),i,lp(0),false); if(PMtOk(s,j,lp(0)-h)){ start=hi(1); return -1; } } }
+    if(nl>=2&&li(0)>hi(0)&&hi(0)>li(1)&&PMtNear(lp(0),lp(1),0.03)){ double h=hp(0)-(lp(0)+lp(1))/2;
+        if(size(h)){ j=PMtBrk(s,hi(0),hp(0),i,hp(0),true); if(PMtOk(s,j,hp(0)+h)){ start=li(1); return 1; } } }
+    // triple
+    if(nh>=3&&nl>=2&&hi(0)>li(0)&&li(0)>hi(1)&&hi(1)>li(1)&&li(1)>hi(2)&&PMtNear(hp(0),hp(1),0.03)&&PMtNear(hp(1),hp(2),0.03)){
+        double h=std::max({hp(0),hp(1),hp(2)})-std::min(lp(0),lp(1));
+        if(size(h)){ j=PMtBrk(s,li(1),lp(1),li(0),lp(0),false); if(j>=0&&PMtOk(s,j,PMtPr(li(1),lp(1),li(0),lp(0),j)-h)){ start=hi(2); return -1; } } }
+    if(nl>=3&&nh>=2&&li(0)>hi(0)&&hi(0)>li(1)&&li(1)>hi(1)&&hi(1)>li(2)&&PMtNear(lp(0),lp(1),0.03)&&PMtNear(lp(1),lp(2),0.03)){
+        double nk=std::max(hp(0),hp(1)), h=nk-std::min({lp(0),lp(1),lp(2)});
+        if(size(h)){ j=PMtBrk(s,hi(1),nk,hi(0),nk,true); if(PMtOk(s,j,nk+h)){ start=li(2); return 1; } } }
+    // head and shoulders
+    if(nh>=3&&nl>=2&&hi(0)>li(0)&&li(0)>hi(1)&&hi(1)>li(1)&&li(1)>hi(2)&&hp(1)>hp(0)&&hp(1)>hp(2)&&PMtNear(hp(2),hp(0),0.1)){
+        double h=hp(1)-(lp(0)+lp(1))/2;
+        if(size(h)){ j=PMtBrk(s,li(1),lp(1),li(0),lp(0),false); if(j>=0&&PMtOk(s,j,PMtPr(li(1),lp(1),li(0),lp(0),j)-h)){ start=hi(2); return -1; } } }
+    if(nl>=3&&nh>=2&&li(0)>hi(0)&&hi(0)>li(1)&&li(1)>hi(1)&&hi(1)>li(2)&&lp(1)<lp(0)&&lp(1)<lp(2)&&PMtNear(lp(2),lp(0),0.1)){
+        double h=(hp(0)+hp(1))/2-lp(1);
+        if(size(h)){ j=PMtBrk(s,hi(1),hp(1),hi(0),hp(0),true); if(j>=0&&PMtOk(s,j,PMtPr(hi(1),hp(1),hi(0),hp(0),j)+h)){ start=li(2); return 1; } } }
+    if(nh<2||nl<2) return 0;
+    double su=(hp(0)-hp(1))/std::max(1,hi(0)-hi(1)), sl=(lp(0)-lp(1))/std::max(1,li(0)-li(1));
+    int sb=std::min(hi(1),li(1));
+    auto U=[&](double x){return PMtPr(hi(1),hp(1),hi(0),hp(0),x);}; auto D=[&](double x){return PMtPr(li(1),lp(1),li(0),lp(0),x);};
+    int bu=PMtBrk(s,hi(1),hp(1),hi(0),hp(0),true), bd=PMtBrk(s,li(1),lp(1),li(0),lp(0),false);
+    // flag / pennant
+    { int len=std::min(200,i-sb+1); double pole=NxHi(s.b,i,len)-NxLo(s.b,i,len);
+      if(pole>a*3){
+        if(su<0&&sl<0){ if(bu>=0&&PMtOk(s,bu,U(bu)+pole)){ start=sb; return 1; } }
+        else if(su>0&&sl>0){ if(bd>=0&&PMtOk(s,bd,D(bd)-pole)){ start=sb; return -1; } } } }
+    // wedge
+    if(U(i)-D(i)>0){
+        if(su<0&&sl<0&&sl<su){ if(PMtOk(s,bu,hp(1))){ start=hi(1); return 1; } }
+        else if(su>0&&sl>0&&sl>su){ if(PMtOk(s,bd,lp(1))){ start=hi(1); return -1; } } }
+    // triangle
+    { double base=std::fabs(U(sb)-D(sb)), flat=cl*0.0005;
+      if(U(i)>D(i)&&size(base)){
+        if((su<0&&sl>0)||(std::fabs(su)<flat&&sl>0)){ if(bu>=0&&PMtOk(s,bu,U(bu)+base)){ start=hi(1); return 1; } }
+        if((su<0&&sl>0)||(su<0&&std::fabs(sl)<flat)){ if(bd>=0&&PMtOk(s,bd,D(bd)-base)){ start=hi(1); return -1; } } } }
+    double top=(hp(0)+hp(1))/2, bot=(lp(0)+lp(1))/2, ht=top-bot;
+    // rectangle
+    if(std::fabs(su)<a*0.05&&std::fabs(sl)<a*0.05&&PMtNear(su,sl,0.5)&&size(ht)){
+        j=PMtBrk(s,sb,top,i,top,true); if(PMtOk(s,j,top+ht)){ start=hi(1); return 1; }
+        j=PMtBrk(s,sb,bot,i,bot,false); if(PMtOk(s,j,bot-ht)){ start=hi(1); return -1; } }
+    // cup and handle
+    if(li(0)>hi(0)&&hi(0)>li(1)&&li(1)>hi(1)&&PMtNear(hp(0),hp(1),0.1)&&lp(0)>lp(1)&&lp(0)<hp(0)){
+        double h=hp(0)-lp(1);
+        if(size(h)){ j=PMtBrk(s,hi(0),hp(0),i,hp(0),true); if(j>=0&&PMtOk(s,j,PMtPr(hi(1),hp(1),hi(0),hp(0),j)+h)){ start=hi(1); return 1; } } }
+    if(hi(0)>li(0)&&li(0)>hi(1)&&hi(1)>li(1)&&PMtNear(lp(0),lp(1),0.1)&&hp(0)<hp(1)&&hp(0)>lp(0)){
+        double h=hp(1)-lp(0);
+        if(size(h)){ j=PMtBrk(s,li(0),lp(0),i,lp(0),false); if(j>=0&&PMtOk(s,j,PMtPr(li(1),lp(1),li(0),lp(0),j)-h)){ start=li(1); return -1; } } }
+    return 0; }
+static int IxMarkitPatterns(const IxB& b,double atr){
+    (void)atr; int n=(int)b.size(); if(n<50) return 0; const int L=10;
+    auto a=IxAtrS(b,14); std::vector<std::pair<int,double>> H,D; int frozen=-1000,out=0;
+    for(int i=2*L;i<n;i++){
+        int p=i-L; bool ph=true,pl=true;
+        for(int j=i-2*L+1;j<=i&&(ph||pl);j++) if(j!=p){ if(b[j].h>=b[p].h) ph=false; if(b[j].l<=b[p].l) pl=false; }
+        if(ph) H.push_back({p,b[p].h});
+        if(pl) D.push_back({p,b[p].l});
+        out=0; if(H.size()<2||D.size()<2) continue;
+        PMtC s{b,a,i}; int st=0; int r=PMtDetect(s,H,D,st);
+        if(r&&std::abs(st-frozen)>5){ frozen=st; out=r; } }
+    return out; }
+
+// batch Q
+static int Ix123Continuation(const IxB& b,double atr){
+    int n=(int)b.size(); if(n<23) return 0; const int L=5;
+    std::vector<double> lh(n,0.0),ll(n,0.0); bool up=false; double lastLow=b[0].h*100,lastHigh=0;
+    for(int i=0;i<n;i++){
+        bool mn=false,mx=false; if(i>=2*L){ mn=NxLo(b,i,2*L+1)==b[i-L].l; mx=NxHi(b,i,2*L+1)==b[i-L].h; }
+        if(up){ if(mn&&b[i-L].l<lastLow) lastLow=b[i-L].l; if(mx&&b[i-L].h>lastLow){ lastHigh=b[i-L].h; up=false; } }
+        if(!up){ if(mx&&b[i-L].h>lastHigh) lastHigh=b[i-L].h;
+            if(mn&&b[i-L].l<lastHigh){ lastLow=b[i-L].l; up=true; if(mx&&b[i-L].h>lastLow){ lastHigh=b[i-L].h; up=false; } } }
+        lh[i]=lastHigh; ll[i]=lastLow; }
+    int i=n-1;
+    for(int k=1;k<=10;k++){ int j=i-k; if((b[j].l<=ll[j]&&b[j-1].l>ll[j-1])||(b[j].h>=lh[j]&&b[j-1].h<lh[j-1])) return 0; }
+    bool lo=b[i].h>=lh[i]&&b[i-1].h<lh[i-1], sh=b[i].l<=ll[i]&&b[i-1].l>ll[i-1];
+    return lo&&!sh?1:(sh&&!lo?-1:0); }
+
+static int Ix2BReversal(const IxB& b,double atr){
+    int n=(int)b.size(); const int P=20; if(n<2*P+2) return 0;
+    double ph=NAN,pl=NAN,bo=NAN; int boL=0; double pph=NAN,ppl=NAN,p1=NAN,p2=NAN,p3=NAN; int sig=0;
+    for(int i=0;i<n;i++){ sig=0; double c=b[i].c,c1=i?b[i-1].c:NAN; bool upB=false,dnB=false;
+        if(i>=2*P){ if(IxPivH(b,i-P,P,P)) ph=b[i-P].h; if(IxPivL(b,i-P,P,P)) pl=b[i-P].l; }
+        double cph=ph,cpl=pl;
+        if(c>ph&&c1<=pph){ bo=b[i].l; boL=i; ph=NAN; }
+        if(c<pl&&c1>=ppl){ bo=b[i].h; boL=i; pl=NAN; }
+        pph=cph; ppl=cpl;
+        double a1=bo; if(c<a1&&c1>=p1&&i-boL<=10&&i-boL>=3){ dnB=true; bo=NAN; } p1=a1;
+        double a2=bo; if(c>a2&&c1<=p2&&i-boL<=10&&i-boL>=3){ upB=true; bo=NAN; } p2=a2;
+        double a3=bo; if((c>a3&&c1<=p3)||(c<a3&&c1>=p3)) bo=NAN; p3=a3;
+        if(!std::isnan(bo)&&i-boL>10) bo=NAN;
+        sig=upB&&!dnB?1:(dnB&&!upB?-1:0); }
+    return sig; }
+
+static int IxEngulfMa(const IxB& b,double atr){
+    int n=(int)b.size(); const int L=32; if(n<L+2) return 0;
+    auto ma=IxSmaS(IxClose(b),L);
+    int sBull=-1,sBear=-1,sAb=-1,sBe=-1,sUp=-1,sDn=-1,pUp=0,pDn=0,sig=0; int prevSU=-1,prevSD=-1;
+    for(int i=1;i<n;i++){ const TrBar& x=b[i]; const TrBar& y=b[i-1];
+        double hi=std::max(x.c,x.o),lo=std::min(x.c,x.o),hi1=std::max(y.c,y.o),lo1=std::min(y.c,y.o);
+        bool big=std::fabs(x.c-x.o)>std::fabs(y.c-y.o);
+        bool bull=hi1<hi&&big&&x.c>x.o&&y.c<y.o;               // lo1>lo or lo1<=lo: either
+        bool bear=lo1>lo&&big&&x.c<x.o&&y.c>y.o;               // hi1<hi or hi1>=hi: either
+        if(sBull>=0) sBull++; if(sBear>=0) sBear++; if(sAb>=0) sAb++; if(sBe>=0) sBe++; if(sUp>=0) sUp++; if(sDn>=0) sDn++;
+        if(bull) sBull=0; if(bear) sBear=0;
+        if(i>=L){ if(NxUp(y.c,x.c,ma[i-1],ma[i])) sAb=0; if(NxDn(y.c,x.c,ma[i-1],ma[i])) sBe=0; }
+        bool e=sBull>=0&&sBear>=0, m=sAb>=0&&sBe>=0;
+        int up=(e&&sBull<sBear)+(m&&sAb<sBe), dn=(e&&sBear<sBull)+(m&&sBe<sAb);
+        if(up==2&&pUp<2) sUp=0; if(dn==2&&pDn<2) sDn=0; pUp=up; pDn=dn;
+        sig=0;
+        if(sUp>=0&&sDn>=0&&prevSU>=0&&prevSD>=0){ if(sUp<sDn&&prevSU>=prevSD) sig=1; else if(sUp>sDn&&prevSU<=prevSD) sig=-1; }
+        prevSU=sUp; prevSD=sDn; }
+    return sig; }
+
+static int IxBigTradeSpike(const IxB& b,double atr){
+    int n=(int)b.size(); const int L=5; if(n<L+1) return 0;
+    auto vol=[&](int i,bool buy){ double r=b[i].h-b[i].l; return r>0?(buy?b[i].c-b[i].l:b[i].h-b[i].c)/r*b[i].v:0.0; };
+    bool f[2];
+    for(int s=0;s<2;s++){ double m=0,q=0; for(int i=n-1-L;i<n-1;i++) m+=vol(i,!s); m/=L; for(int i=n-1-L;i<n-1;i++){ double d=vol(i,!s)-m; q+=d*d; }
+        double x=vol(n-1,!s); f[s]=x>0&&x>m+std::sqrt(q/L)*3.0; }
+    return f[0]&&!f[1]?1:(f[1]&&!f[0]?-1:0); }
+
+static int IxBreakoutBoxes(const IxB& b,double atr){
+    int n=(int)b.size(); const int P=5; if(n<4*P+2) return 0;
+    auto a=IxAtrS(b,200); double hv=NAN,lv=NAN,top=NAN,bot=NAN,ptop=NAN,pbot=NAN; int sig=0;
+    for(int i=0;i<n;i++){ sig=0;
+        if(i>=2*P){ int p=i-P;
+            if(IxPivH(b,p,P,P)){ if(std::fabs(hv-b[p].h)<a[i]*0.2) top=hv+a[i]*0.5; hv=b[p].h; }
+            if(IxPivL(b,p,P,P)){ if(std::fabs(lv-b[p].l)<a[i]*0.2) bot=lv-a[i]*0.5; lv=b[p].l; } }
+        if(i){ bool u=b[i].c>top&&b[i-1].c<=ptop, d=b[i].c<bot&&b[i-1].c>=pbot; ptop=top; pbot=bot;
+            if(u) top=NAN; if(d) bot=NAN; sig=u&&!d?1:(d&&!u?-1:0); } }
+    return sig; }
+
+static int IxMajorSwingVolBreak(const IxB& b,double atr){
+    int n=(int)b.size(); const int P=20; if(n<2*P+2) return 0;
+    auto a=IxAtrS(b,14); auto vm=IxSmaS(NxVol(b),20);
+    double H=NAN,L=NAN,bh=NAN,bl=NAN; int sig=0;
+    for(int i=1;i<n;i++){ sig=0;
+        if(i>=2*P){ if(IxPivH(b,i-P,P,P)){ H=b[i-P].h; bh=NAN; } if(IxPivL(b,i-P,P,P)){ L=b[i-P].l; bl=NAN; } }
+        double buf=a[i]*0.15; bool vol=b[i].v>vm[i]*1.3;
+        if(vol&&b[i].c>H+buf&&b[i-1].c<=H+buf&&bh!=H){ bh=H; sig=1; }
+        if(vol&&b[i].c<L-buf&&b[i-1].c>=L-buf&&bl!=L){ bl=L; sig=sig?0:-1; } }
+    return sig; }
+
+static int IxConnorsRsi2(const IxB& b,double atr){
+    int n=(int)b.size(); if(n<200) return 0;
+    double s5=0,s200=0; for(int i=n-5;i<n;i++) s5+=b[i].c; for(int i=n-200;i<n;i++) s200+=b[i].c; s5/=5; s200/=200;
+    auto r=IxRsiS(b,2); double c=b[n-1].c,x=r[n-1];
+    if(c>s200&&c<s5&&x<10) return 1;
+    if(c<s200&&c>s5&&x>90) return -1;
+    return 0; }
+
+static int IxDoubleTopBottom(const IxB& b,double atr){
+    int n=(int)b.size(); const int L=10; if(n<4*L) return 0;
+    double zv[12]; int zd[12]; int sz=0,dir=0,sig=0; bool lt=false,lbm=false,has=false; double lv=NAN,plv=NAN;
+    auto add=[&](double v,int d){ int m=sz<2?1:(d*v>d*zv[1]?2:1); for(int k=std::min(sz,9);k>0;k--){ zv[k]=zv[k-1]; zd[k]=zd[k-1]; } zv[0]=v; zd[0]=d*m; if(sz<10) sz++; };
+    for(int i=L-1;i<n;i++){ sig=0;
+        bool ph=b[i].h>=NxHi(b,i,L), pl=b[i].l<=NxLo(b,i,L); int pd=dir;
+        if(ph&&!pl) dir=1; else if(pl&&!ph) dir=-1;
+        if((ph||pl)&&dir){ double v=dir==1?(ph?b[i].h:NAN):(pl?b[i].l:NAN);
+            if(!std::isnan(v)){
+                if(sz==0||dir!=pd) add(v,dir);
+                else if((dir==1&&v>zv[0])||(dir==-1&&v<zv[0])){ for(int k=0;k+1<sz;k++){ zv[k]=zv[k+1]; zd[k]=zd[k+1]; } sz--; add(v,dir); } } }
+        bool dt=false,db=false;
+        if(sz>=4){ double risk=std::fabs(zv[1]-zv[3]),rew=std::fabs(zv[1]-zv[2]); double rr=risk+rew>0?risk*100/(risk+rew):100;
+            dt=zd[1]==1&&zd[3]==2&&zd[2]<0&&rr<30; db=zd[1]==-1&&zd[3]==-2&&zd[2]>0&&rr<30;
+            if(dt||db){ lv=zv[2]; has=true; } }
+        if(dt){ lt=true; lbm=false; } else if(db){ lbm=true; lt=false; }
+        if(has&&i>0){
+            int tc=lt&&b[i].l<lv&&b[i-1].l>=plv?1:0, bc=lbm&&b[i].h>lv&&b[i-1].h<=plv?1:0;
+            sig=bc&&!tc?1:(tc&&!bc?-1:0); }
+        plv=lv; }
+    return sig; }
+
+static int IxEqualHighLow(const IxB& b,double atr){
+    int n=(int)b.size(); if(n<30) return 0;
+    double sm=0; bool have=false; bool eh=false,el=false,eh1=false,el1=false;
+    for(int i=1;i<n;i++){ double dh=std::fabs(b[i].h-b[i-1].h),dl=std::fabs(b[i].l-b[i-1].l),v=(dh+dl)/2;
+        sm=have?v*(2.0/501)+sm*(1-2.0/501):v; have=true;
+        eh1=eh; el1=el; eh=dh<sm*0.05; el=dl<sm*0.05; }
+    double r=IxRsiS(b,14)[n-1];
+    bool H=eh&&!eh1&&r>55, L=el&&!el1&&r<45;
+    return L&&!H?1:(H&&!L?-1:0); }
+
+// Fibonacci pivot points (previous higher-timeframe H/L/C), fires when the close crosses a level
+static int IxFibPivotCross(const IxB& b,double atr){
+    int n=(int)b.size(); if(n<30) return 0;
+    long long d[21]; int m=0; for(int i=n-20;i<n;i++) d[m++]=b[i].t-b[i-1].t;
+    std::sort(d,d+m); long long tf=d[m/2];
+    auto key=[&](long long t)->long long{ long long day=t/86400; if(tf<1800) return day; if(tf<86400) return (day+3)/7;
+        long long z=day+719468,era=z/146097,doe=z-era*146097,yoe=(doe-doe/1460+doe/36524-doe/146096)/365,doy=doe-(365*yoe+yoe/4-yoe/100),mp=(5*doy+2)/153;
+        long long mo=mp<10?mp+3:mp-9,y=yoe+era*400+(mo<=2); return tf<604800?y*12+mo:y; };
+    long long cur=key(b[n-1].t); int i=n-1; while(i>=0&&key(b[i].t)==cur) i--;
+    if(i<0) return 0;
+    long long prev=key(b[i].t); double H=b[i].h,L=b[i].l,C=b[i].c; int cnt=0;
+    for(;i>=0&&key(b[i].t)==prev;i--){ H=std::max(H,b[i].h); L=std::min(L,b[i].l); cnt++; }
+    if(i<0&&cnt<20) return 0;                 // previous period barely covered by the data
+    double pp=(H+L+C)/3,rg=H-L; if(rg<=0) return 0;
+    static const double lv[]={0,0.236,0.382,0.5,0.618,0.786,1,1.618};
+    double c=b[n-1].c,c1=b[n-2].c;
+    for(double k:lv) for(int s=-1;s<=1;s+=2){ double x=pp+s*k*rg;
+        if(x>c1&&x<c) return 1;
+        if(x<c1&&x>c) return -1; }
+    return 0; }
+
+// daily 00:00-07:00 range (broker time), first break of the day between 07:00 and 20:00
+static int IxGoldRangeBreak(const IxB& b,double atr){
+    int n=(int)b.size(); if(n<10) return 0;
+    long long day=b[n-1].t/86400; int hr=(int)((b[n-1].t%86400)/3600);
+    if(hr<7||hr>=20||b[0].t/86400==day) return 0;
+    int s=n-1; while(s>0&&b[s-1].t/86400==day) s--;
+    double H=-1e300,L=1e300; int sig=0;
+    for(int i=s;i<n;i++){ int h=(int)((b[i].t%86400)/3600);
+        if(h<7){ H=std::max(H,b[i].h); L=std::min(L,b[i].l); continue; }
+        if(h>=20||!(H>L)) continue;
+        bool u=b[i].h>=H, d=b[i].l<=L;
+        if(u&&d){ if(H-b[i].o<=b[i].o-L) d=false; else u=false; }
+        if(u||d){ if(i==n-1) sig=u?1:-1; break; } }
+    return sig; }
+
+// state: close above (+1) / below (-1) the volume-profile "hot line"
+static int IxVolumeHotZone(const IxB& b,double atr){
+    int n=(int)b.size(); if(n<60) return 0;
+    auto a=IxAtrS(b,200);
+    double rh=0,rl=0,hz0=NAN,hz1=NAN,hz2=NAN,e=NAN;
+    double nh=0,nl=0,prof[50]={0},step=0;
+    auto put=[&](int j,double sg){ double q=(b[j].c-rl)/step; int k=q<0?0:(q>=49?49:(int)q); prof[k]+=sg*b[j].v; };
+    for(int i=59;i<n;i++){ int w=std::min(200,i+1),lo=i-w+1; bool first=std::isnan(hz0);
+        // rolling window extremes: rescan only when the extreme bar drops out
+        bool rescan=first||(lo>0&&(b[lo-1].h>=nh||b[lo-1].l<=nl));
+        if(rescan){ nh=b[i].h; nl=b[i].l; for(int j=lo;j<i;j++){ nh=std::max(nh,b[j].h); nl=std::min(nl,b[j].l); } }
+        else { nh=std::max(nh,b[i].h); nl=std::min(nl,b[i].l); }
+        bool ex=first||nh>rh||nl<rl;
+        if(ex){ rh=nh; rl=nl; step=(rh-rl)/50; for(double& v:prof) v=0; if(step>0) for(int j=lo;j<=i;j++) put(j,1); }
+        else if(step>0){ put(i,1); if(lo>0) put(lo-1,-1); }
+        double mx=0; int poc=0; for(int k=0;k<50;k++) if(prof[k]>mx){ mx=prof[k]; poc=k; }
+        double raw=rl+step*(poc+0.5), x=ex?raw:hz0;
+        x+=std::max(-2*a[i],std::min(2*a[i],raw-x));
+        e=std::isnan(e)?x:x*(2.0/11)+e*(1-2.0/11); hz0=e;
+        if(std::isnan(hz1)||std::fabs(hz0-hz1)>2*a[i]) hz1=hz0;
+        if(std::isnan(hz2)||std::fabs(hz1-hz2)>2*a[i]) hz2=hz1; }
+    double c=b[n-1].c; return c>hz2?1:(c<hz2?-1:0); }
+
+static int IxWhaleCandle(const IxB& b,double atr){
+    if(b.empty()) return 0; const TrBar& x=b.back();
+    if(x.c>x.o&&x.c>0&&(x.c-x.o)/x.c*100>2.618) return 1;
+    if(x.c<x.o&&x.o>0&&(x.o-x.c)/x.o*100>2.618) return -1;
+    return 0; }
+
+// ---- Candlestick Patterns (engulfing; hammer counts as buy, as plotted)
+static int IxR_CandlePatterns(const IxB& b,double atr){ (void)atr; int n=(int)b.size(); if(n<2) return 0; const TrBar&a=b[n-1],&p=b[n-2];
+    if(p.o>p.c&&a.c>a.o&&p.c>=a.o&&p.o<a.c) return 1;
+    if(p.c>p.o&&a.o>a.c&&p.c<=a.o&&a.c<p.o) return -1;
+    double body=std::fabs(a.c-a.o), lo=(a.c>a.o?a.o:a.c)-a.l, up=a.h-(a.c>a.o?a.c:a.o);
+    return (lo>2*body&&up<body)?1:0; }
+
+// ---- Double Top/Bottom [AlgoAlpha]: fires on the confirmation close
+struct R_Seq{ int dir; double y; };
+static int IxR_DoubleTopBottom(const IxB& b,double atr){ (void)atr; const int x=21; int n=(int)b.size(); if(n<100) return 0;
+    std::vector<R_Seq> q; double pph=NAN,ppl=NAN,tth=0,bth=0,sum=0; int hn=-1,ln=-1,lpt=0,awB=0,awT=0,out=0;
+    for(int i=0;i<n;i++){ out=0; sum+=std::fabs(b[i].o-b[i].c); if(i>=100) sum-=std::fabs(b[i-100].o-b[i-100].c); double lim=i>=99?sum/100:NAN;
+        int lpt1=lpt; bool ph=false,pl=false; int p=i-x;
+        if(p>=x){ ph=pl=true; for(int j=p-x;j<=i&&(ph||pl);j++){ if(b[j].c>b[p].c) ph=false; if(b[j].c<b[p].c) pl=false; } }
+        if(ph){ double v=b[p].c; lpt=1; awB=0; awT=0;
+            if(std::isnan(ppl)){ hn=p; q.insert(q.begin(),{1,b[hn].c}); pph=v; }
+            else if(v>ppl&&(lpt==lpt1?v>pph:true)){ hn=p; if(ln>=0) q.insert(q.begin(),{-1,b[ln].c}); pph=v; } }
+        if(pl){ double v=b[p].c; lpt=-1; awB=0; awT=0;
+            if(std::isnan(pph)){ ln=p; q.insert(q.begin(),{-1,b[ln].c}); ppl=v; }
+            else if(v<pph&&(lpt==lpt1?v<ppl:true)){ ln=p; if(hn>=0) q.insert(q.begin(),{1,b[hn].c}); ppl=v; } }
+        if(q.size()>3) q.resize(3);
+        if(q.size()>2){
+            if(ph&&q[0].dir==-1&&q[1].dir==1&&std::fabs(b[p].c-q[1].y)<lim&&lpt1!=1){ awT=1; tth=q[0].y; }
+            if(pl&&q[0].dir==1&&q[1].dir==-1&&std::fabs(b[p].c-q[1].y)<lim&&lpt1!=-1){ awB=1; bth=q[0].y; } }
+        if(awT&&b[i].c<tth){ awT=0; out=-1; }
+        if(awB&&b[i].c>bth){ awB=0; out=1; } }
+    return out; }
+
+// ---- Double Zig Zag with HHLL: no trigger; returns structure state of zigzag 1 (period 8)
+static int IxR_ZigZagStructure(const IxB& b,double atr){ (void)atr; const int prd=8; int n=(int)b.size(); std::vector<double> z; int dir=0;
+    for(int i=prd-1;i<n;i++){ bool ph=true,pl=true; for(int j=i-prd+1;j<i;j++){ if(b[j].h>b[i].h) ph=false; if(b[j].l<b[i].l) pl=false; }
+        int prev=dir; if(ph&&!pl) dir=1; else if(pl&&!ph) dir=-1;
+        if((!ph&&!pl)||dir==0) continue; double v=dir==1?b[i].h:b[i].l;
+        if(dir!=prev||z.empty()) z.push_back(v); else if((dir==1&&v>z.back())||(dir==-1&&v<z.back())) z.back()=v; }
+    int m=(int)z.size(); if(m<4) return 0;
+    double a=z[m-1]-z[m-3], c=z[m-2]-z[m-4];
+    if(a>0&&c>0) return 1; if(a<0&&c<0) return -1; return 0; }
+
+// ---- Equal Highs and Lows: EQH -> sell, EQL -> buy
+static int IxR_EqualHighLow(const IxB& b,double atr){ (void)atr; int n=(int)b.size(); std::vector<double> hi,lo; int out=0;
+    for(int i=0;i<n;i++){ double h=b[i].h,l=b[i].l,eh=std::fabs(h)*1e-10,el=std::fabs(l)*1e-10;
+        while(!hi.empty()&&hi.back()<h-eh) hi.pop_back(); while(!lo.empty()&&lo.back()>l+el) lo.pop_back();
+        bool qh=!hi.empty()&&std::fabs(hi.back()-h)<=eh, ql=!lo.empty()&&std::fabs(lo.back()-l)<=el;
+        out=(ql?1:0)-(qh?1:0); hi.push_back(h); lo.push_back(l); }
+    return out; }
+
+// ---- Fibo Levels with Volume Profile [ChartPrime]: state (target arrow direction)
+static int IxR_FiboVolTarget(const IxB& b,double atr){ (void)atr; int n=(int)b.size(); if(n<52) return 0;
+    long long day=b[n-1].t/86400; int e=n-1; while(e>=0&&b[e].t/86400==day) e--; if(e<0) return 0;
+    long long pd=b[e].t/86400; double H=b[e].h,L=b[e].l,C=b[e].c; int s=e; while(s>=0&&b[s].t/86400==pd){ H=std::max(H,b[s].h); L=std::min(L,b[s].l); s--; }
+    bool daily=(b[n-1].t-b[0].t)/(n-1)>=86400; if(s<0&&!daily) return 0;
+    auto a=IxAtrS(b,30); double band=std::min(a[n-21]*0.3,b[n-21].c*0.003)/2;
+    double FH=H+band,FL=L-band,FC=C+band,PP=(FH+FL+FC)/3,FT=PP+(FH-FL),FB=PP-(FH-FL),c=b[n-1].c;
+    if(!(c<FT&&c>FB)) return 0;
+    auto per=[&](long long t)->long long{ long long d=t/86400; if(!daily) return (d+3)/7;
+        long long z=d+719468,era=z/146097,doe=z-era*146097,yoe=(doe-doe/1460+doe/36524-doe/146096)/365,doy=doe-(365*yoe+yoe/4-yoe/100),mp=(5*doy+2)/153; return (yoe+era*400)*12+mp; };
+    double g=0,r=0; long long cur=per(b[n-1].t);
+    for(int i=n-1;i>=0&&per(b[i].t)==cur;i--){ if(b[i].c>b[i].o) g+=b[i].v; else if(b[i].c<b[i].o) r+=b[i].v; }
+    if(g+r<=0||c==PP) return 0; return g>r?1:-1; }
+
+// ---- Fibonacci Pivot Points Alerts: close crosses a daily fib pivot level
+static int IxR_FibPivotCross(const IxB& b,double atr){ (void)atr; int n=(int)b.size(); if(n<3) return 0;
+    long long day=b[n-1].t/86400; if(b[n-2].t/86400!=day && (b[n-1].t-b[n-2].t)<86400) return 0;
+    bool daily=(b[n-1].t-b[0].t)/(n-1)>=86400;
+    int e=n-1; while(e>=0&&b[e].t/86400==day) e--; if(e<0) return 0; if(!daily&&b[n-2].t/86400!=day) return 0;
+    long long pd=b[e].t/86400; double H=b[e].h,L=b[e].l,C=b[e].c; int s=e; while(s>=0&&b[s].t/86400==pd){ H=std::max(H,b[s].h); L=std::min(L,b[s].l); s--; }
+    if(s<0&&!daily) return 0; if(daily) return 0;   // on daily+ charts every bar starts a period: no alerts
+    double P=(H+L+C)/3,R=H-L,c=b[n-1].c,c1=b[n-2].c; const double m[7]={0,0.382,-0.382,0.618,-0.618,1,-1};
+    for(double k:m){ double v=P+R*k; if(c>v&&c1<=v) return 1; if(c<v&&c1>=v) return -1; }
+    return 0; }
+
+// ---- Opening Range (CM): US cash session 09:30-16:00 NY taken as 16:30-23:00 broker time; first 60 min range
+static int IxR_OpeningRange(const IxB& b,double atr){ (void)atr; int n=(int)b.size(); if(n<3) return 0;
+    const long long S=16*3600+30*60,E=23*3600; long long day=b[n-1].t/86400, st=day*86400+S, tod=b[n-1].t%86400;
+    if(tod<S+3600||tod>=E||b[0].t>st) return 0;
+    double H=-1e300,L=1e300; bool have=false,up=false,dn=false; int out=0;
+    for(int i=0;i<n;i++){ if(b[i].t<st) continue;
+        if(b[i].t<st+3600){ H=std::max(H,b[i].h); L=std::min(L,b[i].l); have=true; continue; }
+        if(!have) return 0; bool u=!up&&b[i].h>H, d=!dn&&b[i].l<L; if(u) up=true; if(d) dn=true; out=(u?1:0)-(d?1:0); }
+    return out; }
+
+// ---- Trendline Breakouts With Targets [ChartPrime]
+static int IxR_TrendlineBreakTgt(const IxB& b,double atr){ (void)atr; const int P=10,R=5; int n=(int)b.size(); if(n<60) return 0;
+    auto a=IxAtrS(b,30);
+    struct L{ double last=NAN,y=0,slope=0; long long lastT=0,x=0; bool ok=false; std::vector<double> hist; } H,Lw;
+    H.hist.assign(n,0); Lw.hist.assign(n,0);
+    bool on=false,isLong=false; double tp=0,sl=0; int out=0;
+    for(int i=0;i<n;i++){ out=0;
+        for(int s=0;s<2;s++){ L& q=s?Lw:H; int p=i-R;
+            if(p>=P&&(s?IxPivL(b,p,P,R):IxPivH(b,p,P,R))){ double v=s?b[p].l:b[p].h;
+                if(!std::isnan(q.last)&&v!=q.last){ q.y=q.last; q.x=q.lastT; q.slope=(v-q.last)/(double)std::max(1LL,b[p].t-q.lastT); q.ok=true; }
+                q.last=v; q.lastT=b[p].t; }
+            q.hist[i]=q.ok?q.y:0; }
+        if(i<50) continue;
+        double z=std::min(a[i-20]*0.3,b[i-20].c*0.003)/2, c=b[i].c,c1=b[i-1].c; double bt=(double)(b[i].t-b[i-1].t);
+        auto cross=[&](const L& q)->int{ if(!q.ok||q.hist[i-P]==0||q.hist[i-P]==q.hist[i]) return 0;
+            double cur=q.y+(double)(b[i].t-q.x)*q.slope, prv=cur-bt*q.slope;
+            if(c1<prv&&c>cur) return 1; if(c1>prv-z*0.1&&c<cur-z*0.1) return -1; return 0; };
+        bool lg=!on&&H.slope<=0&&cross(H)==1, sh=!on&&Lw.slope>=0&&cross(Lw)==-1;
+        if(lg||sh){ isLong=!sh; tp=lg?b[i].h+z*20:b[i].l-z*20; sl=lg?b[i].l-z*20:b[i].h+z*20; on=true; out=(lg?1:0)-(sh?1:0); }
+        if(on){ if(isLong){ if(b[i].h>=tp||c<=sl) on=false; } else { if(b[i].l<=tp||c>=sl) on=false; } } }
+    return out; }
+
+// ---- Whalemap [BigBeluga/StratifyTrade]: 7 one-way closes + volume above its 7-bar average
+static int IxR_Whalemap(const IxB& b,double atr){ (void)atr; const int len=7; int n=(int)b.size(); if(n<len+1) return 0;
+    double sv=0,up=0,dn=0;
+    for(int k=0;k<len;k++){ int i=n-1-k; sv+=b[i].v; if(b[i].c>b[i-1].c) up+=b[i].v; if(b[i].c<b[i-1].c) dn+=b[i].v; }
+    if(!(b[n-1].v>sv/len)) return 0;
+    if(up==0&&dn>0) return 1; if(dn==0&&up>0) return -1; return 0; }
+
+// ---- Vdubus Pattern Gen V2: MACD-wave momentum + price zigzag (depth 9 and 24)
+static int IxR_VdubusWave(const IxB& b,double atr){ (void)atr; int n=(int)b.size(); if(n<60) return 0;
+    auto c=IxClose(b); auto f=IxEmaS(c,21),s=IxEmaS(c,34); std::vector<double> m(n); for(int i=0;i<n;i++) m[i]=f[i]-s[i];
+    auto sig=IxEmaS(m,5); std::vector<double> h(n); for(int i=0;i<n;i++) h[i]=m[i]-sig[i];
+    std::vector<double> wh,wl,z[2]; int out=0; const int depth[2]={9,24};   // newest last
+    for(int i=0;i<n;i++){ int p=i-3; if(p>=3){ bool a=true,d=true; for(int j=p-3;j<=i;j++){ if(h[j]>h[p]) a=false; if(h[j]<h[p]) d=false; }
+            if(a) wh.push_back(h[p]); if(d) wl.push_back(h[p]); }
+        bool bull=false,bear=false;
+        for(int e=0;e<2;e++){ int D=depth[e],q=i-D; if(q<D) continue;
+            for(int side=0;side<2;side++){ if(!(side?IxPivL(b,q,D,D):IxPivH(b,q,D,D))) continue;
+                auto& v=z[e]; v.push_back(side?b[q].l:b[q].h); int k=(int)v.size(); if(k<5) continue;
+                double yD=v[k-1],yB=v[k-3],yX=v[k-5];
+                const std::vector<double>& w=side?wl:wh; int m2=(int)w.size(); double g=side?-1:1;   // mirrored for lows
+                auto W=[&](int back){ return g*w[m2-1-back]; };
+                bool stdv=m2>=3&&W(1)<W(2)&&W(0)<=W(1);
+                bool clim=m2>=3&&W(1)>=W(2)&&W(0)<W(1);
+                bool rnd=e==1&&m2>=4&&W(3)>W(2)&&W(2)>W(1)&&W(1)>W(0);
+                bool hs=g*yB>g*yX&&g*yB>g*yD;
+                bool pred=!stdv&&g*yD<g*yX&&m2>=2&&W(0)>W(1);
+                if((stdv&&hs)||clim||rnd||pred){ if(side) bull=true; else bear=true; } } }
+        out=(bull?1:0)-(bear?1:0); }
+    return out; }
+
+// ---- Wedge Chart Patterns [SSFX]
+struct R_Wedge{ int x1=0,x2=0; double y1=0,m1=0,y2=0,m2=0; bool live=false; double U(int i)const{ return y1+m1*(i-x1); } double L(int i)const{ return y2+m2*(i-x2); } };
+static int IxR_WedgeBreak(const IxB& b,double atr){ (void)atr; int n=(int)b.size(); std::vector<std::pair<int,double>> hs,ls; R_Wedge rise,fall; int out=0;
+    for(int i=0;i<n;i++){ int p=i-5; bool ph=p>=5&&IxPivH(b,p,5,5), pl=p>=5&&IxPivL(b,p,5,5);
+        if(ph) hs.push_back({p,b[p].h}); if(pl) ls.push_back({p,b[p].l});
+        if((ph||pl)&&hs.size()>=3&&ls.size()>=3){ auto a=hs[hs.size()-3],z=hs.back(),c=ls[ls.size()-3],d=ls.back();
+            R_Wedge w; w.x1=a.first; w.y1=a.second; w.m1=(z.second-a.second)/std::max(z.first-a.first,1); w.x2=c.first; w.y2=c.second; w.m2=(d.second-c.second)/std::max(d.first-c.first,1); w.live=true;
+            int t=0; if(w.m1>0&&w.m2>0&&w.m2>w.m1) t=1; if(w.m1<0&&w.m2<0&&w.m1<w.m2) t=2;
+            if(t&&w.m1!=w.m2){ double apex=(w.y2-w.y1+w.m1*w.x1-w.m2*w.x2)/(w.m1-w.m2); bool ok=apex>i;
+                for(int k=std::min(w.x1,w.x2);ok&&k<=i;k++) if(b[k].c>w.U(k)||b[k].c<w.L(k)) ok=false;
+                if(ok) (t==1?rise:fall)=w; } }
+        int sg[2]={0,0};
+        for(int s=0;s<2;s++){ R_Wedge& w=s?fall:rise; if(!w.live) continue; double u=w.U(i),l=w.L(i),c=b[i].c;
+            double body=std::fabs(c-b[i].o)/std::max(b[i].h-b[i].l,1e-12)*100; bool up=c>u,dn=c<l;
+            bool good=s?up:dn, bad=(s?dn:up)||u<=l;
+            if(good){ if(body>=50) sg[s]=s?1:-1; w.live=false; } else if(bad) w.live=false; }
+        out=sg[0]?sg[0]:sg[1];
+        if(out==1&&!(b[i].l<b[i].c)) out=0; if(out==-1&&!(b[i].h>b[i].c)) out=0; }
+    return out; }
+
+// ---- Harmonic Pattern tool [reees]: library logic re-implemented; fires when point D is confirmed
+struct R_Piv{ int i; double p; int t; };   // t: +1 high, -1 low
+static double R_Err(double r,double lo,double hi){ if(r<lo) return (lo-r)/lo; if(r>hi) return (r-hi)/hi; return 0; }
+static bool R_Harm(double X,double A,double B,double C,double D){
+    // Gartley, Bat, Butterfly, Crab, Shark, Cypher: {AB/XA, BC/AB, CD/BC, AD/XA (Cypher: CD/XC)}
+    static const double T[6][8]={{.618,.618,.382,.886,1.13,1.618,.786,.786},{.382,.5,.382,.886,1.618,2.618,.886,.886},{.786,.786,.382,.886,1.618,2.24,1.27,1.41},
+        {.382,.618,.382,.886,2.24,3.618,1.618,1.618},{0,0,1.13,1.618,1.618,2.24,.886,1.13},{.382,.618,1.13,1.414,0,0,.786,.786}};
+    double xa=std::fabs(A-X),ab=std::fabs(A-B),bc=std::fabs(C-B),cd=std::fabs(C-D),ad=std::fabs(A-D),xc=std::fabs(C-X);
+    if(xa<=0||ab<=0||bc<=0||xc<=0) return false; double s=A>X?1:-1;
+    for(int k=0;k<6;k++){ const double* r=T[k]; bool cy=k==5,sh=k==4; const double tol=0.15; double e[4]; int m=0;
+        if(!sh) e[m++]=R_Err(ab/xa,r[0],r[1]); e[m++]=R_Err(bc/ab,r[2],r[3]); if(!cy) e[m++]=R_Err(cd/bc,r[4],r[5]);
+        e[m++]=R_Err(cy?cd/xc:ad/xa,r[6],r[7]);
+        bool ok=true; double avg=0; for(int j=0;j<m;j++){ if(e[j]>tol) ok=false; avg+=e[j]; } if(!ok) continue; avg/=m;
+        double xl[2]={cy?C-s*r[6]*xc:A-s*r[6]*xa, cy?C-s*r[7]*xc:A-s*r[7]*xa}; double score;
+        if(cy){ score=(4*(1-avg)+3*(1-std::min(1.0,std::fabs(D-xl[0])/xa)))/7; }
+        else { double bl[2]={C-s*r[4]*bc,C-s*r[5]*bc}; double gap=1e300,dn=0;
+            for(int u=0;u<2;u++) for(int v=0;v<2;v++){ double g=std::fabs(bl[u]-xl[v]); if(g<gap){ gap=g; dn=std::min(std::fabs(D-bl[u]),std::fabs(D-xl[v])); } }
+            score=(4*(1-avg)+2*(1-std::min(1.0,gap/xa))+3*(1-std::min(1.0,dn/xa)))/9; }
+        if(score>=0.90) return true; }
+    return false; }
+static bool R_HarmSide(const IxB& b,int side){   // side +1 bullish (D is a low)
+    int n=(int)b.size(), d=n-2; if(d<8) return false;
+    for(int j=d-3;j<n;j++) if(side>0?b[j].l<b[d].l:b[j].h>b[d].h) return false;
+    double D=side>0?b[d].l:b[d].h;
+    for(int pl=3;pl<=20;pl++){ std::vector<R_Piv> z;
+        for(int p=pl;p<d;p++) for(int t=-1;t<=1;t+=2){ double v=t>0?b[p].h:b[p].l; bool ok=true;
+            for(int j=p-pl;ok&&j<=p+1;j++) if(t>0?b[j].h>v:b[j].l<v) ok=false; if(!ok) continue;
+            if(!z.empty()&&z.back().t==t){ if(t>0?v>z.back().p:v<z.back().p) z.back()={p,v,t}; } else z.push_back({p,v,t}); }
+        while(!z.empty()&&z.back().t!=side) z.pop_back(); if(z.size()<4) continue;
+        const R_Piv& X=z[z.size()-4],&A=z[z.size()-3],&B=z[z.size()-2],&C=z.back();
+        if((double)(d-C.i)>(C.i-X.i)/3.0*3.5) continue;
+        double len[4]={double(A.i-X.i),double(B.i-A.i),double(C.i-B.i),double(d-C.i)},sum=len[0]+len[1]+len[2]+len[3]; bool sym=true;
+        for(double l:len){ double o=(sum-l)/3; if(o<=0||std::fabs(l-o)/o>2.5) sym=false; } if(!sym) continue;
+        bool clean=true; for(int j=C.i+1;j<d;j++) if(side>0?(b[j].l<D||b[j].h>C.p):(b[j].h>D||b[j].l<C.p)) clean=false; if(!clean) continue;
+        if(side>0?!(X.p<A.p&&B.p<A.p&&C.p>B.p&&D<C.p):!(X.p>A.p&&B.p>A.p&&C.p<B.p&&D>C.p)) continue;
+        if(R_Harm(X.p,A.p,B.p,C.p,D)) return true; }
+    return false; }
+static int IxR_HarmonicD(const IxB& b,double atr){ (void)atr; if(b.size()<30) return 0; return (R_HarmSide(b,1)?1:0)-(R_HarmSide(b,-1)?1:0); }
+
+// ---- Breakout Pattern Setup [WillyAlgoTrader]: converging boundary channel breakout
+struct R_Line{ double x1=0,y1=0,x2=0,y2=0; double at(double x)const{ double d=x2-x1; return std::fabs(d)>1e-10?y1+(y2-y1)*(x-x1)/d:y1; } };
+static bool R_Fit(const int* x,const double* y,int m,double dev,double touch,int sign,R_Line& out){
+    int best=0; bool found=false;
+    for(int a=0;a<m-1;a++) for(int c=a+1;c<m;c++){ if(x[a]==x[c]) continue; R_Line l{(double)x[a],y[a],(double)x[c],y[c]}; bool ok=true; int t=0;
+        for(int k=0;k<m;k++){ double d=y[k]-l.at(x[k]); if(sign*d>dev){ ok=false; break; } if(std::fabs(d)<=touch) t++; }
+        if(ok&&t>=2&&t>best){ best=t; out=l; found=true; } }
+    return found; }
+static int IxR_BreakoutChannel(const IxB& b,double atr){ (void)atr; int n=(int)b.size(); const int P=5,MW=120,WARM=130; if(n<=WARM) return 0;
+    auto a=IxAtrS(b,20); std::vector<double> cum(n); double s=0; for(int i=0;i<n;i++){ s+=b[i].v; cum[i]=s; }
+    std::vector<std::pair<int,double>> hs,ls; R_Line U,L; bool act=false,trade=false,tp1=false; int dir=0,det=0,brk=0,out=0; double wid=0,entry=0,sl=0,t1=0,t3=0;
+    for(int i=0;i<n;i++){ out=0; int p=i-P; bool ph=p>=P&&IxPivH(b,p,P,P), pl=p>=P&&IxPivL(b,p,P,P);
+        if(ph) hs.push_back({p,b[p].h}); if(pl) ls.push_back({p,b[p].l});
+        if((ph||pl||i%10==0)&&!act&&!trade&&i>=WARM&&hs.size()>=2&&ls.size()>=2){
+            int hx[16],lx[16]; double hy[16],ly[16]; int hm=0,lm=0;
+            for(int k=(int)hs.size()-1,c=0;k>=0&&c<16;k--,c++) if(i-hs[k].first<=MW){ hx[hm]=hs[k].first; hy[hm++]=hs[k].second; }
+            for(int k=(int)ls.size()-1,c=0;k>=0&&c<16;k--,c++) if(i-ls[k].first<=MW){ lx[lm]=ls[k].first; ly[lm++]=ls[k].second; }
+            R_Line u,l; double at=a[i];
+            if(R_Fit(hx,hy,hm,at*0.3,at*0.15,1,u)&&R_Fit(lx,ly,lm,at*0.3,at*0.15,-1,l)){
+                double hmin=std::min(u.x1,u.x2),hmax=std::max(u.x1,u.x2),lmin=std::min(l.x1,l.x2),lmax=std::max(l.x1,l.x2);
+                double os=std::max(hmin,lmin),oe=std::min(hmax,lmax),mh=0;
+                if(oe>os){ int ns=std::max((int)((oe-os)/5.0),2); for(int k=0;k<=ns;k++){ double x=os+(oe-os)*k/ns; mh=std::max(mh,u.at(x)-l.at(x)); } }
+                else { double mx=(hmin+hmax+lmin+lmax)/4; mh=std::fabs(u.at(mx)-l.at(mx)); }
+                double sx=std::min(hmin,lmin),un=u.at(i),ln=l.at(i),wn=un-ln,ws=u.at(sx)-l.at(sx);
+                double conv=ws>0?1-wn/ws:0;
+                bool inside=wn>0&&b[i-1].c<=un&&b[i-1].c>=ln;
+                bool volOk=true;
+                if(b[i].v>0){ double vs=0; for(int k=i-19;k<=i;k++) vs+=b[k].v; vs/=20;
+                    int st=std::max(0,(int)sx), bars=std::min(std::max(i-st,1),i), pre=std::min(bars,st);
+                    double in=(cum[i]-cum[i-bars])/bars, pr=pre>0?(cum[i-bars]-(i-bars-pre>=0?cum[i-bars-pre]:0))/pre:vs;
+                    volOk=(pr!=0?in/pr:1.0)<0.85; }
+                if(inside&&conv>=0.02&&wn>=at*0.5&&wn<at*10&&volOk){ act=true; U=u; L=l; wid=mh; det=i; dir=0; } } }
+        if(act&&dir==0&&i>=WARM){ double un=U.at(i),ln=L.at(i),c=b[i].c; int d=c>un?1:(c<ln?-1:0);
+            if(d){ dir=d; brk=i; entry=c; sl=d>0?ln:un; double tgt=(d>0?un:ln)+d*wid, full=std::fabs(tgt-entry); t1=entry+d*full/3; t3=entry+d*full; tp1=false; trade=true; out=d; } }
+        if(act&&dir==0&&i-det>MW) act=false;
+        if(trade&&dir){ bool done=false;
+            if(i>brk){ bool h1=dir>0?b[i].h>=t1:b[i].l<=t1, h3=dir>0?b[i].h>=t3:b[i].l<=t3, hsl=dir>0?b[i].l<=sl:b[i].h>=sl;
+                if(hsl) done=true; else { if(h1&&!tp1){ tp1=true; sl=entry; } if(h3) done=true; }
+                if(i-brk>MW*3) done=true; }
+            if(done){ trade=false; act=false; dir=0; } } }
+    return out; }
+
+// Batch M: major support/resistance, reversal and breakout engines.
+// Each Mj function: newest signal within the last 3 candles (+1/-1), else 0; lv gets up to 8 unbroken levels nearest the last close.
+struct M_Sig{ int bar=-100, dir=0; void add(int i,int d){ if(d){ bar=i; dir=d>0?1:-1; } } int get(int n) const { return n-1-bar<=2?dir:0; } };
+static void M_emit(std::vector<double>* lv,std::vector<double>& c,double px){
+    if(!lv||c.empty()) return; std::sort(c.begin(),c.end()); c.erase(std::unique(c.begin(),c.end()),c.end());
+    std::stable_sort(c.begin(),c.end(),[px](double a,double b){ return std::fabs(a-px)<std::fabs(b-px); });
+    for(size_t i=0;i<c.size()&&i<8;i++) if(std::isfinite(c[i])) lv->push_back(c[i]); }
+// true when no close from bar `from` on has gone beyond p (side +1 = resistance, -1 = support)
+static bool M_holds(const IxB& b,int from,double p,int side){ for(int i=std::max(0,from);i<(int)b.size();i++) if(side>0?b[i].c>p:b[i].c<p) return false; return true; }
+
+// ---- ForexBee: two-pivot-test S/R zones, retests, candle patterns at zones, zone breaks
+static int MjForexBeeZones(const IxB& b,double atr,std::vector<double>* lv){
+    (void)atr; const int L=10,n=(int)b.size(); if(n<2*L+2) return 0;
+    struct Z{ double hi,lo; int start; bool away; };
+    std::vector<Z> R,S; M_Sig sig; double phH=0,phU=0,plL=0,plB=0; bool hasH=false,hasL=false;
+    auto body=[&](int i){ return std::fabs(b[i].o-b[i].c); }; auto rng=[&](int i){ return b[i].h-b[i].l; };
+    for(int i=2;i<n;i++){
+        int p=i-L, vote=0;
+        if(p>=L&&IxPivH(b,p,L,L)){ double h=b[p].h,u=std::max(b[p].o,b[p].c);
+            if(hasH&&h<phH&&h>phU) R.push_back({phH,phU,i,true});
+            phH=h; phU=u; hasH=true; }
+        if(p>=L&&IxPivL(b,p,L,L)){ double l=b[p].l,m=std::min(b[p].o,b[p].c);
+            if(hasL&&l>plL&&l<plB) S.push_back({plB,plL,i,true});
+            plL=l; plB=m; hasL=true; }
+        double c=b[i].c;
+        for(int k=(int)R.size()-1;k>=0;k--){ Z& z=R[k];
+            if(c>z.hi){ vote+=1; R.erase(R.begin()+k); continue; }
+            if(i-z.start>200){ R.erase(R.begin()+k); continue; }
+            if(c<z.lo) z.away=true;
+            if(z.away&&c>=z.lo&&c<=z.hi&&i-z.start>2){ vote-=1; z.away=false; } }
+        for(int k=(int)S.size()-1;k>=0;k--){ Z& z=S[k];
+            if(c<z.lo){ vote-=1; S.erase(S.begin()+k); continue; }
+            if(i-z.start>200){ S.erase(S.begin()+k); continue; }
+            if(c>z.hi) z.away=true;
+            if(z.away&&c<=z.hi&&c>=z.lo&&i-z.start>2){ vote+=1; z.away=false; } }
+        const TrBar &x=b[i],&y=b[i-1];
+        bool big=body(i)>rng(i)*0.6, small1=body(i-1)<rng(i-1)*0.3, big2=body(i-2)>rng(i-2)*0.6;
+        bool evn=big&&x.o>x.c&&small1&&big2&&b[i-2].o<b[i-2].c;
+        bool mor=big&&x.o<x.c&&small1&&big2&&b[i-2].o>b[i-2].c;
+        bool inside=x.h<y.h&&x.l>y.l&&body(i-1)>rng(i-1)*0.4;
+        double t=rng(i-1)/100*5, t6=rng(i-1)/100*60;
+        bool bp=rng(i)>0&&rng(i-1)>0&&body(i)/rng(i)*100>60&&body(i-1)/rng(i-1)*100>60;
+        bool tbc=bp&&x.l>y.l-t&&x.l<y.l+t&&x.c>y.l+t6&&y.o>y.c&&y.c-y.l<t&&x.o-x.l<t;
+        bool ttc=bp&&x.h>y.h-t&&x.h<y.h+t&&x.c<y.h-t6&&y.o<y.c&&y.h-y.c<t&&x.h-x.o<t;
+        auto in=[](const std::vector<Z>& v,double q){ for(auto& z:v) if(q<z.hi&&q>z.lo) return true; return false; };
+        if((evn||inside)&&in(R,y.h)) vote-=1;
+        if(ttc&&in(R,std::max(x.h,y.h))) vote-=1;
+        if((mor||inside)&&in(S,y.l)) vote+=1;
+        if(tbc&&in(S,std::min(x.l,y.l))) vote+=1;
+        sig.add(i,vote);
+    }
+    if(lv){ std::vector<double> c; for(auto& z:R){ c.push_back(z.hi); c.push_back(z.lo); } for(auto& z:S){ c.push_back(z.hi); c.push_back(z.lo); } M_emit(lv,c,b.back().c); }
+    return sig.get(n); }
+
+// ---- AlgoAlpha breakout and retest: nearest remembered swing retested by an opposite pivot
+static int MjAlgoBreakRetest(const IxB& b,double atr,std::vector<double>* lv){
+    (void)atr; const int L=7,R=3,n=(int)b.size(); if(n<L+R+2) return 0;
+    auto a=IxAtrS(b,40); struct P{ double price; int idx; };
+    std::vector<P> H,Lo; M_Sig sig;
+    auto nearest=[](const std::vector<P>& v,double q){ int m=0; for(int k=1;k<(int)v.size();k++) if(std::fabs(v[k].price-q)<std::fabs(v[m].price-q)) m=k; return m; };
+    for(int i=L+R;i<n;i++){ int p=i-R, vote=0; bool ph=IxPivH(b,p,L,R), pl=IxPivL(b,p,L,R);
+        if(ph){ H.insert(H.begin(),{b[p].h,p}); if(H.size()>3) H.pop_back(); }
+        if(pl){ Lo.insert(Lo.begin(),{b[p].l,p}); if(Lo.size()>3) Lo.pop_back(); }
+        double tol=a[i]*2.0;
+        if(ph&&!Lo.empty()){ int m=nearest(Lo,b[p].h); if(std::fabs(Lo[m].price-b[p].h)<tol&&b[p].l<Lo[m].price) vote-=1; Lo.erase(Lo.begin()+m); }
+        if(pl&&!H.empty()){ int m=nearest(H,b[p].l); if(std::fabs(H[m].price-b[p].l)<tol&&b[p].h>H[m].price) vote+=1; H.erase(H.begin()+m); }
+        sig.add(i,vote); }
+    if(lv){ std::vector<double> c; for(auto& q:H) if(M_holds(b,q.idx+1,q.price,1)) c.push_back(q.price); for(auto& q:Lo) if(M_holds(b,q.idx+1,q.price,-1)) c.push_back(q.price); M_emit(lv,c,b.back().c); }
+    return sig.get(n); }
+
+// ---- AlgoAlpha liquidity levels: sweeps and high-volume breakouts of sampled swing levels
+static int MjAlgoLiquiditySweep(const IxB& b,double atr,std::vector<double>* lv){
+    (void)atr; const int n=(int)b.size(); if(n<30) return 0;
+    long long step=0; for(int i=1;i<n;i++){ long long d=b[i].t-b[i-1].t; if(d>0&&(!step||d<step)) step=d; }
+    auto vma=IxSmaS(NxVol(b),20);
+    std::vector<double> R,S; int s[3]={-1,-1,-1}; M_Sig sig;   // s = last three sampled bars, newest first
+    for(int i=0;i<n;i++){ bool samp=((step?b[i].t/step:(long long)i)%8)==0; int vote=0;
+        if(samp){ s[2]=s[1]; s[1]=s[0]; s[0]=i; }
+        if(s[0]<0) continue;
+        if(samp&&s[2]>=0){
+            if(b[s[1]].h>b[s[0]].h&&b[s[2]].h<b[s[1]].h) R.push_back(b[s[1]].h);
+            if(b[s[1]].l<b[s[0]].l&&b[s[2]].l>b[s[1]].l) S.push_back(b[s[1]].l); }
+        const TrBar& x=b[i]; const TrBar& z=b[s[0]]; int dir=z.c>z.o?1:-1;
+        bool vol=vma[i]<=0||x.v/vma[i]>2.0;
+        bool bs=false,ss=false,bu=false,bd=false;
+        for(int k=(int)R.size()-1;k>=0;k--){ double y=R[k];
+            if(x.h>y&&x.o<y&&x.c<y) bs=true;
+            if(dir==1&&x.c>y) bu=true;
+            if(z.h>y) R.erase(R.begin()+k); }
+        for(int k=(int)S.size()-1;k>=0;k--){ double y=S[k];
+            if(x.l<y&&x.o>y&&x.c>y) ss=true;
+            if(dir==-1&&x.c<y) bd=true;
+            if(z.l<y) S.erase(S.begin()+k); }
+        vote=(ss?1:0)-(bs?1:0); if(vol) vote+=(bu?1:0)-(bd?1:0);
+        sig.add(i,vote); }
+    if(lv){ std::vector<double> c; double px=b.back().c; for(double y:R) if(y>=px) c.push_back(y); for(double y:S) if(y<=px) c.push_back(y); M_emit(lv,c,px); }
+    return sig.get(n); }
+
+// ---- RSI range boxes: signal when momentum leaves the range; levels = wick box and close (orderblock) box edges
+static int MjRsiRangeOB(const IxB& b,double atr,std::vector<double>* lv){
+    (void)atr; const int n=(int)b.size(),N=14; if(n<N+2) return 0;
+    auto sma=IxSmaS(IxClose(b),200);
+    struct E{ double p; int side; };
+    std::vector<E> old; M_Sig sig; double up=0,dn=0,sh=0,sl=0,hc=0,lc=0,bh=0,bl=0,oh=NAN,ol=NAN; bool in=false;
+    for(int i=1;i<n;i++){ double d=b[i].c-b[i-1].c,u=d>0?d:0,w=d<0?-d:0;
+        if(i<=N){ up+=u/N; dn+=w/N; if(i<N) continue; } else { up=(up*(N-1)+u)/N; dn=(dn*(N-1)+w)/N; }
+        double rsi=dn==0?100:(up==0?0:100-100/(1+up/dn)), adj=rsi-50;
+        double cen=(i>=199&&b[i].c>sma[i])?5:-5; bool rc=adj>=cen-2&&adj<=cen+2; int vote=0;
+        old.erase(std::remove_if(old.begin(),old.end(),[&](const E& e){ return e.side>0?b[i].c>e.p:b[i].c<e.p; }),old.end());
+        if(rc&&!in){ in=true; sh=bh=b[i].h; sl=bl=b[i].l; hc=lc=b[i].c; oh=ol=b[i].c; }
+        else if(rc){ hc=std::max(hc,b[i].c); lc=std::min(lc,b[i].c); bh=sh; bl=sl;
+            if(hc<=sh&&lc>=sl){ oh=hc; ol=lc; } else { oh=NAN; ol=NAN; }
+            sh=std::max(sh,b[i].h); sl=std::min(sl,b[i].l); }
+        else if(in){ in=false; vote=adj>cen+2?1:-1;
+            E es[4]={{bh,1},{bl,-1},{oh,1},{ol,-1}};
+            for(auto& e:es) if(std::isfinite(e.p)&&!(e.side>0?b[i].c>e.p:b[i].c<e.p)) old.push_back(e);
+            if(old.size()>40) old.erase(old.begin(),old.begin()+(old.size()-40)); }
+        sig.add(i,vote); }
+    if(lv){ std::vector<double> c; for(auto& e:old) c.push_back(e.p); if(in){ c.push_back(bh); c.push_back(bl); if(std::isfinite(oh)){ c.push_back(oh); c.push_back(ol); } } M_emit(lv,c,b.back().c); }
+    return sig.get(n); }
+
+// ---- AlgoAlpha reversal and breakout: flat shelves of the smoothed high/low channel
+static int MjAlgoRevBreak(const IxB& b,double atr,std::vector<double>* lv){
+    (void)atr; const int n=(int)b.size(),N=20; if(n<2*N+1) return 0;
+    std::vector<double> H,Lw; for(auto& x:b){ H.push_back(x.h); Lw.push_back(x.l); }
+    auto wh=NxWma(H,N),wl=NxWma(Lw,N); auto vma=IxSmaS(NxVol(b),N);
+    double hs=NAN,ls=NAN,ph=NAN,pl=NAN,phs=NAN,pls=NAN; M_Sig sig; int state=0;
+    int lbu=-100,lbd=-100,lBU=-100,lBD=-100,lru=-100,lrd=-100;
+    for(int i=2*N-2;i<n;i++){
+        double h=wh[i],l=wl[i]; for(int j=i-N+1;j<i;j++){ h=std::max(h,wh[j]); l=std::min(l,wl[j]); }
+        if(h==ph) hs=ph; if(l==pl) ls=pl; ph=h; pl=l;
+        const TrBar& x=b[i]; int dir=x.c>x.o?1:-1; bool vol=vma[i]<=0||x.v/vma[i]>2.0;
+        bool brk=dir==1&&x.c>hs&&x.o<hs, bdn=dir==-1&&x.c<ls&&x.o>ls;
+        bool BU=(brk||(i-lbu<=4&&dir==1))&&vol&&!(i-lBU<=3);
+        bool BD=(bdn||(i-lbd<=4&&dir==-1))&&vol&&!(i-lBD<=3);
+        bool ru=x.l<ls&&x.c>ls&&!(i-lru<=4), rd=x.h>hs&&x.c<hs&&!(i-lrd<=4);
+        if(brk) lbu=i; if(bdn) lbd=i; if(BU) lBU=i; if(BD) lBD=i; if(ru) lru=i; if(rd) lrd=i;
+        if(BU) state=1; if(BD) state=-1;
+        bool xo=i>0&&x.l>ls&&b[i-1].l<=pls, xu=i>0&&x.h<hs&&b[i-1].h>=phs;
+        if((xo&&state==-1)||(xu&&state==1)) state=0;
+        phs=hs; pls=ls;
+        int vote=(BU?1:0)-(BD?1:0); if(!vote) vote=(ru&&state!=-1?1:0)-(rd&&state!=1?1:0);
+        sig.add(i,vote); }
+    if(lv){ std::vector<double> c; double px=b.back().c; if(hs>=px) c.push_back(hs); if(ls<=px) c.push_back(ls); M_emit(lv,c,px); }
+    return sig.get(n); }
+
+// ---- AlgoAlpha smart money: close through the latest 25/25 swing high or low (BOS / CHoCH)
+static int MjAlgoSmartMoney(const IxB& b,double atr,std::vector<double>* lv){
+    (void)atr; const int n=(int)b.size(),L=25; if(n<2*L+1) return 0;
+    double h=NAN,l=NAN; bool ha=false,la=false; M_Sig sig;
+    for(int i=2*L;i<n;i++){ int p=i-L;
+        if(IxPivH(b,p,L,L)){ h=b[p].h; ha=true; }
+        if(IxPivL(b,p,L,L)){ l=b[p].l; la=true; }
+        int vote=0;
+        if(ha&&b[i].c>h){ vote+=1; ha=false; }
+        if(la&&b[i].c<l){ vote-=1; la=false; }
+        sig.add(i,vote); }
+    if(lv){ std::vector<double> c; if(ha) c.push_back(h); if(la) c.push_back(l); M_emit(lv,c,b.back().c); }
+    return sig.get(n); }
+
+// ---- MarkitTick: last five 5/5 pivot levels per side, signal on close crossing one
+static int MjMarkitSRBreak(const IxB& b,double atr,std::vector<double>* lv){
+    (void)atr; const int n=(int)b.size(),L=5; if(n<2*L+2) return 0;
+    std::vector<double> R,S; M_Sig sig;
+    for(int i=1;i<n;i++){ int p=i-L, vote=0;
+        if(p>=L&&IxPivH(b,p,L,L)){ R.insert(R.begin(),b[p].h); if(R.size()>5) R.pop_back(); }
+        if(p>=L&&IxPivL(b,p,L,L)){ S.insert(S.begin(),b[p].l); if(S.size()>5) S.pop_back(); }
+        double c=b[i].c,q=b[i-1].c; int u=0,d=0;
+        for(int k=(int)R.size()-1;k>=0;k--) if(c>R[k]&&q<=R[k]){ u++; R.erase(R.begin()+k); }
+        for(int k=(int)S.size()-1;k>=0;k--) if(c<S[k]&&q>=S[k]){ d++; S.erase(S.begin()+k); }
+        vote=(u>0)-(d>0); sig.add(i,vote); }
+    if(lv){ std::vector<double> c; double px=b.back().c; for(double y:R) if(y>=px) c.push_back(y); for(double y:S) if(y<=px) c.push_back(y); M_emit(lv,c,px); }
+    return sig.get(n); }
+
+// ---- AlphaX Edge: merged S/R zones, breakouts, retests and the confluence entry signal
+static int MjAlphaXEdge(const IxB& b,double atrIn,std::vector<double>* lv){
+    (void)atrIn; const int n=(int)b.size(); if(n<40) return 0;
+    auto C=IxClose(b); auto at=IxAtrS(b,14), at20=IxAtrS(b,20);
+    auto e21=IxEmaS(C,21),e50=IxEmaS(C,50),e200=IxEmaS(C,200),e20=IxEmaS(C,20),m12=IxEmaS(C,12),m26=IxEmaS(C,26);
+    std::vector<double> macd(n),V=NxVol(b),rsi=IxRsiS(b,14); for(int i=0;i<n;i++) macd[i]=m12[i]-m26[i];
+    auto msig=IxEmaS(macd,9),rsm=IxEmaS(rsi,5),vma=IxSmaS(V,20),bbm=IxSmaS(C,20),sd=NxStd(C,20);
+    std::vector<double> stk(n,50),mom(n,0),src(n,0);
+    for(int i=0;i<n;i++){ double h=NxHi(b,i,14),l=NxLo(b,i,14); if(h>l) stk[i]=100*(b[i].c-l)/(h-l);
+        src[i]=b[i].c-((NxHi(b,i,20)+NxLo(b,i,20))/2+e20[i])/2;
+        if(i>=19){ double sx=0,sy=0,sxy=0,sxx=0; for(int k=0;k<20;k++){ double y=src[i-19+k]; sx+=k; sy+=y; sxy+=k*y; sxx+=(double)k*k; } double m=(20*sxy-sx*sy)/(20*sxx-sx*sx); mom[i]=(sy-m*sx)/20+m*19; } }
+    auto std3=IxSmaS(stk,3);
+    std::vector<double> tr(n,0),pd(n,0),md(n,0),dip(n,0),dim(n,0),dx(n,0);
+    for(int i=1;i<n;i++){ double u=b[i].h-b[i-1].h,d=b[i-1].l-b[i].l; pd[i]=(u>d&&u>0)?u:0; md[i]=(d>u&&d>0)?d:0; tr[i]=std::max({b[i].h-b[i].l,std::fabs(b[i].h-b[i-1].c),std::fabs(b[i].l-b[i-1].c)}); }
+    auto t14=NxRma(tr,14),p14=NxRma(pd,14),q14=NxRma(md,14);
+    for(int i=0;i<n;i++){ if(t14[i]<=0) continue; dip[i]=100*p14[i]/t14[i]; dim[i]=100*q14[i]/t14[i]; double s=dip[i]+dim[i]; dx[i]=100*std::fabs(dip[i]-dim[i])/(s==0?1:s); }
+    auto adx=NxRma(dx,14);
+    struct Z{ double level,up,lo; int first,touches,breakBar; bool sup,broken,retested; };
+    std::vector<Z> zs; M_Sig sig; int lastBrk=0,lastSig=0,trend=0,lastTrend=0;
+    double th=NAN,thp=NAN,tl=NAN,tlp=NAN;
+    double pRL=NAN,pPL=NAN,cRL=NAN,cPL=NAN,pRH=NAN,pPH=NAN,cRH=NAN,cPH=NAN; int pRLB=-1,cRLB=-1,pRHB=-1,cRHB=-1;
+    bool sqzPrev=false;
+    for(int i=1;i<n;i++){
+        const TrBar& x=b[i]; double A=at[i];
+        auto pivot=[&](double price,bool low){
+            int idx=-1; for(int k=0;k<(int)zs.size();k++) if(std::fabs(zs[k].level-price)<A*1.2){ idx=k; break; }
+            if(idx>=0){ Z& z=zs[idx]; z.level=(z.level*z.touches+price)/(z.touches+1); z.touches++; if(low) z.sup=true; z.up=z.level+A*0.25; z.lo=z.level-A*0.25; }
+            else { if(zs.size()>=6) zs.erase(zs.begin()); zs.push_back({price,price+A*0.25,price-A*0.25,i-7,1,0,low,false,false}); } };
+        if(i>=14&&IxPivH(b,i-7,7,7)) pivot(b[i-7].h,false);
+        if(i>=14&&IxPivL(b,i-7,7,7)) pivot(b[i-7].l,true);
+        double body=std::fabs(x.c-x.o),rng=x.h-x.l,uw=x.h-std::max(x.c,x.o),lw=std::min(x.c,x.o)-x.l;
+        bool noVol=vma[i]<=0, spike=x.v>vma[i]*1.4, above=x.v>vma[i];
+        bool di=adx[i]>22, sBull=di&&dip[i]>dim[i], sBear=di&&dim[i]>dip[i];
+        bool ob=rsi[i]>70, os=rsi[i]<30;
+        bool atS=false,atR=false,bUp=false,bDn=false,rUp=false,rDn=false;
+        for(int k=(int)zs.size()-1;k>=0;k--){ Z& z=zs[k];
+            if(i-z.first>250){ zs.erase(zs.begin()+k); continue; }
+            bool conf=z.touches>=2;
+            if(!z.broken&&conf&&x.l<=z.up&&x.h>=z.lo){ if(z.sup) atS=true; else atR=true; }
+            if(!z.broken&&conf&&i-lastBrk>=10){
+                bool volOK=noVol||spike||above, strong=body>rng*0.4;
+                if(!z.sup&&x.c>z.up+A*0.15&&b[i-1].c<=z.up&&volOK&&strong&&(!ob||sBull)){ z.broken=true; z.breakBar=i; bUp=true; lastBrk=i; z.sup=true; }
+                if(z.sup&&!z.broken&&x.c<z.lo-A*0.15&&b[i-1].c>=z.lo&&volOK&&strong&&(!os||sBear)){ z.broken=true; z.breakBar=i; bDn=true; lastBrk=i; z.sup=false; } }
+            if(z.broken&&!z.retested&&i-z.breakBar<=12&&i-z.breakBar>=2){
+                if(z.sup&&x.l<=z.up&&x.l>=z.lo&&x.c>z.level&&x.c>x.o){ z.retested=true; rUp=true; }
+                if(!z.sup&&x.h>=z.lo&&x.h<=z.up&&x.c<z.level&&x.c<x.o){ z.retested=true; rDn=true; } } }
+        if(i>=24&&IxPivH(b,i-12,12,12)){ thp=th; th=b[i-12].h; }
+        if(i>=24&&IxPivL(b,i-12,12,12)){ tlp=tl; tl=b[i-12].l; }
+        bool sb=th>thp&&tl>tlp, ss=th<thp&&tl<tlp;
+        if(sb&&trend!=1&&i-lastTrend>=18){ trend=1; lastTrend=i; }
+        if(ss&&trend!=-1&&i-lastTrend>=18){ trend=-1; lastTrend=i; }
+        // RSI divergence
+        if(i>=10){ int p=i-5; bool rl=true,rh=true; for(int j=p-5;j<=p+5;j++){ if(rsi[j]<rsi[p]) rl=false; if(rsi[j]>rsi[p]) rh=false; }
+            if(rl){ pRL=cRL; pPL=cPL; pRLB=cRLB; cRL=rsi[p]; cPL=IxPivL(b,p,5,5)?b[p].l:NAN; cRLB=p; }
+            if(rh){ pRH=cRH; pPH=cPH; pRHB=cRHB; cRH=rsi[p]; cPH=IxPivH(b,p,5,5)?b[p].h:NAN; cRHB=p; } }
+        bool dvU=cPL<pPL&&cRL>pRL&&i-cRLB<=3&&cRLB-pRLB>=5&&cRLB-pRLB<=50;
+        bool dvD=cPH>pPH&&cRH<pRH&&i-cRHB<=3&&cRHB-pRHB>=5&&cRHB-pRHB<=50;
+        bool slU=i>=2&&rsm[i]>rsm[i-1]&&rsm[i]>rsm[i-2], slD=i>=2&&rsm[i]<rsm[i-1]&&rsm[i]<rsm[i-2];
+        double hist=macd[i]-msig[i],hp=macd[i-1]-msig[i-1];
+        int mu=(slU&&rsi[i]>40)+(macd[i]>msig[i])+(hist>hp)+(stk[i]>std3[i]&&stk[i]<80);
+        int md_=(slD&&rsi[i]<60)+(macd[i]<msig[i])+(hist<hp)+(stk[i]<std3[i]&&stk[i]>20);
+        bool sqz=i>=19&&bbm[i]-2*sd[i]>e20[i]-1.5*at20[i]&&bbm[i]+2*sd[i]<e20[i]+1.5*at20[i];
+        bool fired=sqzPrev&&!sqz; sqzPrev=sqz;
+        bool mUp=mom[i]>0&&mom[i]>mom[i-1], mDn=mom[i]<0&&mom[i]<mom[i-1];
+        bool engU=x.c>x.o&&b[i-1].c<b[i-1].o&&x.c>b[i-1].o&&x.o<b[i-1].c, engD=x.c<x.o&&b[i-1].c>b[i-1].o&&x.c<b[i-1].o&&x.o>b[i-1].c;
+        bool pinU=lw>body*2&&lw>uw*2&&rng>A*0.5, pinD=uw>body*2&&uw>lw*2&&rng>A*0.5;
+        bool fa=e21[i]>e50[i];
+        int cu=atS+bUp+rUp+(trend==1||sb)+(mu>=2)+(dvU||engU||pinU)+(above&&x.c>x.o)+((fa&&e50[i]>e200[i])||(x.c>e200[i]&&fa))+sBull+((fired||!sqz)&&mUp);
+        int cd=atR+bDn+rDn+(trend==-1||ss)+(md_>=2)+(dvD||engD||pinD)+(above&&x.c<x.o)+((e21[i]<e50[i]&&e50[i]<e200[i])||(x.c<e200[i]&&!fa))+sBear+((fired||!sqz)&&mDn);
+        bool common=i-lastSig>=12&&(di||fired)&&rng>0&&body/rng>0.35&&!((bUp&&ob)||(bDn&&os))&&A>0&&std::fabs(x.c-e21[i])/A<=3.5;
+        bool L=common&&cu>=4&&x.c>x.o&&(atS||bUp||rUp||trend==1);
+        bool S=common&&cd>=4&&x.c<x.o&&(atR||bDn||rDn||trend==-1);
+        if(L||S) lastSig=i;
+        int vote=(int)L-(int)S; if(!vote) vote=(int)bUp-(int)bDn; if(!vote) vote=(int)rUp-(int)rDn;
+        sig.add(i,vote); }
+    if(lv){ std::vector<double> c; double px=b.back().c; for(auto& z:zs) if(z.touches>=2&&!z.broken&&(z.sup?px>=z.lo:px<=z.up)) c.push_back(z.level); M_emit(lv,c,px); }
+    return sig.get(n); }
+
 static const TrIndDef kTrInd[]={
     {"Ichimoku","Ichimoku",IxIchi},{"Order block","Order block",IxOb},{"Fair value gap","Fair value gap",IxFvg},{"Liquidity sweep","Liquidity sweep",IxSweep},
     {"FVG Positioning Average","FVG average",IxFvgAvg},{"FVG + Liquidity Sweep + CISD","FVG sweep CISD",IxFvgSweepCisd},{"FVG Trailing Stop","FVG trail",IxFvgTrail},{"FVG Sessions","FVG session",IxFvgSession},{"FVG Channel","FVG channel",IxFvgChannel},
@@ -3551,13 +4557,29 @@ static const TrIndDef kTrInd[]={
     {"MSS Sweeps","MSS sweeps",IxMssSweep},{"CHoCH Sweep","CHoCH sweep",IxChochSweep},{"KNN Supertrend Horizon","KNN supertrend",IxKnnSuper},{"Structure & Trend Dashboard","Trend flip",IxTrendFlip},{"Short-Term Order Block Rejections","OB rejection",IxObReject},
     {"Valid BOS Pullback","BOS pullback",IxBosPull},{"HTF CISD Projections","CISD",IxCisd},{"AMD POC Trade Setup","AMD POC",IxAmd},{"Higher Timeframe Stochastic Buckets","Stochastic buckets",IxStochBucket},{"MS Fib Quarters","MS fib",IxMsFib},
     {"Volumetric Regression Heatmap","Regression",IxRegression},{"Price Pattern Match","Pattern match",IxPatternMatch},{"Matrix Profile","Matrix profile",IxMatrixProfile},{"NQES Week Day Probability","Session break",IxSessionBreak},{"Smart Money Concepts","SMC break",IxSmc},{"Sweeps & IFVGs","Sweeps IFVG",IxSweepIfvg},
-    {"MA cross SR","MA cross",IxMaCross},{"AI Volume Breakout","Volume breakout",IxVolBreakout},{"Support Resistance Stop","SR stop",IxIronSR},{"Scalper Pro Gold","Gold breakout",IxScalperProGold},{"Smart Grid Pullback","Smart grid",IxSmartGrid},{"Scalping Ichimoku","Ichimoku scalp",IxIchiScalp},{"Bollinger RSI ADX","BB RSI ADX",IxBbRsiAdx},{"Scalping RSI Cross","RSI cross",IxRsiCross},{"Gold KNN Scalper","Gold KNN",IxGoldKnn},{"Liquidity Sniper Pro","Liq sniper",IxLiqSniper},{"ITG Scalper","ITG scalper",IxItg},{"EMA ADX RSI Scalper","EMA ADX RSI",IxEmaAdxRsi},{"Liquidity Zones","Liq zones",IxLiqZones},{"Adaptive Breakout","Adaptive break",IxAdaptBreak},{"Scalping PullBack Tool","PAC pullback",IxPacPull},{"AI Trend Navigator","Trend navigator",IxKnnTurn},{"Scalping Swing Tool","PAC swing",IxPacSwing},{"Trend Channel Breaks","Channel break",IxChannelBreak},{"Liquidity Sweep Filter","Sweep filter",IxSweepFilter},{"SR Retest Signals","SR retest",IxRetest},{"ICT Target Liquidity","ICT sweep",IxIctSweep},{"Golden Pocket Zones","Golden pocket",IxGoldenPocket},{"AI SuperTrend KNN","AI SuperTrend",IxAiSuper},{"Gold Breakout Trader","Gold box",IxGoldBox},{"Liquidity Grab Zones","Grab zones",IxGrabZone},{"ORB EMA Intraday","ORB EMA",IxOrbEma},{"Scalping Screener","Screener",IxScreener},{"Liquidity Entry Signals","Liq entry",IxLiqEntry},{"H4 Pressure Zones","H4 pressure",IxH4Press},{"Gold NN Forecast","Gold NN",IxNnGold},{"AI Trend Detector","AI gauge",IxTrendGauge},{"Strong Gold Signals","Gold RSI",IxGoldRsi},{"Strong Gold Zones","Gold zones",IxGoldGrid},{"Ultra Scalper Pro","Ultra scalper",IxUltra},{"Ultimate Scalping 2","Regime scalp",IxRegimeScalp},{"Liquidity Sweep Hunter","Sweep hunter",IxSweepHunter},{"Pro Scalper AI","Pro scalper",IxProScalp}
+    {"MA cross SR","MA cross",IxMaCross},{"AI Volume Breakout","Volume breakout",IxVolBreakout},{"Support Resistance Stop","SR stop",IxIronSR},{"Scalper Pro Gold","Gold breakout",IxScalperProGold},{"Smart Grid Pullback","Smart grid",IxSmartGrid},{"Scalping Ichimoku","Ichimoku scalp",IxIchiScalp},{"Bollinger RSI ADX","BB RSI ADX",IxBbRsiAdx},{"Scalping RSI Cross","RSI cross",IxRsiCross},{"Gold KNN Scalper","Gold KNN",IxGoldKnn},{"Liquidity Sniper Pro","Liq sniper",IxLiqSniper},{"ITG Scalper","ITG scalper",IxItg},{"EMA ADX RSI Scalper","EMA ADX RSI",IxEmaAdxRsi},{"Liquidity Zones","Liq zones",IxLiqZones},{"Adaptive Breakout","Adaptive break",IxAdaptBreak},{"Scalping PullBack Tool","PAC pullback",IxPacPull},{"AI Trend Navigator","Trend navigator",IxKnnTurn},{"Scalping Swing Tool","PAC swing",IxPacSwing},{"Trend Channel Breaks","Channel break",IxChannelBreak},{"Liquidity Sweep Filter","Sweep filter",IxSweepFilter},{"SR Retest Signals","SR retest",IxRetest},{"ICT Target Liquidity","ICT sweep",IxIctSweep},{"Golden Pocket Zones","Golden pocket",IxGoldenPocket},{"AI SuperTrend KNN","AI SuperTrend",IxAiSuper},{"Gold Breakout Trader","Gold box",IxGoldBox},{"Liquidity Grab Zones","Grab zones",IxGrabZone},{"ORB EMA Intraday","ORB EMA",IxOrbEma},{"Scalping Screener","Screener",IxScreener},{"Liquidity Entry Signals","Liq entry",IxLiqEntry},{"H4 Pressure Zones","H4 pressure",IxH4Press},{"Gold NN Forecast","Gold NN",IxNnGold},{"AI Trend Detector","AI gauge",IxTrendGauge},{"Strong Gold Signals","Gold RSI",IxGoldRsi},{"Strong Gold Zones","Gold zones",IxGoldGrid},{"Ultra Scalper Pro","Ultra scalper",IxUltra},{"Ultimate Scalping 2","Regime scalp",IxRegimeScalp},{"Liquidity Sweep Hunter","Sweep hunter",IxSweepHunter},{"Pro Scalper AI","Pro scalper",IxProScalp},
+    {"Fibonacci Entry Bands [AlgoAlpha]","Fib Entry Bands",IxFibEntryBands}, {"Breakout Trend Follower","Breakout Follower",IxBreakoutFollower}, {"Breakout Lines + TPSL","Breakout Lines",IxBreakoutLines},
+    {"Previous Day High and Low + Separators Daily/Weekly","Prev Day High/Low",IxPrevDayHL}, {"All Candlestick Patterns Identifier (Mamona Candles)","All Candle Patterns",IxMamonaCandles}, {"HTF Candlestick Patterns [TradingView]","HTF Candle Patterns",IxDgtCandles},
+    {"True Breakout Pattern [TradingFinder]","True Breakout",IxTrueBreakout}, {"Auto Chart Patterns [Trendoscope]","Trendoscope Patterns",IxAcpPatterns}, {"Auto Pattern Detector Targets [MarkitTick]","MarkitTick Patterns",IxMarkitPatterns},
+    {"123 Trend Continuation Pattern","123 Continuation",Ix123Continuation}, {"2B Reversal Pattern (Expo)","2B Reversal",Ix2BReversal}, {"BEST Engulfing + Breakout Strategy","Engulf + SMA32",IxEngulfMa},
+    {"Big Trades Whale Detector [Volume Anomalies]","Big Trade Spike",IxBigTradeSpike}, {"Breakout Boxes [ChartPrime]","Breakout Boxes",IxBreakoutBoxes}, {"Liquidity Breakout PRO with Volume Confluence","Major Swing Vol BO",IxMajorSwingVolBreak},
+    {"CM RSI-2 Strategy Lower Indicator","Connors RSI-2",IxConnorsRsi2}, {"Double Top/Bottom - Ultimate (OS)","Double Top/Bottom",IxDoubleTopBottom}, {"Equal High/Low (EQH/EQL) [AlgoAlpha]","Equal High/Low",IxEqualHighLow},
+    {"Fibonacci Extension Retracement Pivot Points (DGT)","Fib Pivot Cross",IxFibPivotCross}, {"Gold Breakout 15M Strategy [WillyAlgoTrader]","Range 0-7 Breakout",IxGoldRangeBreak}, {"Volume Whale Zones [ChartPrime]","Volume Hot Line",IxVolumeHotZone},
+    {"Whale Hunter [Gu5] (Whale Detector)","Whale Candle",IxWhaleCandle}, {"Candlestick Patterns by Dipak V2","Dipak Candles",IxR_CandlePatterns}, {"Double Top/Bottom [AlgoAlpha]","AlgoAlpha DoubleTB",IxR_DoubleTopBottom},
+    {"Double Zig Zag with HHLL","Double ZigZag HHLL",IxR_ZigZagStructure}, {"Equal Highs and Lows","EQ Levels",IxR_EqualHighLow}, {"Fibo Levels with Volume Profile and Targets [ChartPrime]","ChartPrime Fibo VP",IxR_FiboVolTarget},
+    {"Fib Pivot Points Alerts","Pivot Alert Cross",IxR_FibPivotCross}, {"_CM_Opening-Range with Profit Targets","CM Opening Range",IxR_OpeningRange}, {"Trendline Breakouts With Targets [ChartPrime]","ChartPrime TL Break",IxR_TrendlineBreakTgt},
+    {"Whalemap [StratifyTrade]","Whalemap",IxR_Whalemap}, {"Vdubus Divergence Wave Pattern Generator V1","Vdubus Wave",IxR_VdubusWave}, {"Wedge Chart Patterns [SSFX]","SSFX Wedge Break",IxR_WedgeBreak},
+    {"Harmonic Pattern Detection, Prediction and Backtesting Tool","Harmonic XABCD",IxR_HarmonicD}, {"Breakout Pattern Setup [WillyAlgoTrader]","Willy Breakout Setup",IxR_BreakoutChannel}
 };
 static const int kTrIndN=(int)(sizeof(kTrInd)/sizeof(kTrInd[0]));
 // Code letters for the journal. I, O, F and S are left out: very old journals used them as legacy codes.
 static const char kTrIndCodes[]="0123456789abcdefghijklmnopqrstuvwxyzABCDEGHJKLMNPQRTUVWXYZ!#$%&*+@^_~";
-static_assert(sizeof(kTrInd)/sizeof(kTrInd[0])<sizeof(kTrIndCodes)&&sizeof(kTrInd)/sizeof(kTrInd[0])<=128,"too many indicators");
-static char TrIndChar(int i){ return kTrIndCodes[(i<0||i>=(int)sizeof(kTrIndCodes)-1)?0:i]; }
+static const int kTrCodeN=(int)sizeof(kTrIndCodes)-1;
+static_assert(sizeof(kTrInd)/sizeof(kTrInd[0])<=128&&sizeof(kTrInd)/sizeof(kTrInd[0])<=2*(sizeof(kTrIndCodes)-1),"too many indicators");
+// Inside the program one byte stands for one indicator (128 and up past the printable letters). In the order comment those are written as ':' plus a letter.
+static char TrIndChar(int i){ if(i<0||i>=2*kTrCodeN) i=0; return i<kTrCodeN?kTrIndCodes[i]:(char)(unsigned char)(128+i-kTrCodeN); }
+static std::string TrCodePack(const std::string& in,size_t room){ std::string o; for(char c:in){ const unsigned char u=(unsigned char)c; std::string p=u<128?std::string(1,c):std::string(":")+kTrIndCodes[u-128<kTrCodeN?u-128:0]; if(o.size()+p.size()>room) break; o+=p; } return o; }
+static std::string TrCodeUnpack(const std::string& in){ std::string o; for(size_t i=0;i<in.size();i++){ if(in[i]==':'&&i+1<in.size()){ const char* q=std::strchr(kTrIndCodes,in[++i]); if(q&&*q) o+=(char)(unsigned char)(128+(q-kTrIndCodes)); } else if(in[i]!=':') o+=in[i]; } return o; }
 
 // The decision. Every switched-on indicator votes buy (+1), sell (-1) or abstains (0) on the newest closed candle. A trade needs at least 'minScore' votes for one side
 // and more votes for that side than for the other. 'code' is a short tag kept in the MT5 trade comment, so every closed trade can be traced back to its reasons.
@@ -3569,8 +4591,8 @@ static int TrRegime(const std::vector<TrBar>& b){
     double path=0; for(size_t i=n-30;i<n;i++) path+=std::fabs(b[i].c-b[i-1].c); double er=path>1e-12?std::fabs(b[n-1].c-b[n-31].c)/path:0.0; double adx=TrAdx(b);
     if(adx>=23&&er>=0.30) return 1; if(adx>=0&&adx<20&&er<0.30) return 2; return 0; }
 static const char* TrRegimeName(int r){ return r==1?"trending":r==2?"ranging":r==3?"volatile":"mixed"; }
-static const char* const kTrTrendInd[]={"Ichimoku","FVG Trailing Stop","Hidden Divergence","HTF Swing Structure Signals","Lower TF Momentum Projection","KNN Supertrend Horizon","Structure & Trend Dashboard","Valid BOS Pullback","MA cross SR","AI Volume Breakout","Scalper Pro Gold","Scalping Ichimoku","Scalping RSI Cross","Liquidity Sniper Pro","ITG Scalper","EMA ADX RSI Scalper","Adaptive Breakout","Scalping PullBack Tool","AI Trend Navigator","Scalping Swing Tool","Trend Channel Breaks","AI SuperTrend KNN","Gold Breakout Trader","ORB EMA Intraday","Scalping Screener","Strong Gold Signals","Ultra Scalper Pro","Ultimate Scalping 2","Pro Scalper AI"};
-static const char* const kTrRevInd[]={"Liquidity sweep","RSI Divergence","Rubber Band Liquidity Signals","MSS Sweeps","CHoCH Sweep","Volumetric Regression Heatmap","Sweeps & IFVGs","Smart Grid Pullback","Bollinger RSI ADX","Liquidity Zones","SR Retest Signals","ICT Target Liquidity","Golden Pocket Zones","Liquidity Grab Zones","H4 Pressure Zones","Liquidity Sweep Hunter"};
+static const char* const kTrTrendInd[]={"Ichimoku","FVG Trailing Stop","Hidden Divergence","HTF Swing Structure Signals","Lower TF Momentum Projection","KNN Supertrend Horizon","Structure & Trend Dashboard","Valid BOS Pullback","MA cross SR","AI Volume Breakout","Scalper Pro Gold","Scalping Ichimoku","Scalping RSI Cross","Liquidity Sniper Pro","ITG Scalper","EMA ADX RSI Scalper","Adaptive Breakout","Scalping PullBack Tool","AI Trend Navigator","Scalping Swing Tool","Trend Channel Breaks","AI SuperTrend KNN","Gold Breakout Trader","ORB EMA Intraday","Scalping Screener","Strong Gold Signals","Ultra Scalper Pro","Ultimate Scalping 2","Pro Scalper AI","Fibonacci Entry Bands [AlgoAlpha]","Breakout Trend Follower","Breakout Lines + TPSL","Previous Day High and Low + Separators Daily/Weekly","Auto Pattern Detector Targets [MarkitTick]","123 Trend Continuation Pattern","BEST Engulfing + Breakout Strategy","Breakout Boxes [ChartPrime]","Liquidity Breakout PRO with Volume Confluence","Fibonacci Extension Retracement Pivot Points (DGT)","Gold Breakout 15M Strategy [WillyAlgoTrader]","Volume Whale Zones [ChartPrime]","Double Zig Zag with HHLL","Fib Pivot Points Alerts","_CM_Opening-Range with Profit Targets","Trendline Breakouts With Targets [ChartPrime]","Wedge Chart Patterns [SSFX]","Breakout Pattern Setup [WillyAlgoTrader]"};
+static const char* const kTrRevInd[]={"Liquidity sweep","RSI Divergence","Rubber Band Liquidity Signals","MSS Sweeps","CHoCH Sweep","Volumetric Regression Heatmap","Sweeps & IFVGs","Smart Grid Pullback","Bollinger RSI ADX","Liquidity Zones","SR Retest Signals","ICT Target Liquidity","Golden Pocket Zones","Liquidity Grab Zones","H4 Pressure Zones","Liquidity Sweep Hunter","All Candlestick Patterns Identifier (Mamona Candles)","HTF Candlestick Patterns [TradingView]","True Breakout Pattern [TradingFinder]","2B Reversal Pattern (Expo)","CM RSI-2 Strategy Lower Indicator","Double Top/Bottom - Ultimate (OS)","Equal High/Low (EQH/EQL) [AlgoAlpha]","Candlestick Patterns by Dipak V2","Double Top/Bottom [AlgoAlpha]","Equal Highs and Lows","Whalemap [StratifyTrade]","Vdubus Divergence Wave Pattern Generator V1","Harmonic Pattern Detection, Prediction and Backtesting Tool"};
 static int TrIndKind(const char* name){ for(auto* q:kTrTrendInd) if(std::strcmp(q,name)==0) return 1; for(auto* q:kTrRevInd) if(std::strcmp(q,name)==0) return -1; return 0; }
 // Vote weight: 10 (primary indicator 20). In a trend, trend-followers count 1.5x and reversal tools 0.7x; in a range it is the other way round.
 static int TrVoteWeight(int i,bool prim,int regime){ int w=prim?20:10; int k=TrIndKind(kTrInd[i].name); if(k==0||(regime!=1&&regime!=2)) return w; bool fits=(regime==1)?(k==1):(k==-1); return fits?w*15/10:w*7/10; }
@@ -3586,9 +4608,10 @@ static TrSignal TrDecide(const std::vector<TrBar>& b,const TrCfg& c){
     for(int i=0;i<kTrIndN;i++){ if(!(c.indMask[i])) continue; int v=kTrInd[i].fn(b,atr);
         if(v>0){ up++; wu+=weigh(i,famUp,kindUp); if(up<=4) nu+=(nu.empty()?"":" + ")+std::string(kTrInd[i].shortName); if(cu.size()<10) cu+=TrIndChar(i); }
         else if(v<0){ dn++; wd+=weigh(i,famDn,kindDn); if(dn<=4) nd+=(nd.empty()?"":" + ")+std::string(kTrInd[i].shortName); if(cd.size()<10) cd+=TrIndChar(i); } }
-    int sc=wu>wd?up:(wd>wu?dn:std::max(up,dn)); s.score=sc; int need=std::max(1,c.minScore)+(reg==3?1:0);   // a volatile market needs one more agreeing indicator
+    int sc=std::max(up,dn); s.score=sc; const int need=std::max(1,c.minScore);   // exactly the number set in Strategy
     if(sc==0){ s.why="no setup right now"; return s; }
-    if(wu==wd){ s.why=std::to_string(up)+" indicators say buy and "+std::to_string(dn)+" say sell - no trade"; return s; }
+    if(up==dn){ s.why="tie, "+std::to_string(up)+" buy and "+std::to_string(dn)+" sell - no trade"; return s; }
+    if(wu==wd||(wu>wd)!=(up>dn)){ s.why=std::to_string(up)+" buy and "+std::to_string(dn)+" sell, but the weighted vote does not back the larger side - no trade"; return s; }
     if(sc<need){ s.why="only "+std::to_string(sc)+" indicator"+(sc==1?" agrees":"s agree")+", "+std::to_string(need)+" needed"; return s; }
     if(c.math&&need>=2&&(wu>wd?kindUp:kindDn)<2){ s.why="the agreeing indicators all belong to one family, so it counts as one opinion"; return s; }
     s.dir=wu>wd?1:-1; s.why=(wu>wd?nu:nd)+(sc>4?" + "+std::to_string(sc-4)+" more":"")+(up>0&&dn>0?" ("+std::to_string(up)+" buy vs "+std::to_string(dn)+" sell)":"");
@@ -3793,8 +4816,15 @@ static int TrBias4(const std::vector<TrBar>& all,int& adxV,int& macdV,int& maV,i
       double pl=mn(m-10,m,cl), pl0=mn(m-30,m-10,cl), ol=mn(m-10,m,ob), ol0=mn(m-30,m-10,ob), ph=mx(m-10,m,cl), ph0=mx(m-30,m-10,cl), oh=mx(m-10,m,ob), oh0=mx(m-30,m-10,ob);
       if(pl<pl0&&ol>ol0) obvV=1; else if(ph>ph0&&oh<oh0) obvV=-1; else { double sm=0; for(size_t i=m-20;i<m;i++) sm+=ob[i]; sm/=20.0; obvV=(ob[m-1]>sm&&ob[m-1]>ob[m-6])?1:((ob[m-1]<sm&&ob[m-1]<ob[m-6])?-1:0); } }
     return adxV+macdV+maV+obvV; }
+// ---- The 8 Major indicators (support and resistance, reversal, breakout) and the 8 Bias indicators.
+typedef int(*TrMajFn)(const IxB&,double,std::vector<double>*);
+static const TrMajFn kTrMajor[8]={MjAlphaXEdge,MjMarkitSRBreak,MjForexBeeZones,MjAlgoLiquiditySweep,MjAlgoRevBreak,MjAlgoBreakRetest,MjAlgoSmartMoney,MjRsiRangeOB};
+static void TrMajorVotes(const std::vector<TrBar>& b,int (&v)[8]){ for(int& x:v) x=0; if(b.size()<80) return; const double atr=TrAtr(b); if(atr<=0) return; for(int i=0;i<8;i++) v[i]=kTrMajor[i](b,atr,nullptr); }
+// ADX, MACD, moving average, OBV, HOTT/LOTT, EMA 50/200 pullback, HH/HL structure, ZigZag swings. All read closed candles. Returns the net vote.
+static int TrBias8(const std::vector<TrBar>& all,int (&x)[8]){ for(int& v:x) v=0; if(all.size()<80) return 0; TrBias4(all,x[0],x[1],x[2],x[3]);
+    const std::vector<TrBar> b(all.begin(),all.end()-1); x[4]=BxHott(b); x[5]=BxDema(b); x[6]=BxHhll(b); x[7]=BxZigzag(b); int net=0; for(int v:x) net+=v; return net; }
 static std::map<std::string,std::pair<long long,int>> g_trB4Cache;
-static int TrBias4Net(const std::string& sym,int key,const std::vector<TrBar>& b){ if(b.size()<80) return 0; long long lt=b[b.size()-2].t; std::string k=sym+"#"+std::to_string(key); auto it=g_trB4Cache.find(k); if(it!=g_trB4Cache.end()&&it->second.first==lt) return it->second.second; int a=0,m=0,v=0,o=0; int net=TrBias4(b,a,m,v,o); g_trB4Cache[k]={lt,net}; return net; }
+static int TrBias4Net(const std::string& sym,int key,const std::vector<TrBar>& b){ if(b.size()<80) return 0; long long lt=b[b.size()-2].t; std::string k=sym+"#"+std::to_string(key); auto it=g_trB4Cache.find(k); if(it!=g_trB4Cache.end()&&it->second.first==lt) return it->second.second; int x[8]; int net=TrBias8(b,x); g_trB4Cache[k]={lt,net}; return net; }
 // ---- The bridge program (MQL5) that Poneglyph copies into MetaTrader 5. Kept as text here; written out only when you press Install.
 static const char* kTrBridgeEa=
 R"PGEA(//+------------------------------------------------------------------+
@@ -4859,7 +5889,8 @@ static bool TrOpenQt(){
     if(HWND q=TrQtWnd()){ ShowWindow(q,SW_SHOW); SetWindowPos(q,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE); return true; }
     static ULONGLONG last=0; if(GetTickCount64()-last<4000) return true; last=GetTickCount64();
     const std::wstring args=L"--host "+std::to_wstring((unsigned long long)(UINT_PTR)g_hwnd);
-    return (INT_PTR)ShellExecuteW(nullptr,L"open",exe.c_str(),args.c_str(),dir.c_str(),SW_SHOWNORMAL)>32; }
+    std::wstring cmd=L"\""+exe+L"\" "+args; std::vector<wchar_t> cl(cmd.begin(),cmd.end()); cl.push_back(0); STARTUPINFOW si{}; si.cb=sizeof si; PROCESS_INFORMATION pi{};
+    if(!CreateProcessW(exe.c_str(),cl.data(),nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&si,&pi)) return false; CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return true; }
 static void TrShowSection(int t){ if(!g_trWnd) return; TrShowTab(t); if(TrOpenQt()) ShowWindow(g_trWnd,SW_HIDE); }
 static double g_trFixedPick=0.01; static long long g_trCmdLast=0; static std::set<long long> g_trSeen; static std::string g_trWhy="not started yet", g_trAckRaw; static std::vector<std::string> g_trLog, g_trCmds; static int g_trClosedN=0;
 static HWND g_trAcctLine=nullptr; static HWND g_trTabs[8]={}, g_trList=nullptr, g_trText[8]={}; struct TrCtl{ HWND h; int tab; bool full,tall; }; static std::vector<TrCtl> g_trCtl;   // every button with its tab and size
@@ -4976,13 +6007,13 @@ static void TrApplyLot(){ g_tc.lotFixed=g_trFixedOn?g_trFixedPick:0.0; }
 static void TrLoad(){ IniFile i; i.load(appDataDir()/"trading.ini"); auto d=[&](const char* k,double def){ std::string s=i.get("Trading",k,""); return s.empty()?def:std::strtod(s.c_str(),nullptr); };
     g_tc.riskPct=d("Risk",0.5); g_tc.minLot=d("MinLot",0.01); g_tc.maxLot=d("MaxLot",0.10); g_trFixedPick=d("FixedPick",0.01); g_trFixedOn=i.getBool("Trading","FixedOn",false); g_tc.maxOpen=i.getInt("Trading","MaxOpen",3); g_tc.maxPerDay=i.getInt("Trading","MaxPerDay",10); g_tc.minScore=std::clamp(i.getInt("Trading","MinScore",2),0,1000000000);
     g_trGoldPct=(int)d("GoldPct2",60); if(g_trGoldPct) g_trGoldPct=std::max(50,std::min(80,g_trGoldPct)); g_trMajPct=(int)d("MajPct",65); if(g_trMajPct) g_trMajPct=std::max(65,std::min(75,g_trMajPct)); g_trPerTf=std::max(1,std::min(5,(int)d("PerTf",1))); g_tc.slPips=d("SlPips",50.0); g_tc.tpPips=d("TpPips",100.0); g_tc.maxSpread=d("MaxSpread",0); g_tc.dailyLossPct=d("DailyLoss",2.0); g_tc.lossStreak=i.getInt("Trading","LossStreak",3); g_tc.cooldownMin=i.getInt("Trading","Cooldown",60); g_tc.hourFrom=std::clamp(i.getInt("Trading","HourFrom",0),0,23); g_tc.hourTo=std::clamp(i.getInt("Trading","HourTo",24),1,24);
-    g_tc.math=i.getBool("Trading","Math",true); g_trBiasNeed=std::clamp(i.getInt("Trading","BiasNeed",4),0,9); g_trSrNeed=std::clamp(i.getInt("Trading","SrNeed",4),0,11); g_trOvNeed=std::clamp(i.getInt("Trading","OverridePct",70),0,100); g_trRun=i.getBool("Trading","LetRun",true); g_tc.newsBlock=i.getBool("Trading","NewsBlock",true); g_tc.useBias=i.getBool("Trading","Bias",true); g_tc.useWeb=i.getBool("Trading","Web",true); g_tc.newsBefore=std::clamp(i.getInt("Trading","NewsBefore",30),0,100000); g_tc.newsAfter=std::clamp(i.getInt("Trading","NewsAfter",15),0,100000); g_tc.maxSpreadShare=d("SpreadShare",0.15); g_trAutoTrain=i.getBool("Trading","AutoTrain",true); g_trHold=i.getBool("Trading","HoldRules",true); g_trTrail=i.getBool("Trading","SmartTrail",true); g_trSurge=i.getBool("Trading","SurgeGuard",true); g_trQual=i.getBool("Trading","Quality",true); { int m11=i.getInt("Trading","TfMask11",-1); if(m11>0) g_tc.tfMask=std::clamp(m11,1,2047); else { int old=std::clamp(i.getInt("Trading","TfMask9",32),1,511); static const int mp[9]={1,2,3,4,6,7,8,9,10}; int nm=0; for(int b=0;b<9;b++) if((old>>b)&1) nm|=(1<<mp[b]); g_tc.tfMask=nm?nm:128; } } { std::string im=i.get("Trading","IndMask",""); if(im.empty()){ unsigned m=0x3FFFFFF0u; if(i.getBool("Trading","Ichi",true)) m|=1u; if(i.getBool("Trading","OB",true)) m|=2u; if(i.getBool("Trading","FVG",true)) m|=4u; if(i.getBool("Trading","Sweep",true)) m|=8u; g_tc.indMask=~TrMask(); for(int k=0;k<4;k++) g_tc.indMask.set(k,((m>>k)&1u)!=0); } else { const unsigned long o=std::strtoul(im.c_str(),nullptr,10); g_tc.indMask=~TrMask(); for(int k=0;k<30;k++) g_tc.indMask.set(k,((o>>k)&1u)!=0); } const std::string bits=i.get("Trading","IndBits",""); for(size_t k=0;k<bits.size()&&k<128;k++) g_tc.indMask.set(k,bits[k]=='1'); } g_trFixConsent=i.getBool("Trading","FixConsent",false); g_trLastSym=i.get("Trading","LastSymbol",""); g_trManual=i.getBool("Trading","Manual",false); g_trRemember=i.getBool("Trading","Remember",true); g_trKeepMin=i.getBool("Trading","KeepMin",true); g_trFocus=i.getBool("Trading","Focus",true); g_trAccts.clear(); for(auto& x:TrSplit(i.get("Accounts","List",""),'|')) if(!x.empty()) g_trAccts.push_back(x); g_trWl.clear(); for(auto& x:TrSplit(i.get("Trading","Whitelist",""),'|')) if(!x.empty()) g_trWl.insert(x); g_hudX=i.getInt("Overlay","X",-32000); g_hudY=i.getInt("Overlay","Y",-32000); g_hudOpac=std::clamp(i.getInt("Overlay","Opac",0),0,2); g_hudPin=i.getBool("Overlay","Pin",true); g_hudCollapsed=i.getBool("Overlay","Collapsed",false); g_hudView=std::clamp(i.getInt("Overlay","View",0),0,3); g_tc.mode=0; TrApplyLot(); }   // the bot always starts watching only; you press Start
+    g_tc.math=i.getBool("Trading","Math",true); g_trBiasNeed=std::clamp(i.getInt("Trading","BiasNeed",4),0,8); g_trSrNeed=std::clamp(i.getInt("Trading","SrNeed",4),0,14); g_trOvNeed=std::clamp(i.getInt("Trading","OverridePct",70),0,100); g_trRun=i.getBool("Trading","LetRun",true); g_tc.newsBlock=i.getBool("Trading","NewsBlock",true); g_tc.useBias=i.getBool("Trading","Bias",true); g_tc.useWeb=i.getBool("Trading","Web",true); g_tc.newsBefore=std::clamp(i.getInt("Trading","NewsBefore",30),0,100000); g_tc.newsAfter=std::clamp(i.getInt("Trading","NewsAfter",15),0,100000); g_tc.maxSpreadShare=d("SpreadShare",0.15); g_trAutoTrain=i.getBool("Trading","AutoTrain",true); g_trHold=i.getBool("Trading","HoldRules",true); g_trTrail=i.getBool("Trading","SmartTrail",true); g_trSurge=i.getBool("Trading","SurgeGuard",true); g_trQual=i.getBool("Trading","Quality",true); { int m11=i.getInt("Trading","TfMask11",-1); if(m11>0) g_tc.tfMask=std::clamp(m11,1,2047); else { int old=std::clamp(i.getInt("Trading","TfMask9",32),1,511); static const int mp[9]={1,2,3,4,6,7,8,9,10}; int nm=0; for(int b=0;b<9;b++) if((old>>b)&1) nm|=(1<<mp[b]); g_tc.tfMask=nm?nm:128; } } { std::string im=i.get("Trading","IndMask",""); if(im.empty()){ unsigned m=0x3FFFFFF0u; if(i.getBool("Trading","Ichi",true)) m|=1u; if(i.getBool("Trading","OB",true)) m|=2u; if(i.getBool("Trading","FVG",true)) m|=4u; if(i.getBool("Trading","Sweep",true)) m|=8u; g_tc.indMask=~TrMask(); for(int k=0;k<4;k++) g_tc.indMask.set(k,((m>>k)&1u)!=0); } else { const unsigned long o=std::strtoul(im.c_str(),nullptr,10); g_tc.indMask=~TrMask(); for(int k=0;k<30;k++) g_tc.indMask.set(k,((o>>k)&1u)!=0); } const std::string bits=i.get("Trading","IndBits",""); for(size_t k=0;k<bits.size()&&k<128;k++) g_tc.indMask.set(k,bits[k]=='1'); } g_trFixConsent=i.getBool("Trading","FixConsent",false); g_trLastSym=i.get("Trading","LastSymbol",""); g_trManual=i.getBool("Trading","Manual",false); g_trRemember=i.getBool("Trading","Remember",true); g_trKeepMin=i.getBool("Trading","KeepMin",true); g_trFocus=i.getBool("Trading","Focus",true); g_trAccts.clear(); for(auto& x:TrSplit(i.get("Accounts","List",""),'|')) if(!x.empty()) g_trAccts.push_back(x); g_trWl.clear(); for(auto& x:TrSplit(i.get("Trading","Whitelist",""),'|')) if(!x.empty()) g_trWl.insert(x); g_hudX=i.getInt("Overlay","X",-32000); g_hudY=i.getInt("Overlay","Y",-32000); g_hudOpac=std::clamp(i.getInt("Overlay","Opac",0),0,2); g_hudPin=i.getBool("Overlay","Pin",true); g_hudCollapsed=i.getBool("Overlay","Collapsed",false); g_hudView=std::clamp(i.getInt("Overlay","View",0),0,3); g_tc.mode=0; TrApplyLot(); }   // the bot always starts watching only; you press Start
 
 // journal: one line per closed bot trade. Statistics and advice come from it; the Brain gets a short summary now and then.
 static fs::path TrJournal(){ std::error_code ec; fs::path d=appDataDir()/"Brain"; fs::create_directories(d,ec); return d/"trading_journal.tsv"; }
 static std::map<char,std::map<std::string,std::map<int,TrStat>>> g_trJCell; static std::map<int,TrStat> g_trByTf; static std::map<char,TrStat> g_trOvStat; static std::map<std::string,std::map<char,TrStat>> g_trBySym; static std::map<std::string,TrStat> g_trSymAll;
 static void TrStats(std::map<char,TrStat>& by,TrStat& all,std::vector<std::string>& last){ g_trOvStat.clear(); g_trJCell.clear(); g_trByTf.clear(); g_trBySym.clear(); g_trSymAll.clear();
-    std::ifstream f(TrJournal()); std::string ln; while(std::getline(f,ln)){ auto v=TrSplit(ln,'\t'); if(v.size()<5) continue; double pr=std::strtod(v[3].c_str(),nullptr); all.n++; if(pr>0) all.w++; all.pnl+=pr; auto cp=TrSplit(v[4],'-'); if(cp.size()>=3&&cp[2]=="M") cp[2].clear(); if(cp.size()>=3&&cp[1].size()==2&&cp[1][1]=='O') for(char c3:cp[2]){ TrStat& o=g_trOvStat[c3]; o.n++; if(pr>0) o.w++; o.pnl+=pr; } { std::string sy=v.size()>5?v[5]:std::string(); if(!sy.empty()){ TrStat& sa=g_trSymAll[sy]; sa.n++; if(pr>0) sa.w++; sa.pnl+=pr; if(cp.size()>=3) for(char c2:cp[2]){ TrStat& s2=g_trBySym[sy][c2]; s2.n++; if(pr>0) s2.w++; s2.pnl+=pr; } } } if(cp.size()>=5){ TrStat& z=g_trByTf[std::atoi(cp[4].c_str())]; z.n++; if(pr>0) z.w++; z.pnl+=pr; }
+    std::ifstream f(TrJournal()); std::string ln; while(std::getline(f,ln)){ auto v=TrSplit(ln,'\t'); if(v.size()<5) continue; double pr=std::strtod(v[3].c_str(),nullptr); all.n++; if(pr>0) all.w++; all.pnl+=pr; auto cp=TrSplit(v[4],'-'); if(cp.size()>=3&&cp[2]=="M") cp[2].clear(); if(cp.size()>=3) cp[2]=TrCodeUnpack(cp[2]); if(cp.size()>=3&&cp[1].size()==2&&cp[1][1]=='O') for(char c3:cp[2]){ TrStat& o=g_trOvStat[c3]; o.n++; if(pr>0) o.w++; o.pnl+=pr; } { std::string sy=v.size()>5?v[5]:std::string(); if(!sy.empty()){ TrStat& sa=g_trSymAll[sy]; sa.n++; if(pr>0) sa.w++; sa.pnl+=pr; if(cp.size()>=3) for(char c2:cp[2]){ TrStat& s2=g_trBySym[sy][c2]; s2.n++; if(pr>0) s2.w++; s2.pnl+=pr; } } } if(cp.size()>=5){ TrStat& z=g_trByTf[std::atoi(cp[4].c_str())]; z.n++; if(pr>0) z.w++; z.pnl+=pr; }
         if(cp.size()>=3) for(char c:cp[2]){ char cc=c; if(c=='I') cc=TrIndChar(0); else if(c=='O') cc=TrIndChar(1); else if(c=='F') cc=TrIndChar(2); else if(c=='S') cc=TrIndChar(3); TrStat& s=by[cc]; s.n++; if(pr>0) s.w++; s.pnl+=pr; if(cp.size()>=5&&v.size()>5&&!v[5].empty()){ TrStat& z2=g_trJCell[cc][v[5]][std::atoi(cp[4].c_str())]; z2.n++; if(pr>0) z2.w++; z2.pnl+=pr; } } last.push_back(v[0]+"  "+v[2]+"  "+TrFmt(pr,2)+"  "+(v[4].empty()?"-":v[4])); if(last.size()>12) last.erase(last.begin()); } }
 static void TrLearnNow(const char* why){
     std::map<char,TrStat> by; TrStat all; std::vector<std::string> last; TrStats(by,all,last); if(all.n==0) return;
@@ -4991,7 +6022,7 @@ static void TrLearnNow(const char* why){
     t+=std::string(" (")+why+"). Advice only, nothing was changed by itself."; BrainLearn("How is the trading bot doing?",t);
     { std::error_code ec; fs::path bd=appDataDir()/"Brain"; fs::create_directories(bd,ec); std::ofstream o(bd/"trading_lessons.tsv",std::ios::app); if(o) o<<ProjDate((long long)time(nullptr))<<"\ttrading\t"<<t<<"\n"; } }
 
-static void TrSendLine(const std::string& line){ g_trCmds.push_back(line); if(g_trCmds.size()>64) g_trCmds.erase(g_trCmds.begin()); std::string all; for(auto& l:g_trCmds) all+=l; fs::path d=TrBridgeDir(); if(d.empty()) return; std::error_code ec; fs::create_directories(d,ec); TrWriteAtomic(d/"cmd.txt",all); }
+static void TrSendLine(const std::string& line){ g_trCmds.push_back(line); if(g_trCmds.size()>64) g_trCmds.erase(g_trCmds.begin()); std::string all; for(auto& l:g_trCmds) all+=l; fs::path d=TrBridgeDir(); if(d.empty()) return; std::error_code ec; fs::create_directories(d,ec); bool ok=false; for(int i=0;i<15&&!(ok=TrWriteAtomic(d/"cmd.txt",all));i++) Sleep(20); if(!ok) TrLog("Could not hand the command to MetaTrader 5 (cmd.txt is locked). It will go with the next one."); }
 static long long TrNewId(){ long long id=(long long)time(nullptr)*1000LL; if(id<=g_trCmdLast) id=g_trCmdLast+1; g_trCmdLast=id; return id; }
 static void TrOnExit(){ g_tc.mode=0; g_trPending.dir=0; g_trCmds.clear(); fs::path d=TrBridgeDir(); if(!d.empty()){ std::error_code ec; if(fs::exists(d,ec)) TrWriteAtomic(d/"cmd.txt",std::string()); } }
 static void TrRefresh(); static void TrTradesRefresh();
@@ -5003,9 +6034,13 @@ static std::vector<char> TrMakeChime(bool win){
     for(int i=0;i<n;i++){ const double t=(double)i/rate; double x=0;
         auto note=[&](double at,double f,double amp,double decay,double bright){ if(t<at) return; const double k=t-at, env=std::min(1.0,k/0.008)*std::exp(-decay*k); x+=amp*env*(std::sin(6.283185307*f*k)+bright*std::sin(6.283185307*f*2.76*k)); };
         if(win){ note(0.0,1318.5,0.28,14,0.45); note(0.11,1975.5,0.34,6,0.45); } else { note(0.0,523.25,0.20,5,0.0); note(0.18,659.25,0.20,4,0.0); }
-        const double fade=std::min(1.0,(n-i)/(rate*0.02)); u16(44+i*2,(unsigned)(int)(std::max(-1.0,std::min(1.0,x))*fade*26000)&0xFFFFu); }
+        const double fade=std::min(1.0,(n-i)/(rate*0.02)); u16(44+i*2,(unsigned)(int)(std::max(-1.0,std::min(1.0,x))*fade*19500)&0xFFFFu); }
     return w; }
 static void TrCloseSound(bool win){ static const std::vector<char> good=TrMakeChime(true), soft=TrMakeChime(false); const std::vector<char>& w=win?good:soft; PlaySoundW((LPCWSTR)w.data(),nullptr,SND_MEMORY|SND_ASYNC|SND_NODEFAULT); }
+// Order filled: a half second tone at a fixed 70 % of full scale.
+static void TrExecSound(){ static const std::vector<char> w=[]{ std::vector<char> a=TrMakeChime(true); const int rate=22050, n=(int)(a.size()-44)/2;
+        for(int i=0;i<n;i++){ const double t=(double)i/rate, env=t<0.5?std::min(1.0,std::min(t/0.008,(0.5-t)/0.02)):0.0; const int v=(int)(std::sin(6.283185307*1000.0*t)*env*0.70*32767.0); a[44+i*2]=(char)(v&255); a[45+i*2]=(char)((v>>8)&255); } return a; }();
+    PlaySoundW((LPCWSTR)w.data(),nullptr,SND_MEMORY|SND_ASYNC|SND_NODEFAULT); }
 static void TrOnTradeClosed(const TrClosed& c){
     bool manual=(c.reason=="MANUAL"); TrOnClosed(g_tg,g_tc,g_ts.t,c.profit,manual);
     { std::ofstream o(TrJournal(),std::ios::app); if(o) o<<c.t<<"\t"<<c.ticket<<"\t"<<c.reason<<"\t"<<TrFmt(c.profit,2)<<"\t"<<c.comment<<"\t"<<c.sym<<"\n"; }
@@ -5105,8 +6140,8 @@ static void TrTrendCount(const std::map<int,std::vector<TrBar>>& htf,int dir,int
         const double c=b[n-1].c; const int trend=(fast>slow&&c>slow)?1:((fast<slow&&c<slow)?-1:0); if(trend==dir) with++; else if(trend==-dir) against++; } }
 // S&R gatekeeper: "" = allowed. A level ahead of the trade blocks it only when its zone strength reaches need.
 // five = the major indicators' votes; one that votes against the trade supports the level.
-static std::string TrSrWhy(const std::vector<TrLevel>& lv,const int (&five)[5],double price,int dir,double room,double tol,int need){
-    if(need<=0) return std::string(); int backing=0; for(int i=0;i<5;i++) if(five[i]==-dir) backing++;
+static std::string TrSrWhy(const std::vector<TrLevel>& lv,const int (&maj)[8],double price,int dir,double room,double tol,int need){
+    if(need<=0) return std::string(); int backing=0; for(int v:maj){ if(v==-dir) backing++; else if(v==dir) backing--; } backing=std::max(0,backing);
     for(const auto& v:lv){ if(!TrZoneTf(v.tf)) continue; const double ahead=dir>0?v.price-price:price-v.price; if(ahead<-0.25*room||ahead>room) continue;
         const int str=TrZoneTfs(lv,v.price,tol)+backing; if(str<need) continue;
         char m[200]; std::snprintf(m,sizeof m,"%s is at %s %.5g on the %s chart (only %.5g away, zone strength %d, needed %d)",dir>0?"the buy":"the sell",dir>0?"RESISTANCE":"SUPPORT",v.price,TrHtfTfName(v.tf),std::max(0.0,ahead),str,need); return m; }
@@ -5125,6 +6160,7 @@ static int TrMajorityDir(const std::vector<TrBar>& b,const TrMask& mask,int pct,
     yes=0; total=0; if(b.size()<80) return 0; const double atr=TrAtr(b); if(atr<=0) return 0; int up=0,dn=0;
     for(int i=0;i<kTrIndN;i++){ if(!(mask[i])) continue; const int v=kTrInd[i].fn(b,atr); if(v>0) up++; else if(v<0) dn++; }
     int d[5]; TrDefaultVotes(b,d); for(int i=0;i<5;i++){ if(d[i]>0) up++; else if(d[i]<0) dn++; }
+    { int m[8]; TrMajorVotes(b,m); for(int v:m){ if(v>0) up++; else if(v<0) dn++; } }
     yes=std::max(up,dn); total=up+dn; if(pct<=0||up==dn||yes<kTrMajMin||yes*100<pct*total) return 0; return up>dn?1:-1; }
 // ---- Consensus override of a support / resistance block, and the multi-timeframe bounce.
 static const int kTrBounceTfs=3;         // timeframes (of 15m, 30m, 1h, 4h, 1d, 1w) that must share the level
@@ -5135,32 +6171,39 @@ static bool TrConsensus(const std::vector<TrBar>& b,const TrMask& mask,int dir,i
     for(int i=0;i<kTrIndN;i++){ if(!(mask[i])) continue; const int v=kTrInd[i].fn(b,atr); if(v==0) continue; double w=1.0; auto q=g_trOvStat.find(TrIndChar(i)); if(q!=g_trOvStat.end()&&q->second.n>=8){ const double r=(double)q->second.w/q->second.n; w=r<0.45?0.5:(r>=0.55?1.5:1.0); }
         total++; wt+=w; if(v==dir){ yes++; wy+=w; if(code.size()<12) code+=TrIndChar(i); } }
     int d[5]; TrDefaultVotes(b,d); for(int i=0;i<5;i++){ if(d[i]==0) continue; total++; wt+=1; if(d[i]==dir){ yes++; wy+=1; } }
-    { int x[4]; TrBias4(b,x[0],x[1],x[2],x[3]); for(int i=0;i<4;i++){ if(x[i]==0) continue; total++; wt+=1; if(x[i]==dir){ yes++; wy+=1; } } }
+    { int x[8]; TrBias8(b,x); for(int v:x){ if(v==0) continue; total++; wt+=1; if(v==dir){ yes++; wy+=1; } } }
+    { int m[8]; TrMajorVotes(b,m); for(int v:m){ if(v==0) continue; total++; wt+=1; if(v==dir){ yes++; wy+=1; } } }
     return g_trOvNeed>0&&yes>=std::max(2,g_tc.minScore)&&wy*100.0>=(double)g_trOvNeed*wt; }
-// +1 buy off support, -1 sell off resistance, 0 none. Gatekeeper on: zone strength must reach need. Off: 3 of the 6 timeframes. In both cases and at least 3 of the 9 default indicators (the 5 plus ADX, MACD, moving average, OBV) agree there.
+// +1 buy off support, -1 sell off resistance, 0 none. Gatekeeper on: zone strength must reach need. Off: 3 of the 6 timeframes. In both cases and at least 3 of 17 indicators (the 8 major, the 5 default, ADX, MACD, moving average, OBV) agree there, with the major ones not leaning the other way.
 static int TrBounceDir(const std::vector<TrLevel>& all,double atr15,const std::vector<TrBar>& b,int need,std::string& why){
     if(b.size()<80) return 0; const double atr=TrAtr(b), price=b.back().c; if(atr<=0) return 0; double tol=0.5*atr;
     tol=std::max(tol,0.5*atr15);
     std::vector<TrLevel> lv; for(const auto& v:all) if(TrZoneTf(v.tf)) lv.push_back(v);
-    int d[9]={0}; bool voted=false; int out=0; std::string text;
+    int d[9]={0}, mj[8]={0}; bool voted=false; int out=0; std::string text;
     for(const auto& x:lv){ if(std::fabs(x.price-price)>atr) continue; std::vector<int> tfs; for(const auto& y:lv) if(std::fabs(y.price-x.price)<=tol&&std::find(tfs.begin(),tfs.end(),y.tf)==tfs.end()) tfs.push_back(y.tf); if(need<=0&&(int)tfs.size()<kTrBounceTfs) continue;
         const int dir=b[b.size()-6].c>x.price?1:-1;               // came from above: support. From below: resistance.
-        if(!voted){ int five[5]; TrDefaultVotes(b,five); for(int i=0;i<5;i++) d[i]=five[i]; TrBias4(b,d[5],d[6],d[7],d[8]); voted=true; } int yes=0; for(int i=0;i<9;i++) if(d[i]==dir) yes++; if(yes<kTrBounceDef) continue;
-        if(need>0){ int back=0; for(int i=0;i<5;i++) if(d[i]==dir) back++; if((int)tfs.size()+back<need) continue; }
-        if(out!=0&&out!=dir) return 0; out=dir; char m[160]; std::snprintf(m,sizeof m,"bounce off %s %.5g: %d of 6 timeframes and %d of 9 default indicators agree",dir>0?"SUPPORT":"RESISTANCE",x.price,(int)tfs.size(),yes); text=m; }
+        if(!voted){ int five[5]; TrDefaultVotes(b,five); for(int i=0;i<5;i++) d[i]=five[i]; TrBias4(b,d[5],d[6],d[7],d[8]); TrMajorVotes(b,mj); voted=true; } int yes=0; for(int i=0;i<9;i++) if(d[i]==dir) yes++; int back=0; for(int v:mj){ if(v==dir){ yes++; back++; } else if(v==-dir) back--; } if(yes<kTrBounceDef||back<0) continue;
+        if(need>0&&(int)tfs.size()+back<need) continue;
+        if(out!=0&&out!=dir) return 0; out=dir; char m[160]; std::snprintf(m,sizeof m,"bounce off %s %.5g: %d of 6 timeframes and %d of 17 default and major indicators agree",dir>0?"SUPPORT":"RESISTANCE",x.price,(int)tfs.size(),yes); text=m; }
     why=text; return out; }
-struct TrBiasSnap{ ULONGLONG at=0; unsigned epoch=0; int buy=0, sell=0; int five[5]={0,0,0,0,0}; };
+struct TrBiasSnap{ ULONGLONG at=0; unsigned epoch=0; int buy=0, sell=0; int maj[8]={0,0,0,0,0,0,0,0}; };
 struct TrLvlSnap{ ULONGLONG at=0; unsigned epoch=0; std::vector<TrLevel> lv; double atr15=0; };
 static std::map<std::string,TrBiasSnap> g_trBiasSnap; static std::map<std::string,TrLvlSnap> g_trLvlSnap;
 static bool TrSnapFresh(ULONGLONG at,unsigned epoch){ return at!=0&&epoch==g_trGateEpoch&&GetTickCount64()-at<kTrGateMs; }
 static const TrBiasSnap& TrBiasRead(const std::string& key,const std::vector<TrBar>& b){
     TrBiasSnap& s=g_trBiasSnap[key]; if(TrSnapFresh(s.at,s.epoch)) return s; s=TrBiasSnap(); if(b.size()<80) return s;
-    TrDefaultVotes(b,s.five); int x[4]; TrBias4(b,x[0],x[1],x[2],x[3]);
-    for(int v:s.five){ if(v>0) s.buy++; else if(v<0) s.sell++; } for(int v:x){ if(v>0) s.buy++; else if(v<0) s.sell++; }
-    s.at=GetTickCount64(); s.epoch=g_trGateEpoch; return s; }
+    int x[8]; TrBias8(b,x); TrMajorVotes(b,s.maj); for(int v:x){ if(v>0) s.buy++; else if(v<0) s.sell++; }
+    s.at=GetTickCount64(); s.epoch=g_trGateEpoch;
+    { static std::map<std::string,int> last; const int dir=TrBiasDir(s.buy,s.sell,g_trBiasNeed); auto it=last.find(key); if(g_trBiasNeed>0&&(it==last.end()||it->second!=dir)){ last[key]=dir; TrLog("Bias "+key+": "+(dir>0?"BUY":dir<0?"SELL":"not set")+" ("+std::to_string(s.buy)+" buy, "+std::to_string(s.sell)+" sell of 8, needs "+std::to_string(g_trBiasNeed)+")"); } }
+    return s; }
+static void TrMajorLevels(const std::map<int,std::vector<TrBar>>& htf,std::vector<TrLevel>& out){
+    for(const auto& kv:htf){ if(!TrZoneTf(kv.first)||kv.second.size()<80) continue; const double atr=TrAtr(kv.second); if(atr<=0) continue;
+        std::vector<std::pair<double,int>> all; for(int i=0;i<8;i++){ std::vector<double> lv; kTrMajor[i](kv.second,atr,&lv); for(double p:lv) all.push_back({p,i}); }
+        std::sort(all.begin(),all.end()); double last=-1e300;
+        for(const auto& a:all){ if(a.first-last<=0.25*atr) continue; for(const auto& c:all) if(c.second!=a.second&&std::fabs(c.first-a.first)<=0.25*atr){ out.push_back({a.first,kv.first}); last=a.first; break; } } } }
 static const TrLvlSnap& TrLvlRead(const std::string& sym,const std::map<int,std::vector<TrBar>>& htf){
     TrLvlSnap& s=g_trLvlSnap[sym]; if(TrSnapFresh(s.at,s.epoch)) return s; s=TrLvlSnap(); if(htf.empty()) return s;
-    s.lv=TrHtfLevels(htf); auto f=htf.find(15); if(f!=htf.end()&&f->second.size()>=20) s.atr15=TrAtr(f->second);
+    s.lv=TrHtfLevels(htf); TrMajorLevels(htf,s.lv); auto f=htf.find(15); if(f!=htf.end()&&f->second.size()>=20) s.atr15=TrAtr(f->second);
     if(!s.lv.empty()){ s.at=GetTickCount64(); s.epoch=g_trGateEpoch; } return s; }
 static std::string TrGateWhy(const TrSignal& sg){
     int own=0; for(auto& p:g_ts.pos) if(p.magic==kTrMagic) own++; int hour=(int)((g_ts.t/3600)%24); long long day=g_ts.t/86400;
@@ -5219,6 +6262,29 @@ static std::string TrIdleText(){ TrIdleLoad(); std::string t="\nWHY THE BOT DID 
 static std::string TrCoolKey(int tfMin){ return g_ts.symbol+"|"+std::to_string(tfMin); }
 // Bot trades already open on the current symbol that were entered from this timeframe (the order comment ends in "-<timeframe>").
 static int TrOpenOnTf(int tfMin){ int n=0; const std::string tail="-"+std::to_string(tfMin); for(auto& p:g_ts.pos) if(p.magic==kTrMagic&&p.symbol==g_ts.symbol&&p.comment.size()>=tail.size()&&p.comment.compare(p.comment.size()-tail.size(),tail.size(),tail)==0) n++; return n; }
+// Bias, support/resistance and trend checks for a setup on the current symbol. Returns "" when nothing holds it back.
+static std::string TrRiskWhy(const TrSignal& sg,int tfMin,bool& soft){
+    std::string why; const bool gold=!sg.maj&&g_trGoldPct>0&&TrIsGold(g_ts.symbol);
+    static const std::vector<TrBar> nob; static const std::map<int,std::vector<TrBar>> none;
+    auto q=g_ts.tf.find(tfMin); const std::vector<TrBar>& bars=q==g_ts.tf.end()?nob:q->second;
+    auto hb=g_trHtf.find(g_ts.symbol); const std::map<int,std::vector<TrBar>>& htf=hb==g_trHtf.end()?none:hb->second;
+    int with=0,against=0,loaded=0; TrTrendCount(htf,sg.dir,with,against,loaded);
+          const TrBiasSnap& bs=TrBiasRead(g_ts.symbol+"|"+std::to_string(tfMin),bars);
+          const int bias=TrBiasDir(bs.buy,bs.sell,g_trBiasNeed);
+          if(bias!=0&&bias!=sg.dir) why=std::string("Bias is ")+(bias>0?"BUY":"SELL")+" on "+TrTfShort(tfMin)+" ("+std::to_string(bias>0?bs.buy:bs.sell)+" of 8 agree), so this "+(sg.dir>0?"buy":"sell")+" waits";
+          if(why.empty()&&g_trSrNeed>0&&!sg.bounce){
+              const TrLvlSnap& ls=TrLvlRead(g_ts.symbol,htf);
+              if(!loaded){ why="waiting for higher-timeframe candles from MetaTrader 5 (the bridge must be version 1.97)"; soft=false; }
+              else why=TrSrWhy(ls.lv,bs.maj,sg.dir>0?g_ts.ask:g_ts.bid,sg.dir,(sg.maj?0.5:1.0)*sg.slDist,std::max(0.5*TrAtr(bars),0.5*ls.atr15),g_trSrNeed); }
+          if(why.empty()&&g_trBiasNeed>0&&!sg.maj&&TrTfSec(tfMin)<=900&&against>with) why="the higher timeframes are against it ("+std::to_string(with)+" agree, "+std::to_string(against)+" against)";
+          if(why.empty()&&g_trBiasNeed>0&&!sg.maj&&!gold) why=TrDefaultWhy(bars,sg.dir,false);
+    return why; }
+// One line per evaluation in the log, written again only when the outcome changes.
+static void TrRiskLog(int tfMin,int dir,const std::string& held,const std::string& why){
+    static std::map<std::string,std::string> last; const std::string key=g_ts.symbol+" "+TrTfShort(tfMin)+(dir>0?" BUY":" SELL");
+    std::string out=!why.empty()?"BLOCKED: "+why:(!held.empty()?"passed by consensus override, ignoring: "+held:std::string("passed"));
+    const std::string tag=why.empty()?out:out.substr(0,24); if(last[key]==tag) return; last[key]=tag;
+    TrLog("Risk check "+key+" (Bias "+std::to_string(g_trBiasNeed)+", S&R "+std::to_string(g_trSrNeed)+", Override "+std::to_string(g_trOvNeed)+"%): "+out); }
 static bool TrTryOpen(const TrSignal& sg,int tfMin){
     const char* dn=sg.dir>0?"BUY":"SELL"; std::string tfn=g_ts.symbol+" "+TrTfShort(tfMin); std::string why=TrGateWhy(sg);
     std::string ovCode; int ovYes=0;
@@ -5228,18 +6294,10 @@ static bool TrTryOpen(const TrSignal& sg,int tfMin){
       auto hb=g_trHtf.find(g_ts.symbol); const std::map<int,std::vector<TrBar>>& htf=hb==g_trHtf.end()?none:hb->second;
       int with=0,against=0,loaded=0; TrTrendCount(htf,sg.dir,with,against,loaded);
       bool soft=why.empty();               // only Bias / S&R blocks can be outvoted, never the money limits
-      if(why.empty()){
-          const TrBiasSnap& bs=TrBiasRead(g_ts.symbol+"|"+std::to_string(tfMin),bars);
-          const int bias=TrBiasDir(bs.buy,bs.sell,g_trBiasNeed);
-          if(bias!=0&&bias!=sg.dir) why=std::string("Bias is ")+(bias>0?"BUY":"SELL")+" on "+TrTfShort(tfMin)+" ("+std::to_string(bias>0?bs.buy:bs.sell)+" of 9 agree), so this "+(sg.dir>0?"buy":"sell")+" waits";
-          if(why.empty()&&g_trSrNeed>0&&!sg.bounce){
-              const TrLvlSnap& ls=TrLvlRead(g_ts.symbol,htf);
-              if(!loaded){ why="waiting for higher-timeframe candles from MetaTrader 5 (the bridge must be version 1.97)"; soft=false; }
-              else why=TrSrWhy(ls.lv,bs.five,sg.dir>0?g_ts.ask:g_ts.bid,sg.dir,(sg.maj?0.5:1.0)*sg.slDist,std::max(0.5*TrAtr(bars),0.5*ls.atr15),g_trSrNeed); }
-          if(why.empty()&&g_trBiasNeed>0&&!sg.maj&&TrTfSec(tfMin)<=900&&against>with) why="the higher timeframes are against it ("+std::to_string(with)+" agree, "+std::to_string(against)+" against)";
-          if(why.empty()&&g_trBiasNeed>0&&!sg.maj&&!gold) why=TrDefaultWhy(bars,sg.dir,false);
-      }
+      const bool checked=why.empty(); if(checked) why=TrRiskWhy(sg,tfMin,soft);
+      const std::string held=why;
       if(!why.empty()&&soft){ int tot=0; if(TrConsensus(bars,g_tc.indMask,sg.dir,ovYes,tot,ovCode)){ TrLog(tfn+": consensus override, "+std::to_string(ovYes)+" of "+std::to_string(tot)+" voting indicators agree, so this is ignored: "+why); why.clear(); } else ovCode.clear(); }
+      if(checked) TrRiskLog(tfMin,sg.dir,held,why);
       if(why.empty()&&gold&&loaded&&against>=with) why="gold strict mode: more higher timeframes must agree than disagree ("+std::to_string(with)+" agree, "+std::to_string(against)+" against)";
       if(why.empty()&&gold) why=bars.empty()?std::string("gold strict mode: no candles"):TrGoldVotes(bars,g_tc.indMask,sg.dir,g_trGoldPct);
       if(why.empty()&&gold) why=TrDefaultWhy(bars,sg.dir,true); }
@@ -5251,7 +6309,7 @@ static bool TrTryOpen(const TrSignal& sg,int tfMin){
     double rr=0, lots=TrLot(g_ts.equity,g_tc,g_ts.sp,sg.slDist,rr); if(lots<=0){ g_trWhy=tfn+": a "+dn+" setup was skipped: the smallest lot would risk too much"; TrNoteSkip(g_trWhy,"the smallest lot would risk too much"); TrLog(g_trWhy); return false; }
     if(g_tc.math&&g_tc.lotFixed<=0){ std::string dw; double fac=TrDefensive(g_tg,sg.ev,dw); double trimmedLot=TrScaleLot(lots,fac,g_ts.sp,g_tc.minLot); if(trimmedLot<lots){ rr*=trimmedLot/lots; lots=trimmedLot; TrLog("Smaller size ("+TrFmt(lots,2)+" lot) because "+dw+"."); } }
     double entry=sg.dir>0?g_ts.ask:g_ts.bid; double sl=sg.slDist>0?entry-sg.dir*sg.slDist:0.0, tp=sg.tpDist>0?entry+sg.dir*sg.tpDist:0.0;
-    std::string code=sg.code; if(!ovCode.empty()) code=std::string(sg.dir>0?"BO":"SO")+"-"+ovCode+"-"+std::to_string(ovYes); { auto cv=TrSplit(code,'-'); if(cv.size()>=3){ int fixed=6+(int)cv[0].size()+(int)cv[2].size()+(int)std::to_string(tfMin).size(); int room=std::max(1,31-fixed); if((int)cv[1].size()>room) cv[1].resize((size_t)room); code=cv[0]+"-"+cv[1]+"-"+cv[2]; } }
+    std::string code=sg.code; if(!ovCode.empty()) code=std::string(sg.dir>0?"BO":"SO")+"-"+ovCode+"-"+std::to_string(ovYes); { auto cv=TrSplit(code,'-'); if(cv.size()>=3){ int fixed=6+(int)cv[0].size()+(int)cv[2].size()+(int)std::to_string(tfMin).size(); int room=std::max(1,31-fixed); cv[1]=TrCodePack(cv[1],(size_t)room); code=cv[0]+"-"+cv[1]+"-"+cv[2]; } }
     TrSendLine(TrCmdOpen(TrNewId(),sg.dir,lots,sl,tp,"PG-"+code+"-"+std::to_string(tfMin),g_ts.symbol)); g_tg.tradesToday++; g_trCool[TrCoolKey(tfMin)]=GetTickCount64()+std::max<ULONGLONG>(15000ull,3000ull*(ULONGLONG)TrTfSec(tfMin)); g_trLastOrderAt=GetTickCount64(); g_trSkips.clear();
     g_trWhy=tfn+": "+dn+" sent: "+sg.why; TrLog(tfn+" "+dn+" "+TrFmt(lots,2)+" lot, stop "+TrFmt(sl,2)+", target "+TrFmt(tp,2)+", risk "+TrFmt(rr,2)+" %. Reason: "+sg.why); g_hudSigSym=g_ts.symbol; return true; }
 // The bot can scan several symbols: the bridge sends candles for every symbol in the selected list, and the decision code runs once per symbol with that symbol's data swapped in.
@@ -5293,13 +6351,14 @@ static void TrReplaySym(TrRepOut& o){
 static std::string TrRanked(const std::map<char,TrRep>& m,int top,bool best){
     std::vector<std::pair<double,int>> v; for(int j=0;j<kTrIndN;j++){ auto it=m.find(TrIndChar(j)); if(it==m.end()||it->second.n<8) continue; v.push_back({(double)it->second.w/(double)it->second.n,j}); }
     std::sort(v.begin(),v.end(),[&](const std::pair<double,int>& a,const std::pair<double,int>& b){ return best?a.first>b.first:a.first<b.first; }); std::string s; for(int i=0;i<(int)v.size()&&i<top;i++){ const TrRep& r=m.find(TrIndChar(v[(size_t)i].second))->second; s+=(s.empty()?"":", ")+std::string(kTrInd[v[(size_t)i].second].name)+" "+TrPct(r.w,r.n)+" ("+std::to_string(r.n)+")"; } return s.empty()?std::string("not enough data yet"):s; }
+static std::string TrRiskWhy(const TrSignal& sg,int tfMin,bool& soft);
 static void TrScanMarkets(){
     struct Row{ std::string sym,txt; int up=0,dn=0; double px=0; };
     std::vector<Row> rows; int enabled=0; for(int i=0;i<kTrIndN;i++) if(g_tc.indMask[i]) enabled++;
     for(auto& tsym:TrTargets()){ Row r; r.sym=tsym; bool ok=TrWithSym(tsym,[&]{ r.px=g_ts.bid; int tfs=0;
         for(int k=0;k<kTrTfN;k++){ if(!((g_tc.tfMask>>k)&1)) continue; auto it=g_ts.tf.find(kTrTfs[k].min); if(it==g_ts.tf.end()||it->second.size()<80) continue; tfs++; const std::vector<TrBar>& b=it->second; double atr=TrAtr(b); int up=0,dn=0;
             for(int i=0;i<kTrIndN;i++){ if(!(g_tc.indMask[i])) continue; int v=kTrInd[i].fn(b,atr); if(v>0) up++; else if(v<0) dn++; } r.up+=up; r.dn+=dn; TrSignal sg=TrDecide(b,TrCfgFor(g_ts.symbol));
-            r.txt+="      "+std::string(kTrTfs[k].name)+": "+std::to_string(up)+" buy / "+std::to_string(dn)+" sell votes"+(sg.dir==0?"  - no setup":std::string("  - ")+(sg.dir>0?"BUY":"SELL")+" setup ("+std::to_string(sg.score)+" agree)")+"\n"; }
+            r.txt+="      "+std::string(kTrTfs[k].name)+": "+std::to_string(up)+" buy / "+std::to_string(dn)+" sell votes"+(sg.dir==0?"  - no setup: "+sg.why:std::string("  - ")+(sg.dir>0?"BUY":"SELL")+" setup ("+std::to_string(sg.score)+" agree)"+[&]{ bool soft=true; const std::string w=TrRiskWhy(sg,kTrTfs[k].min,soft); return w.empty()?std::string():" - HELD BACK: "+w; }())+"\n"; }
         if(!tfs) r.txt="      not enough candles yet on the active timeframes\n"; });
         if(!ok) r.txt="      no candles yet for this symbol (the bridge sends them a few seconds after you pick it)\n"; rows.push_back(r); }
     std::sort(rows.begin(),rows.end(),[](const Row& a,const Row& b){ return std::abs(a.up-a.dn)>std::abs(b.up-b.dn); });
@@ -5425,9 +6484,9 @@ static void TrTick(){
     TrNewsKick(false); TrAiMaybeAsk(); for(auto& nsym:TrTargets()) TrWithSym(nsym,[&]{ TrNewsWatch(); });
     if(g_trRemember&&g_ts.login>0){ std::string a=std::to_string(g_ts.login)+(g_ts.server.empty()?std::string():"@"+g_ts.server)+" ("+g_ts.mode+")"; if(std::find(g_trAccts.begin(),g_trAccts.end(),a)==g_trAccts.end()){ g_trAccts.push_back(a); if(g_trAccts.size()>30) g_trAccts.erase(g_trAccts.begin()); TrSave(); } }
     if(g_trPending.dir!=0&&GetTickCount64()-g_trPending.at>180000ull){ g_trPending.dir=0; TrLog("The waiting setup was too old and was dropped."); }
-    { std::string a=TrReadAll(dir/"ack.txt"); while(!a.empty()&&(a.back()=='\n'||a.back()=='\r')) a.pop_back(); if(!a.empty()&&a!=g_trAckRaw){ g_trAckRaw=a; TrLog("MetaTrader 5 answered: "+a); if(a.find("OK")!=std::string::npos&&a.find("opened")!=std::string::npos) std::thread([]{ Beep(1000,1000); }).detach(); } }
+    { std::string a=TrReadAll(dir/"ack.txt"); while(!a.empty()&&(a.back()=='\n'||a.back()=='\r')) a.pop_back(); if(!a.empty()&&a!=g_trAckRaw){ g_trAckRaw=a; TrLog("MetaTrader 5 answered: "+a); if(a.find("OK")!=std::string::npos&&a.find("opened")!=std::string::npos) TrExecSound(); } }
     if(!g_trSeenInit){ for(auto& c:g_ts.closed) g_trSeen.insert(c.ticket); g_trSeenInit=true; }
-    int won=0,lost=0; for(auto& c:g_ts.closed){ if(g_trSeen.count(c.ticket)) continue; g_trSeen.insert(c.ticket); if(c.magic==kTrMagic){ TrOnTradeClosed(c); if(c.profit>0) won++; else if(c.profit<0) lost++; } }
+    int won=0,lost=0; for(auto& c:g_ts.closed){ if(g_trSeen.count(c.ticket)) continue; g_trSeen.insert(c.ticket); if(c.magic==kTrMagic) TrOnTradeClosed(c); if(c.profit>0) won++; else if(c.profit<0) lost++; }
     if(won) TrCloseSound(true); else if(lost) TrCloseSound(false);
     if(g_ts.dayHalt&&!g_trHaltSeen){ g_trHaltSeen=true; TrLog("Daily loss limit reached. The bridge closed the bot's trades and stopped trading for today."); TrLearnNow("daily loss limit reached"); } if(!g_ts.dayHalt) g_trHaltSeen=false;
     for(auto& tsym:TrTargets()){ bool isChart=(tsym==g_ts.symbol); if(!TrWithSym(tsym,[&]{ TrDecideSymbol(isChart); })&&!g_trXWarned.count(tsym)){ g_trXWarned.insert(tsym); TrLog("Waiting for candles of "+tsym+" from MetaTrader 5."); } }
@@ -5674,8 +6733,8 @@ static void TrInitOpts(){ if(!g_trOpts.empty()) return; int id=TRP_OPT0;
     add(5,"Stay out after big news",{5,10,15,30,45,60,90,120,180},[]{return (double)g_tc.newsAfter;},[](double v){g_tc.newsAfter=(int)std::clamp(v,0.0,1e5);},0," minutes",0);
     { std::vector<double> h0,h1; for(int h=0;h<24;h++) h0.push_back(h); for(int h=1;h<=24;h++) h1.push_back(h);
       add(4,"Trade from hour",h0,[]{return (double)g_tc.hourFrom;},[](double v){g_tc.hourFrom=(int)std::clamp(v,0.0,23.0);},0," (broker time)",0); add(4,"Trade until hour",h1,[]{return (double)g_tc.hourTo;},[](double v){g_tc.hourTo=(int)std::clamp(v,1.0,24.0);},0," (broker time)",24); }
-    add(4,"Bias condition",{2,4,6,8},[]{return (double)g_trBiasNeed;},[](double v){g_trBiasNeed=(int)std::clamp(v,0.0,9.0);},0," of 9 agree",0);
-    add(4,"S&R gatekeeper",{2,4,6,8},[]{return (double)g_trSrNeed;},[](double v){g_trSrNeed=(int)std::clamp(v,0.0,11.0);},0," zone strength",0);
+    add(4,"Bias condition",{2,4,6,8},[]{return (double)g_trBiasNeed;},[](double v){g_trBiasNeed=(int)std::clamp(v,0.0,8.0);},0," of 8 agree",0);
+    add(4,"S&R gatekeeper",{2,4,6,8},[]{return (double)g_trSrNeed;},[](double v){g_trSrNeed=(int)std::clamp(v,0.0,14.0);},0," zone strength",0);
     add(4,"Consensus override",{40,50,60,80},[]{return (double)g_trOvNeed;},[](double v){g_trOvNeed=(int)std::clamp(v,0.0,100.0);},0,"% or more",0); }
 
 static const char* kTrTabNamesA[8]={"Dashboard","Trades","Timeframes","Strategy","Risk","News","Journal","Setup and overlay"};
@@ -5739,7 +6798,7 @@ static void TrLayout(){
         int cols=kCols[t], y=top;
         for(int i=0;i<n;i++){ int row=i/cols, inRow=std::min(cols,n-row*cols), k=i%cols, cw=(w-(inRow-1)*gap)/inRow; SetWindowPos(hs[i],nullptr,pad+k*(cw+gap),top+row*(bh+gap),cw,bh,SWP_NOZORDER); }
         if(n) y=top+((n+cols-1)/cols)*(bh+gap);
-        if(!inds.empty()){ int m=(int)inds.size(), cols=m>36?std::max(3,std::min(7,(w+gap)/(S(140)+gap))):3, ih=m>36?S(22):S(28), vg=m>36?S(2):S(5); for(int i=0;i<m;i++){ int row=i/cols, k=i%cols, cw=(w-(cols-1)*gap)/cols; SetWindowPos(inds[i],nullptr,pad+k*(cw+gap),y+row*(ih+vg),cw,ih,SWP_NOZORDER); } y+=((m+cols-1)/cols)*(ih+vg)+gap; }
+        if(!inds.empty()){ int m=(int)inds.size(), cols=m>80?std::max(3,std::min(9,(w+gap)/(S(112)+gap))):(m>36?std::max(3,std::min(7,(w+gap)/(S(140)+gap))):3), ih=m>80?S(19):(m>36?S(22):S(28)), vg=m>80?S(1):(m>36?S(2):S(5)); for(int i=0;i<m;i++){ int row=i/cols, k=i%cols, cw=(w-(cols-1)*gap)/cols; SetWindowPos(inds[i],nullptr,pad+k*(cw+gap),y+row*(ih+vg),cw,ih,SWP_NOZORDER); } y+=((m+cols-1)/cols)*(ih+vg)+gap; }
         if(t==6&&g_trBoard&&g_trJView==0){ int bh2=std::min(S(310),std::max(S(150),(bot-y)*55/100)); SetWindowPos(g_trBoard,nullptr,pad,y,w,bh2,SWP_NOZORDER); int av=w-GetSystemMetrics(SM_CXVSCROLL)-S(4); static const int wt[4]={9,33,19,39}; for(int k=0;k<4;k++) ListView_SetColumnWidth(g_trBoard,k,std::max(S(40),av*wt[k]/100)); y+=bh2+gap; }
         if(g_trText[t]) SetWindowPos(g_trText[t],nullptr,pad,y,w,std::max(S(60),bot-y),SWP_NOZORDER); } }
 static std::string TrTfText(){
@@ -6072,14 +7131,17 @@ static void TrDiagScan(){
     t+="\nCALCULATIONS (self-test)\n";
     line(TrPipSize("XAUUSDm",0.001)==0.10&&TrPipSize("USDJPYm",0.001)==0.01&&TrPipSize("EURUSDm",0.00001)==0.0001&&TrPipSize("BTCUSDm",0.01)==10.0,"pip sizes: Gold 0.10, JPY 0.01, forex 0.0001, BTC 10.00");
     { TrExitRules x; x.tfSec=60; x.stepDist=0.5; x.trail=true; std::vector<TrBar> b(3); b[0].c=b[0].h=b[0].l=100; b[1].t=60; b[1].h=b[1].c=101.2; b[1].l=100.2; b[2].t=120; b[2].h=101; b[2].c=b[2].l=99; double r=0; size_t ex=0; line(TrOutcome(b,0,1,2.0,0.0,r,ex,x)&&std::fabs(r-0.5)<1e-9,"step trailing locks two steps and keeps them"); }
-    { std::vector<TrLevel> lv={{99.0,30},{99.0,60},{99.0,240},{99.0,1440}}; const int five[5]={0,0,0,0,0}; line(TrSrWhy(lv,five,99.2,-1,1.0,0.5,4).find("SUPPORT")!=std::string::npos,"a sell into support shared by 4 timeframes is refused"); line(TrSrWhy(lv,five,99.2,-1,1.0,0.5,6).empty(),"a weaker zone than the gatekeeper asks for does not block"); }
+    { std::vector<TrLevel> lv={{99.0,30},{99.0,60},{99.0,240},{99.0,1440}}; const int maj[8]={0,0,0,0,0,0,0,0}; line(TrSrWhy(lv,maj,99.2,-1,1.0,0.5,4).find("SUPPORT")!=std::string::npos,"a sell into support shared by 4 timeframes is refused"); line(TrSrWhy(lv,maj,99.2,-1,1.0,0.5,6).empty(),"a weaker zone than the gatekeeper asks for does not block"); }
     t+="\nResult: "+(bad?std::to_string(bad)+" problem(s) found, see above.":std::string("no problem found."))+"\n";
     g_trDiag=t; if(g_trConn){ g_trPingId=TrNewId(); g_trPingAt=GetTickCount64(); TrSendLine(std::to_string(g_trPingId)+"|PING\n"); } TrLog("Diagnostic scan finished: "+std::to_string(bad)+" problem(s)."); }
-// Closes the bot's own trades that are in profit right now. Trades opened by hand are left alone.
-static void TrCloseBotProfit(){
+// Closes every trade that is in profit right now, the bot's and yours. The list is read again from MetaTrader 5 first.
+static void TrCloseProfitable(){
     if(!g_trConn){ Msg("MetaTrader 5 is not connected","Close them in MetaTrader 5 itself."); return; }
-    int n=0; for(auto& p:g_ts.pos) if(p.magic==kTrMagic&&p.profit>0){ TrSendLine(std::to_string(TrNewId())+"|CLOSE|"+std::to_string(p.ticket)+"\n"); n++; }
-    TrLog(n?"Close sent for "+std::to_string(n)+" profitable bot trade(s).":std::string("No bot trade is in profit right now.")); TrRefresh(); }
+    { const fs::path d=TrBridgeDir(); if(!d.empty()){ TrState f=TrParse(TrReadAll(d/"state.txt")); if(f.ok) g_ts.pos=f.pos; } }
+    int n=0; for(auto& p:g_ts.pos) if(p.profit>0){ TrSendLine(std::to_string(TrNewId())+"|CLOSE|"+std::to_string(p.ticket)+"\n"); n++; }
+    TrLog("Close profitable: "+std::to_string(n)+" of "+std::to_string(g_ts.pos.size())+" open trade(s) are in profit, close sent."); TrRefresh();
+    if(!n) Msg("Nothing in profit","None of the open trades is in profit right now."); }
+static void TrCloseBotProfit(){ TrCloseProfitable(); }
 static void TrStartStop(){ if(g_tc.mode!=1&&!g_trConn){ g_trStartAfterFix=true; TrFixStart(true); if(!g_trFixBusy) g_trStartAfterFix=false; return; } TrStartStopImpl(); }
 static void TrStartStopImpl(){
     if(g_tc.mode==1){ g_tc.mode=0; TrLog("Bot stopped (watch only). Open trades stay open with their stop loss."); TrRefresh(); return; }
@@ -6371,8 +7433,7 @@ static void TrOnCommand(int id){
     case TRP_STUDY: TrStudy(); g_trJView=1; TrJApply(); break;
     case TRP_SENDBRAIN: TrSendBrain(); break;
     case TRP_LUX: { if(g_trLuxBusy) break; if(!Ask("Look at the LuxAlgo library?","Poneglyph will read the public page https://www.luxalgo.com/library/ (one web request, nothing about you or your trades is sent) and list the indicator names it finds, so you and Local AI can see new ideas. It copies no code and installs nothing. Continue?")) break; g_trLuxBusy=true; std::thread(TrLuxWorker).detach(); TrLog("Reading the LuxAlgo library page."); break; }
-    case TRP_CLOSEPROF: { if(!g_trConn){ Msg("MetaTrader 5 is not connected","Close them in MetaTrader 5 itself."); break; } int n=0; for(auto& p:g_ts.pos) if(p.profit>0){ TrSendLine(std::to_string(TrNewId())+"|CLOSE|"+std::to_string(p.ticket)+"\n"); n++; }
-        if(!n){ Msg("Nothing in profit","None of the open trades is in profit right now."); break; } TrLog("Close sent for "+std::to_string(n)+" trade(s) that are in profit."); break; }
+    case TRP_CLOSEPROF: TrCloseProfitable(); break;
     case TRP_CLOSESEL: { if(!g_trList||ListView_GetSelectedCount(g_trList)<=0){ Msg("Select trades","Click a trade in the list first. Hold Ctrl or Shift to pick several."); break; } if(!g_trConn){ Msg("MetaTrader 5 is not connected","Close it in MetaTrader 5 itself."); break; }
         int n=0; for(int r=ListView_GetNextItem(g_trList,-1,LVNI_SELECTED);r>=0;r=ListView_GetNextItem(g_trList,r,LVNI_SELECTED)){ wchar_t b[40]={0}; ListView_GetItemText(g_trList,r,0,b,40); TrSendLine(std::to_string(TrNewId())+"|CLOSE|"+U(b)+"\n"); n++; } TrLog("Close sent for "+std::to_string(n)+" selected trade(s)."); break; }
     case TRP_NBLOCK: g_tc.newsBlock=!g_tc.newsBlock; g_toggle[id]=g_tc.newsBlock; TrSave(); InvalidateRect(GetDlgItem(g_trWnd,id),nullptr,FALSE); TrRefresh(); break;

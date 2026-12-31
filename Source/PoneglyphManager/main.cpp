@@ -33,6 +33,7 @@
 #include <mutex>
 #include <memory>
 #include <map>
+#include <deque>
 #include <fstream>
 #include <algorithm>
 #include <cmath>
@@ -4833,7 +4834,7 @@ R"PGEA(//+------------------------------------------------------------------+
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "1.97"
+#property version   "1.98"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -5061,7 +5062,8 @@ string ExtLines()
    return s;
 }
 
-string SecLines(SecBar &arr[], const int key, const int sec)
+)PGEA"
+R"PGEA(string SecLines(SecBar &arr[], const int key, const int sec)
 {
    string s = "";
    long curBar = ((long)TimeCurrent() / sec) * sec;
@@ -5070,8 +5072,7 @@ string SecLines(SecBar &arr[], const int key, const int sec)
    for(int i = start; i < n; i++)
    {
       if(arr[i].t >= curBar) continue;                         // the candle that is still forming is not sent
-)PGEA"
-R"PGEA(      s += "BARS|" + (string)key + "|" + (string)arr[i].t + "|" + D(arr[i].o, _Digits) + "|" + D(arr[i].h, _Digits) + "|" + D(arr[i].l, _Digits) + "|" + D(arr[i].c, _Digits) + "\n";
+      s += "BARS|" + (string)key + "|" + (string)arr[i].t + "|" + D(arr[i].o, _Digits) + "|" + D(arr[i].h, _Digits) + "|" + D(arr[i].l, _Digits) + "|" + D(arr[i].c, _Digits) + "\n";
    }
    return s;
 }
@@ -5218,7 +5219,7 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
-   s += "EAVER=1.97\n";
+   s += "EAVER=1.98\n";
    string syms = "";
    int ns = SymbolsTotal(true);
    for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
@@ -5305,7 +5306,8 @@ string DoOpen(string &p[])
    tp = (tp > 0.0) ? NormalizeDouble(tp, dg) : 0.0;
    bool ok = buy ? g_trade.Buy(lots, sym, 0.0, sl, tp, cm) : g_trade.Sell(lots, sym, 0.0, sl, tp, cm);
    if(ok) return "OK|opened " + (string)lots + " " + sym;
-   return "ERR|" + (string)g_trade.ResultRetcode() + " " + g_trade.ResultRetcodeDescription();
+)PGEA"
+R"PGEA(   return "ERR|" + (string)g_trade.ResultRetcode() + " " + g_trade.ResultRetcodeDescription();
 }
 
 void PollCommands()
@@ -5332,8 +5334,7 @@ void PollCommands()
       g_lastCmd = id;
       GlobalVariableSet("PGB_LASTCMD", (double)id);
       string act = p[1];
-)PGEA"
-R"PGEA(      string res = "ERR|unknown command";
+      string res = "ERR|unknown command";
       if(act == "OPEN") res = DoOpen(p);
       else if(act == "CLOSEALL") res = "OK|closed " + (string)CloseAll(false);
       else if(act == "CLOSEEVERY") res = "OK|closed " + (string)CloseAll(true);
@@ -5471,29 +5472,59 @@ double PipSize(const string sym)
 // Trailing step in pips: 3 on 5, 10 and 15 second candles, 5 on every other candle size.
 double StepPips(const int key){ return (key == 10005 || key == 10010 || key == 10015) ? 3.0 : 5.0; }
 
+// Price rounded to the broker's tick size, always to the side away from the current price.
+double TickRound(const string sym, const bool buy, const double price)
+{
+   int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double ts = SymbolInfoDouble(sym, SYMBOL_TRADE_TICK_SIZE);
+   if(ts <= 0.0) return NormalizeDouble(price, dg);
+   double n = price / ts;
+   return NormalizeDouble((buy ? MathFloor(n + 1e-7) : MathCeil(n - 1e-7)) * ts, dg);
+}
+
+// Smallest distance a stop may sit from the current price: the broker's stop or freeze level, never less than the spread.
+double StopGap(const string sym)
+{
+   double lv = (double)MathMax(SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL), SymbolInfoInteger(sym, SYMBOL_TRADE_FREEZE_LEVEL)) * SymbolInfoDouble(sym, SYMBOL_POINT);
+   return MathMax(lv, SymbolInfoDouble(sym, SYMBOL_ASK) - SymbolInfoDouble(sym, SYMBOL_BID)) * 1.2;
+}
+
+string g_stopDetail = "";      // numbers behind the last refused stop, printed once per new refusal
+
 // Step trailing stop, active from the start of every trade: at +1 step of profit the stop locks +1 step, at +2 steps +2 steps, and so on.
 // The stop only moves toward the price. If the broker's minimum distance does not allow the exact level yet, it sits as close as allowed.
 // Returns "" when there is nothing to do, "MOVED", or the broker's reason when the move was refused.
 string StepTrail(const ulong t, const string sym, const bool buy, const double open, const double sl, const double tp, const double step)
 {
-   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
-   int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
-   double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
-   double price = buy ? bid : ask;
-   double d = buy ? price - open : open - price;
-   if(step <= 0.0 || d <= 0.0) return "";
-   int n = (int)MathFloor(d / step + 1e-7);
-   if(n < 1) return "";
-   double minDist = MathMax((double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL) * pt, ask - bid) * 1.2;
-   double off = MathMin((double)n * step, d - minDist);
-   if(off <= 0.0) return "";
-   double cand = NormalizeDouble(buy ? open + off : open - off, dg);
-   if(buy){ if(sl > 0.0 && cand <= sl + 0.1 * step) return ""; }
-   else   { if(sl > 0.0 && cand >= sl - 0.1 * step) return ""; }
-   if(g_trade.PositionModify(t, cand, tp)){ Print("PoneglyphBridge: trade ", t, " trailing stop moved to ", DoubleToString(cand, dg), " (locked +", DoubleToString(off / PipSize(sym), 1), " pips)."); return "MOVED"; }
-   uint rc = g_trade.ResultRetcode();
-   if(rc == TRADE_RETCODE_NO_CHANGES) return "";
-   return "the broker refused the trailing step (" + (string)rc + " " + g_trade.ResultRetcodeDescription() + ")";
+   g_stopDetail = "";
+   if(step <= 0.0) return "";
+   string err = "";
+   for(int attempt = 0; attempt < 2; attempt++)
+   {
+      double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
+      double price = buy ? bid : ask;
+      double d = buy ? price - open : open - price;
+      if(d <= 0.0) return err;
+      int n = (int)MathFloor(d / step + 1e-7);
+      if(n < 1) return err;
+      double gap = StopGap(sym);
+      if(tp > 0.0 && (buy ? tp - bid : ask - tp) <= gap) return "";      // the take profit is about to be hit, the broker would refuse any change
+      double off = MathMin((double)n * step, d - gap * (attempt + 1));   // the retry keeps twice the distance, for a fast market
+      if(off <= 0.0) return err;
+      double cand = TickRound(sym, buy, buy ? open + off : open - off);
+      if(buy ? cand < open : cand > open) return err;
+      if(buy){ if(sl > 0.0 && cand <= sl + 0.1 * step) return err; }
+      else   { if(sl > 0.0 && cand >= sl - 0.1 * step) return err; }
+      if(g_trade.PositionModify(t, cand, tp)){ g_stopDetail = ""; Print("PoneglyphBridge: trade ", t, " trailing stop moved to ", DoubleToString(cand, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)), " (locked +", DoubleToString((buy ? cand - open : open - cand) / PipSize(sym), 1), " pips)."); return "MOVED"; }
+      uint rc = g_trade.ResultRetcode();
+      if(rc == TRADE_RETCODE_NO_CHANGES) return "";
+      int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+      err = "the broker refused the trailing step (" + (string)rc + " " + g_trade.ResultRetcodeDescription() + ")";
+)PGEA"
+R"PGEA(      g_stopDetail = sym + (buy ? " BUY" : " SELL") + " price " + DoubleToString(price, dg) + ", wanted stop " + DoubleToString(cand, dg) + ", old stop " + DoubleToString(sl, dg) + ", take profit " + DoubleToString(tp, dg) + ", minimum distance " + DoubleToString(gap, dg);
+      if(rc != TRADE_RETCODE_INVALID_STOPS && rc != TRADE_RETCODE_INVALID_PRICE) break;
+   }
+   return err;
 }
 
 string g_nT[];                // last refusal text per trade, so it is reported once and shown next to the trade
@@ -5528,18 +5559,16 @@ string RunLock(const ulong t, const string sym, const bool buy, const double ope
 {
    if(buy && sl > open) return "OK";
    if(!buy && sl > 0.0 && sl < open) return "OK";
-   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
-   int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
    double bid = SymbolInfoDouble(sym, SYMBOL_BID), ask = SymbolInfoDouble(sym, SYMBOL_ASK);
    double d = buy ? bid - open : open - ask;
    double spr = ask - bid;
-   double minDist = MathMax((double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL) * pt, spr) * 1.2;
+   double minDist = StopGap(sym);
    double off = MathMax(0.5 * d, spr);
    if(off <= 0.0 || off > d - minDist) return "";
-   double cand = NormalizeDouble(buy ? open + off : open - off, dg);
+   double cand = TickRound(sym, buy, buy ? open + off : open - off);
    if(buy && cand <= open) return "";
    if(!buy && cand >= open) return "";
-   if(g_trade.PositionModify(t, cand, tp)){ Print("PoneglyphBridge: holding time over, trade ", t, " keeps running with a profit locked at ", DoubleToString(cand, dg), "."); return "MOVED"; }
+   if(g_trade.PositionModify(t, cand, tp)){ Print("PoneglyphBridge: holding time over, trade ", t, " keeps running with a profit locked at ", DoubleToString(cand, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)), "."); return "MOVED"; }
    return "";
 }
 
@@ -5554,8 +5583,7 @@ void ManageHold()
       ulong t = PositionGetTicket(i);
       if(t == 0) continue;
       if(PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
-)PGEA"
-R"PGEA(      string cm = PositionGetString(POSITION_COMMENT);
+      string cm = PositionGetString(POSITION_COMMENT);
       int last = -1;
       int d = StringFind(cm, "-", 0);
       while(d >= 0){ last = d; d = StringFind(cm, "-", d + 1); }
@@ -5617,7 +5645,8 @@ R"PGEA(      string cm = PositionGetString(POSITION_COMMENT);
          if(state == "HOLD") nextS = hold - age;
       }
       if(res == "MOVED" || res == "CLOSED") NoteSet(t, "");
-      else if(res != ""){ if(NoteGet(t) != res) Print("PoneglyphBridge: trailing stop of trade ", t, ": ", res); NoteSet(t, res); }
+      else if(res != ""){ if(NoteGet(t) != res) Print("PoneglyphBridge: trailing stop of trade ", t, ": ", res, ". ", g_stopDetail); NoteSet(t, res); }
+      else if(profit <= 0.0 || !g_trail) NoteSet(t, "");      // an old refusal no longer applies to a trade that is not in profit
       if(res == "MOVED") GlobalVariableSet("PGB_M_" + (string)t, (double)TimeCurrent());
       double pxn = buy ? SymbolInfoDouble(sym, SYMBOL_BID) : SymbolInfoDouble(sym, SYMBOL_ASK);
       double pip = PipSize(sym);
@@ -5683,7 +5712,7 @@ int OnInit()
    g_token = (double)MathRand() * 32768.0 + (double)MathRand() + 1.0;
    GlobalVariableSet("PGB_OWNER", g_token);
    EventSetMillisecondTimer(200);
-   Print("PoneglyphBridge 1.97 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+   Print("PoneglyphBridge 1.98 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 
@@ -5717,7 +5746,8 @@ void StyleChartProps(const long c)
    ChartSetInteger(c, CHART_COLOR_CHART_DOWN, 255);
    ChartSetInteger(c, CHART_COLOR_CHART_LINE, 16777215);
    ChartSetInteger(c, CHART_COLOR_CANDLE_BULL, 3329330);
-   ChartSetInteger(c, CHART_COLOR_CANDLE_BEAR, 255);
+)PGEA"
+R"PGEA(   ChartSetInteger(c, CHART_COLOR_CANDLE_BEAR, 255);
    ChartSetInteger(c, CHART_COLOR_BID, 65535);
    ChartSetInteger(c, CHART_COLOR_ASK, 65535);
    ChartSetInteger(c, CHART_COLOR_LAST, 65535);
@@ -5808,8 +5838,7 @@ void WriteLive()
 {
    string s = "V=1\n";
    s += "T=" + (string)(long)TimeCurrent() + "\n";
-)PGEA"
-R"PGEA(   s += "SYMBOL=" + _Symbol + "\n";
+   s += "SYMBOL=" + _Symbol + "\n";
    s += "EQUITY=" + D(AccountInfoDouble(ACCOUNT_EQUITY), 2) + "\n";
    s += "BALANCE=" + D(AccountInfoDouble(ACCOUNT_BALANCE), 2) + "\n";
    s += "MARGIN=" + D(AccountInfoDouble(ACCOUNT_MARGIN), 2) + "\n";
@@ -5909,7 +5938,9 @@ static std::string g_hudSigSym; static ULONGLONG g_hudScanTick=0, g_hudSigTick=0
 static bool TrCreatePanel(); static void HudShow(bool on); static void HudApply(); static void TrDdTexts();
 
 static fs::path TrBridgeDir(){ wchar_t p[MAX_PATH]={0}; if(SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_APPDATA,nullptr,0,p))&&p[0]) return fs::path(p)/L"MetaQuotes"/L"Terminal"/L"Common"/L"Files"/L"Poneglyph"; return fs::path(); }
-static std::string TrReadAll(const fs::path& p){ std::ifstream f(p,std::ios::binary); if(!f) return std::string(); return std::string((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>()); }
+// Opened with every share flag, so MetaTrader 5 can always replace the file while it is being read.
+static std::string TrReadAll(const fs::path& p){ HANDLE h=CreateFileW(p.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr); if(h==INVALID_HANDLE_VALUE) return std::string();
+    std::string o; char buf[65536]; DWORD n=0; while(ReadFile(h,buf,sizeof buf,&n,nullptr)&&n>0) o.append(buf,n); CloseHandle(h); return o; }
 static bool TrWriteAtomic(const fs::path& p,const std::string& s){ fs::path t=p; t+=L".tmp"; { std::ofstream o(t,std::ios::binary|std::ios::trunc); if(!o) return false; o.write(s.data(),(std::streamsize)s.size()); o.flush(); if(!o) return false; } return MoveFileExW(t.c_str(),p.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0; }
 static std::string TrClock(){ SYSTEMTIME st; GetLocalTime(&st); char b[16]; std::snprintf(b,sizeof b,"%02d:%02d:%02d",(int)st.wHour,(int)st.wMinute,(int)st.wSecond); return b; }
 static void TrLog(const std::string& m){ std::string l=TrClock()+"  "+m; g_trLog.push_back(l); if(g_trLog.size()>40) g_trLog.erase(g_trLog.begin());
@@ -6146,6 +6177,8 @@ static std::string TrSrWhy(const std::vector<TrLevel>& lv,const int (&maj)[8],do
         const int str=TrZoneTfs(lv,v.price,tol)+backing; if(str<need) continue;
         char m[200]; std::snprintf(m,sizeof m,"%s is at %s %.5g on the %s chart (only %.5g away, zone strength %d, needed %d)",dir>0?"the buy":"the sell",dir>0?"RESISTANCE":"SUPPORT",v.price,TrHtfTfName(v.tf),std::max(0.0,ahead),str,need); return m; }
     return std::string(); }
+// A bounce trades off the level at the price, so only levels clearly ahead of it can still hold it back.
+static std::vector<TrLevel> TrLevelsAhead(const std::vector<TrLevel>& lv,double price,int dir,double tol){ std::vector<TrLevel> o; for(const auto& v:lv) if((v.price-price)*dir>tol) o.push_back(v); return o; }
 // Bias condition: +1 buy, -1 sell, 0 no bias set. need votes on one side and more than the other side.
 static int TrBiasDir(int buy,int sell,int need){ if(need<=0) return 0; if(buy>=need&&buy>sell) return 1; if(sell>=need&&sell>buy) return -1; return 0; }
 // Gold also needs the indicators to agree. Returns "" when allowed.
@@ -6262,6 +6295,112 @@ static std::string TrIdleText(){ TrIdleLoad(); std::string t="\nWHY THE BOT DID 
 static std::string TrCoolKey(int tfMin){ return g_ts.symbol+"|"+std::to_string(tfMin); }
 // Bot trades already open on the current symbol that were entered from this timeframe (the order comment ends in "-<timeframe>").
 static int TrOpenOnTf(int tfMin){ int n=0; const std::string tail="-"+std::to_string(tfMin); for(auto& p:g_ts.pos) if(p.magic==kTrMagic&&p.symbol==g_ts.symbol&&p.comment.size()>=tail.size()&&p.comment.compare(p.comment.size()-tail.size(),tail.size(),tail)==0) n++; return n; }
+// ---- Intelligence (shadow): measures and reports only. Nothing in this block is read by any trade gate, lot size or order.
+enum ShStatus{ SH_VALID, SH_DEGRADED, SH_INSUFFICIENT, SH_STALE, SH_INVALID, SH_ERROR };
+static const char* ShStatusName(int s){ static const char* const n[6]={"VALID","DEGRADED","INSUFFICIENT_DATA","STALE_DATA","INVALID_INPUT","ERROR"}; return n[s<0||s>5?5:s]; }
+struct ShData{ int st=SH_INSUFFICIENT, bars=0, gaps=0, dups=0, bad=0; long long age=0; };
+// Candle integrity. Gaps include weekends, so only many of them count as degraded.
+static ShData ShCheck(const std::vector<TrBar>& b,long long now,int tfSec){
+    ShData d; d.bars=(int)b.size(); if(b.empty()) return d;
+    for(size_t i=0;i<b.size();i++){ const TrBar& x=b[i];
+        if(!std::isfinite(x.o)||!std::isfinite(x.h)||!std::isfinite(x.l)||!std::isfinite(x.c)||x.c<=0||x.h+1e-9<std::max(x.o,x.c)||x.l-1e-9>std::min(x.o,x.c)) d.bad++;
+        if(i){ const long long dt=(long long)x.t-(long long)b[i-1].t; if(dt<=0) d.dups++; else if(dt>(long long)tfSec*3/2) d.gaps++; } }
+    d.age=now>0?std::max(0LL,now-(long long)b.back().t):0;
+    d.st=d.bad||d.dups?SH_INVALID:d.bars<80?SH_INSUFFICIENT:d.age>std::max(3LL*tfSec,180LL)?SH_STALE:d.gaps*20>d.bars?SH_DEGRADED:SH_VALID; return d; }
+struct ShDiag{ int st=SH_INSUFFICIENT; double nis=0, nisAvg=0, vel=0, vr=0, p[3]={0,0,0}, entropy=0; };
+// Constant-velocity Kalman filter on closes, a 3-state hidden Markov filter with FIXED parameters (not trained), and short/reference volatility.
+static ShDiag ShDiagnose(const std::vector<TrBar>& b){
+    ShDiag o; const size_t n=b.size(); if(n<80) return o;
+    double s2=0; for(size_t i=1;i<n;i++){ const double r=b[i].c-b[i-1].c; s2+=r*r; } s2/=(double)(n-1);
+    if(!std::isfinite(s2)||s2<=0){ o.st=SH_INVALID; return o; }
+    const double R=0.5*s2, ql=0.5*s2, qv=0.01*s2; double x=b[0].c, v=0, P00=s2, P01=0, P11=s2; std::vector<double> nis;
+    for(size_t i=1;i<n;i++){ x+=v; const double a=P00+2*P01+P11+ql, c=P01+P11, e=P11+qv; const double y=b[i].c-x, S=a+R, k0=a/S, k1=c/S;
+        nis.push_back(y*y/S); x+=k0*y; v+=k1*y; P00=(1-k0)*a; P01=(1-k0)*c; P11=e-k1*c; }
+    o.nis=nis.back(); const size_t m=std::min<size_t>(50,nis.size()); for(size_t i=nis.size()-m;i<nis.size();i++) o.nisAvg+=nis[i]; o.nisAvg/=(double)m; o.vel=v;
+    const double s=std::sqrt(s2); double rs=0; for(size_t i=n-20;i<n;i++){ const double r=b[i].c-b[i-1].c; rs+=r*r; } o.vr=std::sqrt(rs/20.0)/s;
+    static const double mv[3]={0.8,0.8,2.2}, sv[3]={0.6,0.6,1.0}, me[3]={0.6,0.2,0.4}, se[3]={0.2,0.15,0.3};
+    double p[3]={1.0/3,1.0/3,1.0/3};
+    for(size_t i=10;i<n;i++){ double path=0; for(size_t j=i-9;j<=i;j++) path+=std::fabs(b[j].c-b[j-1].c); const double er=path>0?std::fabs(b[i].c-b[i-10].c)/path:0.0, av=std::fabs(b[i].c-b[i-1].c)/s;
+        double q[3], sum=0; for(int k=0;k<3;k++){ double pr=0; for(int j=0;j<3;j++) pr+=p[j]*(j==k?0.95:0.025);
+            const double z1=(std::min(av,6.0)-mv[k])/sv[k], z2=(er-me[k])/se[k]; q[k]=pr*std::exp(-0.5*(z1*z1+z2*z2))/(sv[k]*se[k]); sum+=q[k]; }
+        if(sum>1e-300) for(int k=0;k<3;k++) p[k]=q[k]/sum; }
+    for(int k=0;k<3;k++){ o.p[k]=p[k]; if(p[k]>0) o.entropy-=p[k]*std::log(p[k]); } o.entropy/=std::log(3.0); o.st=SH_VALID; return o; }
+// Fixed UTC hours; daylight-saving shifts are not applied.
+static int ShSessionOf(long long utc){ const int h=(int)((utc%86400+86400)%86400/3600); return h<7?0:h<12?1:h<16?2:h<21?3:4; }
+static const char* ShSessionName(int s){ static const char* const n[5]={"Asian","London","London/New York overlap","New York","Off hours"}; return n[s<0||s>4?4:s]; }
+// Broker clock minus computer clock, to the nearest half hour.
+static long long ShBrokerOffset(){ if(g_ts.t<=0) return 0; return (long long)std::llround((double)((long long)g_ts.t-(long long)time(nullptr))/1800.0)*1800LL; }
+// Correlation-adjusted number of independent votes: N / (1 + (N-1) rho), rho = average correlation of the agreeing indicators' votes over the last 30 candles.
+static double ShEffectiveVotes(const std::vector<TrBar>& b,const TrMask& mask,int dir,int& n){
+    n=0; if(b.size()<120||dir==0) return 0; const double atr=TrAtr(b); if(atr<=0) return 0; std::vector<int> ids;
+    for(int i=0;i<kTrIndN&&ids.size()<24;i++) if(mask[i]&&kTrInd[i].fn(b,atr)==dir) ids.push_back(i);
+    n=(int)ids.size(); if(n<2) return n; std::vector<std::vector<double>> v(ids.size(),std::vector<double>(30));
+    for(int t=0;t<30;t++){ const std::vector<TrBar> part(b.begin(),b.end()-(29-t)); const double a=TrAtr(part); for(size_t i=0;i<ids.size();i++) v[i][(size_t)t]=kTrInd[ids[i]].fn(part,a); }
+    for(auto& s:v){ double m=0; for(double y:s) m+=y; m/=30; double q=0; for(double& y:s){ y-=m; q+=y*y; } q=std::sqrt(q); for(double& y:s) y=q>1e-12?y/q:0.0; }
+    double sum=0; int pairs=0; for(size_t i=0;i<v.size();i++) for(size_t j=i+1;j<v.size();j++){ double c=0, a=0, d=0; for(int t=0;t<30;t++){ c+=v[i][(size_t)t]*v[j][(size_t)t]; a+=v[i][(size_t)t]*v[i][(size_t)t]; d+=v[j][(size_t)t]*v[j][(size_t)t]; }
+        sum+=(a<0.5||d<0.5)?1.0:c; pairs++; }   // an indicator that never changed adds nothing independent
+    const double rho=std::max(0.0,std::min(1.0,sum/pairs)); return n/(1.0+(n-1)*rho); }
+// Beta(1+W, 1+L): mean and 95 % credible interval, by numerical integration.
+static void ShBeta(int w,int n,double& mean,double& lo,double& hi){
+    const double a=1.0+w, b=1.0+(n-w); mean=a/(a+b); const int N=4000; std::vector<double> d(N); double mx=-1e300;
+    for(int i=0;i<N;i++){ const double x=(i+0.5)/N; d[(size_t)i]=(a-1)*std::log(x)+(b-1)*std::log1p(-x); mx=std::max(mx,d[(size_t)i]); }
+    double tot=0; for(double& y:d){ y=std::exp(y-mx); tot+=y; } double c=0; lo=0; hi=1; bool got=false;
+    for(int i=0;i<N;i++){ c+=d[(size_t)i]/tot; if(!got&&c>=0.025){ lo=(i+0.5)/N; got=true; } if(c>=0.975){ hi=(i+0.5)/N; break; } } }
+struct ShTrade{ long long t=0; double pnl=0; std::string codes; };
+struct ShPerf{ int n=0,w=0; double net=0, gain=0, loss=0, dd=0; int sn[5]={0,0,0,0,0}, sw[5]={0,0,0,0,0}; double sp[5]={0,0,0,0,0}; };
+static ShPerf ShPerformance(const std::vector<ShTrade>& v,long long offset){
+    ShPerf p; double eq=0, peak=0; for(const auto& t:v){ p.n++; if(t.pnl>0){ p.w++; p.gain+=t.pnl; } else p.loss-=t.pnl; p.net+=t.pnl; eq+=t.pnl; peak=std::max(peak,eq); p.dd=std::max(p.dd,peak-eq);
+        const int s=ShSessionOf(t.t-offset); p.sn[s]++; if(t.pnl>0) p.sw[s]++; p.sp[s]+=t.pnl; } return p; }
+static std::vector<ShTrade> ShReadJournal(){
+    std::vector<ShTrade> v; std::ifstream f(TrJournal()); std::string ln; while(std::getline(f,ln)){ auto c=TrSplit(ln,'\t'); if(c.size()<5) continue; ShTrade t; t.t=std::strtoll(c[0].c_str(),nullptr,10); t.pnl=std::strtod(c[3].c_str(),nullptr);
+        auto cp=TrSplit(c[4],'-'); if(cp.size()>=3&&cp[2]!="M") t.codes=TrCodeUnpack(cp[2]); v.push_back(t); } return v; }
+struct ShFormula{ const char* id; const char* what; bool built; };
+static const ShFormula kShRegistry[13]={
+    {"M01","aggregate confidence",false},{"M02","regime entropy",true},{"M03","normalized entropy",true},{"M04","Kalman NIS",true},{"M05","correlation-adjusted votes",true},
+    {"M06","realized volatility (per candle)",true},{"M07","volatility ratio",true},{"M08","Bayesian indicator reliability",true},{"M09","expected state duration (20 candles, fixed)",true},
+    {"M10","portfolio variance",false},{"M11","forgetting sample size",false},{"M12","feed latency",false},{"M13","forecast target",false}};
+static fs::path ShEvidenceFile(){ std::error_code ec; fs::path d=appDataDir()/"Brain"; fs::create_directories(d,ec); return d/"shadow_evidence.tsv"; }
+// One line of evidence per risk check or order, using only what was known at that moment. Stays on this computer.
+static void ShEvidence(int tfMin,int dir,const std::string& outcome,bool withVotes){
+    try{
+        auto q=g_ts.tf.find(tfMin); if(q==g_ts.tf.end()) return; const std::vector<TrBar>& b=q->second;
+        const long long now=(long long)time(nullptr), off=ShBrokerOffset(); const ShData d=ShCheck(b,now+off,TrTfSec(tfMin)); const ShDiag g=ShDiagnose(b);
+        int n=0; const double neff=withVotes?ShEffectiveVotes(b,g_tc.indMask,dir,n):0;
+        const fs::path p=ShEvidenceFile(); std::error_code ec; if(fs::exists(p,ec)&&fs::file_size(p,ec)>5000000){ fs::path old=p; old+=".old"; fs::remove(old,ec); fs::rename(p,old,ec); }
+        const bool fresh=!fs::exists(p,ec); std::ofstream o(p,std::ios::app); if(!o) return;
+        if(fresh) o<<"utc\tengine\tsymbol\ttimeframe\tdirection\toutcome\tdata\tsession\tnis\tvol_ratio\tp_trend\tp_chop\tp_stress\tentropy\tagreeing\tindependent\tspread_points\n";
+        std::string why=outcome; for(char& c:why) if(c=='\t'||c=='\n'||c=='\r') c=' ';
+        o<<now<<"\tbridge1.98/ind"<<kTrIndN<<"/b"<<g_trBiasNeed<<"s"<<g_trSrNeed<<"o"<<g_trOvNeed<<"\t"<<g_ts.symbol<<"\t"<<TrTfShort(tfMin)<<"\t"<<(dir>0?"BUY":"SELL")<<"\t"<<why<<"\t"<<ShStatusName(d.st)<<"\t"<<ShSessionName(ShSessionOf(now));
+        if(g.st==SH_VALID) o<<"\t"<<TrFmt(g.nis,2)<<"\t"<<TrFmt(g.vr,2)<<"\t"<<TrFmt(g.p[0],2)<<"\t"<<TrFmt(g.p[1],2)<<"\t"<<TrFmt(g.p[2],2)<<"\t"<<TrFmt(g.entropy,2); else o<<"\t\t\t\t\t\t";
+        if(withVotes) o<<"\t"<<n<<"\t"<<TrFmt(neff,1); else o<<"\t\t"; o<<"\t"<<TrFmt(g_ts.spread,0)<<"\n";
+    }catch(...){ static bool said=false; if(!said){ said=true; TrLog("Intelligence (shadow): evidence could not be written."); } } }
+static void ShSymbolLines(std::string& t,const std::string& sym,const std::map<int,std::vector<TrBar>>& tf,long long now){
+    for(int k=0;k<kTrTfN;k++){ if(!((g_tc.tfMask>>k)&1)) continue; auto it=tf.find(kTrTfs[k].min); if(it==tf.end()) continue;
+        const ShData d=ShCheck(it->second,now,TrTfSec(kTrTfs[k].min)); const ShDiag g=ShDiagnose(it->second);
+        t+="  "+sym+" "+TrTfShort(kTrTfs[k].min)+": data "+ShStatusName(d.st)+" ("+std::to_string(d.bars)+" candles, "+std::to_string(d.gaps)+" gaps)";
+        if(g.st==SH_VALID) t+="; trend/chop/stress "+TrFmt(g.p[0]*100,0)+"/"+TrFmt(g.p[1]*100,0)+"/"+TrFmt(g.p[2]*100,0)+" %, uncertainty "+TrFmt(g.entropy,2)+", volatility x"+TrFmt(g.vr,2)+", Kalman surprise "+TrFmt(g.nisAvg,2)+" (about 1 is normal)";
+        t+="\n"; break; } }   // the fastest switched-on timeframe of each symbol
+static std::string ShReport(){
+    static std::string cache; static ULONGLONG at=0; const ULONGLONG tick=GetTickCount64(); if(!cache.empty()&&tick-at<60000ull) return cache; at=tick;
+    std::string t="\nINTELLIGENCE (shadow, no trading authority)\n";
+    try{
+        const long long off=ShBrokerOffset(), now=(long long)time(nullptr)+off;
+        t+="Session now: "+std::string(ShSessionName(ShSessionOf((long long)time(nullptr))))+"\nMarket data and regime:\n";
+        ShSymbolLines(t,g_ts.symbol,g_ts.tf,now); for(const auto& x:g_ts.x) ShSymbolLines(t,x.first,x.second.tf,now);
+        t+="Order-flow imbalance and Hawkes intensity: not available (the bridge sends no order-book data).\n";
+        const std::vector<ShTrade> tr=ShReadJournal(); const ShPerf p=ShPerformance(tr,off);
+        if(!p.n) t+="No closed bot trades yet, so there is nothing to measure.\n";
+        else{ t+="Closed bot trades: "+std::to_string(p.n)+", won "+TrFmt(100.0*p.w/p.n,0)+" %, average "+TrFmt(p.net/p.n,2)+" per trade, profit factor "+(p.loss>0?TrFmt(p.gain/p.loss,2):std::string("-"))+", largest drawdown "+TrFmt(p.dd,2)+"\n";
+            for(int s=0;s<5;s++) if(p.sn[s]) t+="  "+std::string(ShSessionName(s))+": "+std::to_string(p.sw[s])+"/"+std::to_string(p.sn[s])+" won, net "+TrFmt(p.sp[s],2)+"\n";
+            std::map<int,std::pair<int,int>> by; for(const auto& x:tr) for(char c:x.codes) for(int i=0;i<kTrIndN;i++) if(TrIndChar(i)==c){ by[i].first+=x.pnl>0; by[i].second++; break; }
+            std::vector<std::pair<int,int>> order; for(const auto& q:by) order.push_back({q.second.second,q.first}); std::sort(order.rbegin(),order.rend());
+            if(!order.empty()) t+="Indicator reliability (most used; 95 % range, wide means too few trades):\n";
+            for(size_t k=0;k<order.size()&&k<8;k++){ const int i=order[k].second; double m,lo,hi; ShBeta(by[i].first,by[i].second,m,lo,hi);
+                t+="  "+std::string(kTrInd[i].name)+": "+TrFmt(m*100,0)+" % ("+TrFmt(lo*100,0)+"-"+TrFmt(hi*100,0)+" %, "+std::to_string(by[i].second)+" trades)\n"; } }
+        std::string built, missing; for(const auto& f:kShRegistry){ std::string& s=f.built?built:missing; s+=std::string(s.empty()?"":", ")+f.id+" "+f.what; }
+        t+="Formulas in use: "+built+"\nNot built yet: "+missing+"\n";
+    }catch(...){ t+="ERROR: the report could not be built.\n"; }
+    cache=t; return cache; }
 // Bias, support/resistance and trend checks for a setup on the current symbol. Returns "" when nothing holds it back.
 static std::string TrRiskWhy(const TrSignal& sg,int tfMin,bool& soft){
     std::string why; const bool gold=!sg.maj&&g_trGoldPct>0&&TrIsGold(g_ts.symbol);
@@ -6272,10 +6411,11 @@ static std::string TrRiskWhy(const TrSignal& sg,int tfMin,bool& soft){
           const TrBiasSnap& bs=TrBiasRead(g_ts.symbol+"|"+std::to_string(tfMin),bars);
           const int bias=TrBiasDir(bs.buy,bs.sell,g_trBiasNeed);
           if(bias!=0&&bias!=sg.dir) why=std::string("Bias is ")+(bias>0?"BUY":"SELL")+" on "+TrTfShort(tfMin)+" ("+std::to_string(bias>0?bs.buy:bs.sell)+" of 8 agree), so this "+(sg.dir>0?"buy":"sell")+" waits";
-          if(why.empty()&&g_trSrNeed>0&&!sg.bounce){
+          if(why.empty()&&g_trSrNeed>0){
               const TrLvlSnap& ls=TrLvlRead(g_ts.symbol,htf);
-              if(!loaded){ why="waiting for higher-timeframe candles from MetaTrader 5 (the bridge must be version 1.97)"; soft=false; }
-              else why=TrSrWhy(ls.lv,bs.maj,sg.dir>0?g_ts.ask:g_ts.bid,sg.dir,(sg.maj?0.5:1.0)*sg.slDist,std::max(0.5*TrAtr(bars),0.5*ls.atr15),g_trSrNeed); }
+              if(!loaded){ why="waiting for higher-timeframe candles from MetaTrader 5 (the bridge must be version 1.98)"; soft=false; }
+              else { const double px=sg.dir>0?g_ts.ask:g_ts.bid, tol=std::max(0.5*TrAtr(bars),0.5*ls.atr15);
+                  why=TrSrWhy(sg.bounce?TrLevelsAhead(ls.lv,px,sg.dir,tol):ls.lv,bs.maj,px,sg.dir,std::max(sg.slDist,tol),tol,g_trSrNeed); } }
           if(why.empty()&&g_trBiasNeed>0&&!sg.maj&&TrTfSec(tfMin)<=900&&against>with) why="the higher timeframes are against it ("+std::to_string(with)+" agree, "+std::to_string(against)+" against)";
           if(why.empty()&&g_trBiasNeed>0&&!sg.maj&&!gold) why=TrDefaultWhy(bars,sg.dir,false);
     return why; }
@@ -6284,6 +6424,7 @@ static void TrRiskLog(int tfMin,int dir,const std::string& held,const std::strin
     static std::map<std::string,std::string> last; const std::string key=g_ts.symbol+" "+TrTfShort(tfMin)+(dir>0?" BUY":" SELL");
     std::string out=!why.empty()?"BLOCKED: "+why:(!held.empty()?"passed by consensus override, ignoring: "+held:std::string("passed"));
     const std::string tag=why.empty()?out:out.substr(0,24); if(last[key]==tag) return; last[key]=tag;
+    ShEvidence(tfMin,dir,out,false);
     TrLog("Risk check "+key+" (Bias "+std::to_string(g_trBiasNeed)+", S&R "+std::to_string(g_trSrNeed)+", Override "+std::to_string(g_trOvNeed)+"%): "+out); }
 static bool TrTryOpen(const TrSignal& sg,int tfMin){
     const char* dn=sg.dir>0?"BUY":"SELL"; std::string tfn=g_ts.symbol+" "+TrTfShort(tfMin); std::string why=TrGateWhy(sg);
@@ -6310,7 +6451,9 @@ static bool TrTryOpen(const TrSignal& sg,int tfMin){
     if(g_tc.math&&g_tc.lotFixed<=0){ std::string dw; double fac=TrDefensive(g_tg,sg.ev,dw); double trimmedLot=TrScaleLot(lots,fac,g_ts.sp,g_tc.minLot); if(trimmedLot<lots){ rr*=trimmedLot/lots; lots=trimmedLot; TrLog("Smaller size ("+TrFmt(lots,2)+" lot) because "+dw+"."); } }
     double entry=sg.dir>0?g_ts.ask:g_ts.bid; double sl=sg.slDist>0?entry-sg.dir*sg.slDist:0.0, tp=sg.tpDist>0?entry+sg.dir*sg.tpDist:0.0;
     std::string code=sg.code; if(!ovCode.empty()) code=std::string(sg.dir>0?"BO":"SO")+"-"+ovCode+"-"+std::to_string(ovYes); { auto cv=TrSplit(code,'-'); if(cv.size()>=3){ int fixed=6+(int)cv[0].size()+(int)cv[2].size()+(int)std::to_string(tfMin).size(); int room=std::max(1,31-fixed); cv[1]=TrCodePack(cv[1],(size_t)room); code=cv[0]+"-"+cv[1]+"-"+cv[2]; } }
+    if(sl<=0) TrLog("WARNING "+tfn+": this "+dn+" order has NO STOP LOSS. The loss on it is not limited.");
     TrSendLine(TrCmdOpen(TrNewId(),sg.dir,lots,sl,tp,"PG-"+code+"-"+std::to_string(tfMin),g_ts.symbol)); g_tg.tradesToday++; g_trCool[TrCoolKey(tfMin)]=GetTickCount64()+std::max<ULONGLONG>(15000ull,3000ull*(ULONGLONG)TrTfSec(tfMin)); g_trLastOrderAt=GetTickCount64(); g_trSkips.clear();
+    ShEvidence(tfMin,sg.dir,"ORDER SENT",true);
     g_trWhy=tfn+": "+dn+" sent: "+sg.why; TrLog(tfn+" "+dn+" "+TrFmt(lots,2)+" lot, stop "+TrFmt(sl,2)+", target "+TrFmt(tp,2)+", risk "+TrFmt(rr,2)+" %. Reason: "+sg.why); g_hudSigSym=g_ts.symbol; return true; }
 // The bot can scan several symbols: the bridge sends candles for every symbol in the selected list, and the decision code runs once per symbol with that symbol's data swapped in.
 static void TrSwapSym(TrXSym& xs){ std::swap(g_ts.symbol,xs.symbol); std::swap(g_ts.bid,xs.bid); std::swap(g_ts.ask,xs.ask); std::swap(g_ts.spread,xs.spread); std::swap(g_ts.sp,xs.sp); std::swap(g_ts.tf,xs.tf); }
@@ -6475,6 +6618,16 @@ static void TrLiveTick(){ TrDiagPing(); std::error_code ec; const fs::path p=TrB
     const std::string txt=TrReadAll(p); if(txt.find("\nEND")==std::string::npos) return; TrState st=TrParse(txt); if(!st.ok) return; seen=lw; g_trLive=st;
     size_t at=0; while((at=txt.find("\nPX|",at))!=std::string::npos){ const size_t e=txt.find('\n',at+1); auto v=TrSplit(txt.substr(at+1,e==std::string::npos?std::string::npos:e-at-1),'|'); if(v.size()>=5){ TrPx x; x.bid=TrNum(v,2); x.ask=TrNum(v,3); g_trPx[v[1]]=x; g_trDigits[v[1]]=(int)TrNum(v,4); } at+=4; }
     g_trLiveOk=true; TrLiveApply(); if(g_trTab==1) TrTradesRefresh(); }
+// The symbol decisions run in short slices (timer 3) so the window keeps painting and answering while many symbols are being worked out.
+static std::deque<std::string> g_trDecQ;
+static void TrDecideSlice(){
+    static bool busy=false; if(busy||!g_trWnd) return; busy=true; const ULONGLONG t0=GetTickCount64();
+    if(!g_trConn) g_trDecQ.clear();
+    while(!g_trDecQ.empty()){ const std::string tsym=g_trDecQ.front(); g_trDecQ.pop_front(); const bool isChart=(tsym==g_ts.symbol);
+        if(!TrWithSym(tsym,[&]{ TrDecideSymbol(isChart); })&&!g_trXWarned.count(tsym)){ g_trXWarned.insert(tsym); TrLog("Waiting for candles of "+tsym+" from MetaTrader 5."); }
+        if(GetTickCount64()-t0>=40ull) break; }
+    if(g_trDecQ.empty()) KillTimer(g_trWnd,3); else SetTimer(g_trWnd,3,15,nullptr);
+    busy=false; }
 static void TrTick(){
     fs::path dir=TrBridgeDir(); std::error_code ec; bool fresh=false; fs::path sp=dir/"state.txt";
     if(!dir.empty()&&fs::exists(sp,ec)){ auto lw=fs::last_write_time(sp,ec); if(!ec){ auto age=fs::file_time_type::clock::now()-lw; fresh=age<std::chrono::seconds(12); g_trAgeMs=(long long)std::chrono::duration_cast<std::chrono::milliseconds>(age).count(); } }
@@ -6489,7 +6642,8 @@ static void TrTick(){
     int won=0,lost=0; for(auto& c:g_ts.closed){ if(g_trSeen.count(c.ticket)) continue; g_trSeen.insert(c.ticket); if(c.magic==kTrMagic) TrOnTradeClosed(c); if(c.profit>0) won++; else if(c.profit<0) lost++; }
     if(won) TrCloseSound(true); else if(lost) TrCloseSound(false);
     if(g_ts.dayHalt&&!g_trHaltSeen){ g_trHaltSeen=true; TrLog("Daily loss limit reached. The bridge closed the bot's trades and stopped trading for today."); TrLearnNow("daily loss limit reached"); } if(!g_ts.dayHalt) g_trHaltSeen=false;
-    for(auto& tsym:TrTargets()){ bool isChart=(tsym==g_ts.symbol); if(!TrWithSym(tsym,[&]{ TrDecideSymbol(isChart); })&&!g_trXWarned.count(tsym)){ g_trXWarned.insert(tsym); TrLog("Waiting for candles of "+tsym+" from MetaTrader 5."); } }
+    if(g_trDecQ.empty()) for(auto& q:TrTargets()) g_trDecQ.push_back(q);      // a new pass starts only when the last one is finished, so no symbol is starved
+    TrDecideSlice();
     TrRefresh(); }
 
 static bool TrAnyBotTrade(){ for(auto& p:g_ts.pos) if(p.magic==kTrMagic) return true; return false; }
@@ -6515,7 +6669,7 @@ static std::string TrHoldText(const TrPos& p){
 static std::string TrTrailSummary(){
     if(!g_trConn) return std::string(); int hold=0,trail=0,wait=0,bad=0,n=0; for(auto& p:g_ts.pos){ if(p.magic!=kTrMagic) continue; n++; auto it=g_ts.trl.find(p.ticket); if(it==g_ts.trl.end()) continue; const std::string& s2=it->second.state; if(s2=="HOLD") hold++; else if(s2=="TRAIL"||s2=="EVERY2MIN"||s2=="RUN") trail++; else wait++; if(!it->second.note.empty()&&it->second.note!="moved") bad++; }
     std::string t="Profit protection: "; if(!TrBridgeNew()){ return t+"the bridge inside MetaTrader 5 is old ("+(g_ts.eaVer.empty()?std::string("unknown version"):g_ts.eaVer)+") and is NOT trailing stops. Press 'Set up the bridge for me' in Setup.\n"; }
-    t+=std::string("holding time rule ")+(g_trHold?"on":"off")+", smart trailing stop "+(g_trTrail?"on":"off")+". "; if(!n) return t+"No bot trade is open.\n";
+    t+=std::string("loss recovery exit ")+(g_trHold?"on":"off")+", smart trailing stop "+(g_trTrail?"on":"off")+". "; if(!n) return t+"No bot trade is open.\n";
     t+=std::to_string(n)+" bot trade(s): "+std::to_string(hold)+" holding, "+std::to_string(trail)+" trailing, "+std::to_string(wait)+" waiting for profit"+(bad?", "+std::to_string(bad)+" refused by the broker (see the Hold column)":"")+". Checked on every tick by the bridge.\n"; return t; }
 static std::string TrSurgeText(){ if(!g_trSurge) return std::string(); std::string t; for(auto& kv:g_ts.surge) if(kv.second.active) t+=(t.empty()?"":", ")+kv.first+" (volume x"+TrFmt(kv.second.ratio,1)+(kv.second.dir>0?" rising":" falling")+")"; return t.empty()?std::string():"VOLUME SURGE: "+t+". Scalping entries are paused: scalping is too risky during a one-directional volume surge.\n"; }
 static std::string g_trBrainMsg; static ULONGLONG g_trBrainAt=0;
@@ -6620,7 +6774,7 @@ static std::string TrJournalText(){
     t+=std::string("\nBEST INDICATORS PER SYMBOL (your real trades)\n"); { bool anyS=false; for(auto& sy:g_trBySym){ std::map<char,TrRep> m; for(auto& q:sy.second){ TrRep r; r.n=q.second.n; r.w=q.second.w; m[q.first]=r; } const TrStat& sa=g_trSymAll[sy.first]; anyS=true; t+="  "+sy.first+": "+std::to_string(sa.n)+" trades, "+std::to_string(sa.w)+" won ("+TrPct(sa.w,sa.n)+"), net "+TrFmt(sa.pnl,2)+"\n      best: "+TrRanked(m,3,true)+"\n      weakest: "+TrRanked(m,2,false)+"\n"; } if(!anyS) t+="  (none yet. New trades are saved with their symbol, indicators and timeframe, so this fills itself.)\n"; }
     t+=std::string("\nTRAINING  (Auto-training: ")+(g_trAutoTrain?"ON":"OFF")+")\nThe bot compares every indicator with what the price really did afterwards, on recent candles and on your real trades, and rests weak indicators for that symbol only (Poneglyph Edge). It runs by itself every 10 minutes while connected, on demo and real accounts alike.\n"+(g_trTrainTxt.empty()?std::string("  Not trained yet.\n"):g_trTrainTxt);
     t+="\nADVICE (nothing is changed by itself)\n"+TrAdvice(by,all)+"\nLAST TRADES (time, why it closed, profit, setup)\n"; for(size_t i=last.size();i-->0;) t+="  "+last[i]+"\n"; if(last.empty()) t+="  (none)\n";
-    t+="\nThe journal file is in your Poneglyph Brain folder (trading_journal.tsv). It is never uploaded."; return t; }
+    t+="\nThe journal file is in your Poneglyph Brain folder (trading_journal.tsv). It is never uploaded."; t+=ShReport(); return t; }
 // Journal "Brainstorming": the four voices side by side. Text only: nothing here opens, closes or changes a trade.
 static std::string TrBrainstormText(){
     std::map<char,TrStat> by; TrStat all; std::vector<std::string> last; TrStats(by,all,last); const int rate=all.n?(int)(100.0*all.w/all.n+0.5):0;
@@ -6776,7 +6930,7 @@ static void TrDdTexts(){
     for(int k=0;k<kTrTfN;k++) TrSetText(TRP_TF0+k,std::string(kTrTfLab[k])+":  "+oo(((g_tc.tfMask>>k)&1)!=0));
     TrSetText(TRP_NBLOCK,"Stay out around big news events:  "+oo(g_tc.newsBlock)); TrSetText(TRP_NBIAS,"Let the news hold back a trade (gold):  "+oo(g_tc.useBias)); TrSetText(TRP_NWEB,"Read news from the internet:  "+oo(g_tc.useWeb));
     for(int k=0;k<kTrIndN;k++) TrSetText(TRP_IND0+k,std::string(kTrInd[k].shortName)+":  "+oo((g_tc.indMask[k])!=0));
-    TrSetText(TRP_MAJ,"Majority rule:  "+(g_trMajPct?std::to_string(g_trMajPct)+"% of indicators":std::string("Off"))); TrSetText(TRP_PERTF,"Trades per timeframe and symbol:  "+std::to_string(g_trPerTf)); TrSetText(TRP_GOLD,"Gold strict mode (XAUUSD):  "+(g_trGoldPct?std::to_string(g_trGoldPct)+"% agreement":std::string("Off"))); TrSetText(TRP_ACCT,std::string("Remember MT5 accounts:  ")+(g_trRemember?"On (login and server only, never the password)":"Off")); TrSetText(TRP_FOCUS,"Focus on the bot while it trades (pause other Poneglyph work):  "+oo(g_trFocus)); TrSetText(TRP_HOLD,"Holding time rule (trailing waits for the holding time of each timeframe):  "+oo(g_trHold)); TrSetText(TRP_TRAIL,"Smart trailing stop (follows the price once a trade is in profit):  "+oo(g_trTrail)); TrSetText(TRP_SURGE,"Volume surge protection (no scalping entries during a one-way surge):  "+oo(g_trSurge)); TrSetText(TRP_MATH,"Math layer (market regime + expected-value gate):  "+oo(g_tc.math)); TrSetText(TRP_RUN,"Let winners run after the holding time (lock profit instead of closing):  "+oo(g_trRun)); TrSetText(TRP_JVIEW,std::string("Journal view:  ")+(g_trJView?"Poneglyph and Local AI Train":"Leaderboard and history")); TrSetText(TRP_QUAL,"Quality filters (market regime, higher timeframe, one trade per symbol):  "+oo(g_trQual)); TrSetText(TRP_AUTOTRAIN,"Auto-training (the bot adapts its indicators to each symbol):  "+oo(g_trAutoTrain)); TrSetText(TRP_MINIMAIN,"Keep the main Poneglyph window minimized while trading:  "+oo(g_trKeepMin));
+    TrSetText(TRP_MAJ,"Majority rule:  "+(g_trMajPct?std::to_string(g_trMajPct)+"% of indicators":std::string("Off"))); TrSetText(TRP_PERTF,"Trades per timeframe and symbol:  "+std::to_string(g_trPerTf)); TrSetText(TRP_GOLD,"Gold strict mode (XAUUSD):  "+(g_trGoldPct?std::to_string(g_trGoldPct)+"% agreement":std::string("Off"))); TrSetText(TRP_ACCT,std::string("Remember MT5 accounts:  ")+(g_trRemember?"On (login and server only, never the password)":"Off")); TrSetText(TRP_FOCUS,"Focus on the bot while it trades (pause other Poneglyph work):  "+oo(g_trFocus)); TrSetText(TRP_HOLD,"Loss Recovery Exit (after the holding time, close a losing trade only at breakeven or profit):  "+oo(g_trHold)); TrSetText(TRP_TRAIL,"Smart trailing stop (follows the price once a trade is in profit):  "+oo(g_trTrail)); TrSetText(TRP_SURGE,"Volume surge protection (no scalping entries during a one-way surge):  "+oo(g_trSurge)); TrSetText(TRP_MATH,"Math layer (market regime + expected-value gate):  "+oo(g_tc.math)); TrSetText(TRP_RUN,"Let winners run after the holding time (lock profit instead of closing):  "+oo(g_trRun)); TrSetText(TRP_JVIEW,std::string("Journal view:  ")+(g_trJView?"Poneglyph and Local AI Train":"Leaderboard and history")); TrSetText(TRP_QUAL,"Quality filters (market regime, higher timeframe, one trade per symbol):  "+oo(g_trQual)); TrSetText(TRP_AUTOTRAIN,"Auto-training (the bot adapts its indicators to each symbol):  "+oo(g_trAutoTrain)); TrSetText(TRP_MINIMAIN,"Keep the main Poneglyph window minimized while trading:  "+oo(g_trKeepMin));
     TrSetText(TRP_WLIST,g_trWl.empty()?std::string("Symbols the bot may trade:  any (no filter)"):"Symbols the bot may trade:  "+std::to_string(g_trWl.size())+" selected");
     TrSetText(TRP_AUTOMAN,std::string("Bot trading:  ")+(g_trManual?"Manual (I confirm each trade)":"Automatic"));
     TrSetText(TRP_OVSHOW,std::string("Overlay window:  ")+(g_hudOn?"Shown":"Hidden")); TrSetText(TRP_OVSTATE,std::string("Overlay size:  ")+(g_hudCollapsed?"Collapsed":"Full")); { static const char* op[3]={"100 %","85 %","65 %"}; TrSetText(TRP_OVOPAC,std::string("Overlay see-through level:  ")+op[std::clamp(g_hudOpac,0,2)]); } TrSetText(TRP_OVPIN,std::string("Overlay on top of MetaTrader 5:  ")+(g_hudPin?"Pinned":"Not pinned")); }
@@ -7109,7 +7263,7 @@ static void TrWatchdog(){
         double spr=0,pt=0; if(p.symbol==g_ts.symbol){ spr=g_ts.spread; pt=g_ts.sp.point; } else { auto x=g_ts.x.find(p.symbol); if(x!=g_ts.x.end()){ spr=x->second.spread; pt=x->second.sp.point; } } if(pt<=0) continue;
         double be=buy?p.open+spr*pt:p.open-spr*pt; TrSendLine(std::to_string(TrNewId())+"|MODSL|"+std::to_string(p.ticket)+"|"+TrFmt(be,8)+"\n");
         TrLog("Poneglyph stepped in: trade "+std::to_string(p.ticket)+" ("+p.symbol+") is in profit but its stop was still on the losing side, so Poneglyph asked the bridge to move it to break-even."); } }
-static void TrBridgeUpdateTick(){ static bool upd=false; if(!upd&&g_trConn&&g_ts.eaVer!="1.97"&&(g_tc.mode!=1||!TrAnyBotTrade())&&!g_trFixBusy&&!g_trFixFinished.load()){ upd=true; TrLog(std::string("The bridge inside MetaTrader 5 is an older version (")+(g_ts.eaVer.empty()?std::string("before 1.50"):g_ts.eaVer)+"). Poneglyph updates it now so every selected symbol can be scanned."); g_trStartAfterFix=false; TrFixStart(false); } }
+static void TrBridgeUpdateTick(){ static bool upd=false; if(!upd&&g_trConn&&g_ts.eaVer!="1.98"&&(g_tc.mode!=1||!TrAnyBotTrade())&&!g_trFixBusy&&!g_trFixFinished.load()){ upd=true; TrLog(std::string("The bridge inside MetaTrader 5 is an older version (")+(g_ts.eaVer.empty()?std::string("before 1.50"):g_ts.eaVer)+"). Poneglyph updates it now so every selected symbol can be scanned."); g_trStartAfterFix=false; TrFixStart(false); } }
 static void TrInstallBridge(){ g_trStartAfterFix=false; TrFixStart(true); }
 static void TrSetupPoll(){ if(!g_trSetupDone.exchange(false)) return; std::string m; { std::lock_guard<std::mutex> lk(g_trSetupMu); m=g_trSetupMsg; } TrLog("Bridge set-up finished."); Msg("Bridge set-up",m); }
 static void TrStartStop();
@@ -7119,7 +7273,7 @@ static void TrDiagScan(){
     int bad=0; std::string t="DIAGNOSTIC SCAN\n\nCONNECTION\n"; auto line=[&](bool ok,const std::string& m){ t+=std::string(ok?"  OK       ":"  PROBLEM  ")+m+"\n"; if(!ok) bad++; };
     line(g_trConn,g_trConn?"MetaTrader 5 is answering (full data "+std::to_string(g_trAgeMs)+" ms old)":std::string("MetaTrader 5 is not answering"));
     if(g_trConn){
-        line(g_ts.eaVer=="1.97","bridge version "+(g_ts.eaVer.empty()?std::string("unknown"):g_ts.eaVer)+" (needed: 1.97)");
+        line(g_ts.eaVer=="1.98","bridge version "+(g_ts.eaVer.empty()?std::string("unknown"):g_ts.eaVer)+" (needed: 1.98)");
         line(g_trLiveOk&&g_trLiveAge<=1000,g_trLiveOk?"live feed "+std::to_string(g_trLiveAge)+" ms old":std::string("no live feed (old bridge, or MetaTrader 5 is frozen)"));
         line(g_ts.algoOk,"Algo Trading switched on in MetaTrader 5"); line(!g_ts.real,g_ts.real?"REAL MONEY account. Test on a demo account first":"demo account");
         t+="\nOPEN BOT TRADES\n"; int n=0; for(const auto& p:g_ts.pos){ if(p.magic!=kTrMagic) continue; n++; auto it=g_ts.trl.find(p.ticket); const bool have=it!=g_ts.trl.end(); const double mine=TrCurPips(p);
@@ -7403,7 +7557,7 @@ static void TrDropPick(int id,int i){
     else if(id>=TRP_IND0&&id<TRP_IND0+kTrIndN){ g_tc.indMask.set((size_t)(id-TRP_IND0),i==1); TrSave(); }
     else if(id==TRP_ACCT){ if(i==2){ g_trAccts.clear(); TrLog("Remembered accounts were deleted."); } else g_trRemember=(i==0); TrSave(); }
     else if(id==TRP_FOCUS){ g_trFocus=(i==1); TrSave(); }
-    else if(id==TRP_HOLD){ g_trHold=(i==1); TrLog(g_trHold?"Holding time rule is on: on fast timeframes the smart trailing stop waits for the holding time of that timeframe. The stop loss and take profit stay in place.":"Holding time rule is off: the smart trailing stop starts the moment a trade is in profit."); TrSave(); }
+    else if(id==TRP_HOLD){ g_trHold=(i==1); TrLog(g_trHold?"Loss Recovery Exit is on: on fast timeframes the smart trailing stop waits for the holding time of that timeframe. The stop loss and take profit stay in place.":"Loss Recovery Exit is off: the smart trailing stop starts the moment a trade is in profit."); TrSave(); }
     else if(id==TRP_JVIEW){ g_trJView=(i==1||i==2)?i:0; TrJApply(); }
     else if(id==TRP_TRAIL){ g_trTrail=(i==1); TrLog(g_trTrail?"Smart trailing stop is on.":"Smart trailing stop is off: trades only end at their stop loss or take profit."); TrSave(); }
     else if(id==TRP_RUN){ g_trRun=(i==1); TrLog(g_trRun?"After the holding time, winners keep running with a profit locked.":"After the holding time, a trade in profit is closed at once."); TrSave(); }
@@ -7470,12 +7624,12 @@ static LRESULT CALLBACK TrWndProc(HWND h,UINT m,WPARAM w,LPARAM l){
         TrBtn(5,TRP_NBLOCK,L"Stay out around big news events",true); TrBtn(5,TRP_NBIAS,L"Let the news hold back a trade (gold)",true); TrBtn(5,TRP_NWEB,L"Read news from the internet",true); g_toggle[TRP_NBLOCK]=g_tc.newsBlock; g_toggle[TRP_NBIAS]=g_tc.useBias; g_toggle[TRP_NWEB]=g_tc.useWeb;
         for(auto& o:g_trOpts) TrBtn(o.tab,o.id,W(TrOptText(o)).c_str()); TrBtn(5,TRP_NREFRESH,L"Read the news now",true); TrRich(3); TrRich(4); TrRich(5);
         TrBtn(6,TRP_REFRESH,L"Refresh"); TrBtn(6,TRP_OPENJ,L"Open the journal folder"); TrBtn(6,TRP_TRAIN,L"Train the bot now"); TrBtn(6,TRP_AUTOTRAIN,L"Auto-training",true); TrBtn(6,TRP_JVIEW,L"Journal view"); TrBtn(6,TRP_STUDY,L"Study now (Poneglyph and Local AI)"); TrBtn(6,TRP_SENDBRAIN,L"Send to the Trading Brain"); TrBtn(6,TRP_LUX,L"Check the LuxAlgo library"); TrRich(6);
-        TrBtn(7,TRP_DIAG,L"Diagnostic Scan (check link, data and sums)",true); TrBtn(7,TRP_INSTALL,L"Set up the bridge for me (install + compile)",true); TrBtn(7,TRP_OPENMT5,L"Open the MetaTrader data folder",true); TrBtn(7,TRP_CHECK,L"Check the connection",true); TrBtn(7,TRP_WLIST,L"Symbols the bot may trade",true); TrBtn(7,TRP_HOLD,L"Holding time rule",true); TrBtn(7,TRP_TRAIL,L"Smart trailing stop",true); TrBtn(7,TRP_RUN,L"Let winners run",true); TrBtn(7,TRP_GOLD,L"Gold strict mode",true); TrBtn(7,TRP_SURGE,L"Volume surge protection",true); TrBtn(7,TRP_MATH,L"Math layer",true); TrBtn(7,TRP_QUAL,L"Quality filters",true); TrBtn(7,TRP_ACCT,L"Remember MT5 accounts",true); TrBtn(7,TRP_FOCUS,L"Focus on the bot",true); TrBtn(7,TRP_MINIMAIN,L"Keep the main window minimized",true); TrBtn(7,TRP_OVSTATE,L"Overlay size",true); TrBtn(7,TRP_OVOPAC,L"Overlay see-through level",true); TrBtn(7,TRP_OVPIN,L"Overlay on top of MetaTrader 5",true); TrRich(7);
+        TrBtn(7,TRP_DIAG,L"Diagnostic Scan (check link, data and sums)",true); TrBtn(7,TRP_INSTALL,L"Set up the bridge for me (install + compile)",true); TrBtn(7,TRP_OPENMT5,L"Open the MetaTrader data folder",true); TrBtn(7,TRP_CHECK,L"Check the connection",true); TrBtn(7,TRP_WLIST,L"Symbols the bot may trade",true); TrBtn(7,TRP_HOLD,L"Loss Recovery Exit",true); TrBtn(7,TRP_TRAIL,L"Smart trailing stop",true); TrBtn(7,TRP_RUN,L"Let winners run",true); TrBtn(7,TRP_GOLD,L"Gold strict mode",true); TrBtn(7,TRP_SURGE,L"Volume surge protection",true); TrBtn(7,TRP_MATH,L"Math layer",true); TrBtn(7,TRP_QUAL,L"Quality filters",true); TrBtn(7,TRP_ACCT,L"Remember MT5 accounts",true); TrBtn(7,TRP_FOCUS,L"Focus on the bot",true); TrBtn(7,TRP_MINIMAIN,L"Keep the main window minimized",true); TrBtn(7,TRP_OVSTATE,L"Overlay size",true); TrBtn(7,TRP_OVOPAC,L"Overlay see-through level",true); TrBtn(7,TRP_OVPIN,L"Overlay on top of MetaTrader 5",true); TrRich(7);
         SetTimer(h,1,1000,nullptr); SetTimer(h,2,200,nullptr); return 0; }
     case WM_NOTIFY: if(((NMHDR*)l)->hwndFrom==g_trList||(g_trBoard&&((NMHDR*)l)->hwndFrom==g_trBoard)) return TrListNotify(l); break;
     case WM_SIZE: TrLayout(); return 0;
     case WM_SHOWWINDOW: if(w){ TrLayout(); TrShowTab(g_trTab); } return 0;
-    case WM_TIMER: if(w==1) TrTick(); else if(w==2) TrLiveTick(); return 0;
+    case WM_TIMER: if(w==1) TrTick(); else if(w==2) TrLiveTick(); else if(w==3) TrDecideSlice(); return 0;
     case WM_COMMAND: if(HIWORD(w)==BN_CLICKED) TrOnCommand((int)LOWORD(w)); return 0;
     case WM_DRAWITEM: DrawOwner((DRAWITEMSTRUCT*)l); return TRUE;
     case WM_ERASEBKGND: { RECT rc; GetClientRect(h,&rc); FillRect((HDC)w,&rc,g_brBg); return 1; }

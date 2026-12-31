@@ -49,6 +49,11 @@ static QVariantMap table(HWND lv){
     t["head"]=head; t["rows"]=rows; return t;
 }
 
+static QByteArray readShared(const QString& path){
+    const HANDLE h=CreateFileW((LPCWSTR)QDir::toNativeSeparators(path).utf16(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(h==INVALID_HANDLE_VALUE) return {};
+    QByteArray all; char buf[65536]; DWORD n=0; while(ReadFile(h,buf,sizeof buf,&n,nullptr)&&n) all.append(buf,int(n)); CloseHandle(h); return all; }
+
 class Bridge : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList buttons READ buttons NOTIFY buttonsChanged)
@@ -56,6 +61,8 @@ class Bridge : public QObject {
     Q_PROPERTY(QVariantList tables READ tables NOTIFY tablesChanged)
     Q_PROPERTY(QVariantMap live READ live NOTIFY liveChanged)
     Q_PROPERTY(QString log READ log NOTIFY logChanged)
+    Q_PROPERTY(QStringList setup READ setupList NOTIFY setupChanged)
+    Q_PROPERTY(QVariantList news READ news NOTIFY newsChanged)
     Q_PROPERTY(QVariantMap theme READ theme NOTIFY themed)
 public:
     Bridge(){
@@ -69,7 +76,7 @@ public:
                     if(!now.isEmpty()) QMetaObject::invokeMethod(this,[this,now]{
                         const QVariantMap old=r; r=now;
                         if(old["buttons"]!=now["buttons"]) emit buttonsChanged(); if(old["infos"]!=now["infos"]) emit infosChanged();
-                        if(old["tables"]!=now["tables"]) emit tablesChanged(); if(old["live"]!=now["live"]) emit liveChanged(); if(old["log"]!=now["log"]) emit logChanged(); },Qt::QueuedConnection);
+                        if(old["tables"]!=now["tables"]) emit tablesChanged(); if(old["live"]!=now["live"]) emit liveChanged(); if(old["log"]!=now["log"]) emit logChanged(); if(old["setup"]!=now["setup"]) emit setupChanged(); if(old["news"]!=now["news"]) emit newsChanged(); },Qt::QueuedConnection);
                 }
                 QThread::msleep(60); } });
         connect(&timer,&QTimer::timeout,this,&Bridge::colours); timer.start(1000); colours(); worker->start(); }
@@ -79,6 +86,8 @@ public:
     QVariantList tables() const { return r["tables"].toList(); }
     QVariantMap live() const { return r["live"].toMap(); }
     QString log() const { return r["log"].toString(); }
+    QStringList setupList() const { return r["setup"].toStringList(); }
+    QVariantList news() const { return r["news"].toList(); }
     QVariantMap theme() const { return th; }
     Q_INVOKABLE void press(int id,bool dropdown){
         const HWND p=FindWindowW(L"PGTradePanel",nullptr), b=p?GetDlgItem(p,id):nullptr; if(!b) return;
@@ -101,6 +110,8 @@ signals:
     void tablesChanged();
     void liveChanged();
     void logChanged();
+    void setupChanged();
+    void newsChanged();
     void themed();
 private:
     QTimer timer; QVariantMap r; QVariantMap th;
@@ -127,19 +138,31 @@ private:
     void readBridge(){
         const QString path=qEnvironmentVariable("APPDATA")+"/MetaQuotes/Terminal/Common/Files/Poneglyph/state.txt";
         const qint64 age=QFileInfo(path).lastModified().secsTo(QDateTime::currentDateTime());
-        QFile f(path); lastAge=f.exists()?age:-1; if(!f.open(QIODevice::ReadOnly)) return;
+        lastAge=QFileInfo::exists(path)?age:-1; const QByteArray data=readShared(path); if(data.isEmpty()) return;
+        QVariantList cal;
         QMap<QString,Pos> pos; double floating=0; bool balance=false;
-        for(const QString& raw:QString::fromLocal8Bit(f.readAll()).split('\n')){ const QString ln=raw.trimmed(); const QStringList v=ln.split('|');
+        for(const QString& raw:QString::fromLocal8Bit(data).split('\n')){ const QString ln=raw.trimmed(); const QStringList v=ln.split('|');
             if(v[0]=="POS"&&v.size()>=10){ pos[v[1]]={v[9],v[2].toInt()==0?"Buy":"Sell",v[3].toDouble(),v[7].toDouble(),v[4],v[5],v[8].toLongLong()==20261225}; floating+=v[7].toDouble(); }
+            else if(v[0]=="NEWS"&&v.size()>=5&&cal.size()<200) cal<<QVariantMap{{"at",v[1].toLongLong()},{"cur",v[2]},{"imp",v[3].toInt()},{"name",v[4]},{"forecast",v.value(5)},{"previous",v.value(6)},{"actual",v.value(7)}};
             else if(ln.startsWith("BALANCE=")){ account["balance"]=ln.mid(8).toDouble(); balance=true; }
             else if(ln.startsWith("EQUITY=")) account["equity"]=ln.mid(7).toDouble(); }
         if(!balance) return;   // file caught half written: keep the last good figures
         int botWin=0,yourWin=0; for(const Pos& x:pos) if(x.profit>0){ if(x.bot) botWin++; else yourWin++; }
         account["botWin"]=botWin; account["yourWin"]=yourWin;
+        std::sort(cal.begin(),cal.end(),[](const QVariant& a,const QVariant& b){ return a.toMap()["at"].toLongLong()<b.toMap()["at"].toLongLong(); }); calendar=cal;
         openNow=pos; account["floating"]=floating; account["count"]=int(pos.size());
     }
+    QStringList setup; QVariantList calendar;
+    void readSetup(HWND p){
+        static const char* keys[]={"Indicators that must agree","Stop loss distance","Take profit distance","Majority rule","Trades per timeframe","Bias condition","S&R gatekeeper","Consensus override","Risk per trade","Daily loss limit"};
+        QStringList out,frames; for(HWND h=GetWindow(p,GW_CHILD);h;h=GetWindow(h,GW_HWNDNEXT)){ const int id=GetDlgCtrlID(h); if(id<6000||id>=8000) continue; wchar_t cls[32]={0}; GetClassNameW(h,cls,31); if(lstrcmpiW(cls,L"BUTTON")) continue;
+            const QString t=text(h).simplified(); if(g_slow) return; for(const char* k:keys) if(t.startsWith(k)){ out<<t; break; }
+            if((t.startsWith("SCALPING")||t.startsWith("NORMAL"))&&t.endsWith(": On")) frames<<t.section(' ',1).section(':',0,0); }
+        out.sort(); if(!frames.isEmpty()) out.prepend("Timeframes: "+frames.join(", ")); setup=out; }
     void readPanel(HWND p,bool withTables){
         g_slow=false;
+        if(withTables) readSetup(p);
+        if(g_slow) return;
         std::vector<std::pair<int,HWND>> list;
         for(HWND h=GetWindow(p,GW_CHILD);h;h=GetWindow(h,GW_HWNDNEXT)){ const int id=GetDlgCtrlID(h); if((GetWindowLongPtrW(h,GWL_STYLE)&WS_VISIBLE)&&id!=6000) list.push_back({id,h}); }
         std::sort(list.begin(),list.end(),[](const std::pair<int,HWND>& x,const std::pair<int,HWND>& y){ return x.first<y.first; });
@@ -177,13 +200,13 @@ private:
         readBridge();
         const bool hung=IsHungAppWindow(p)!=0;
         if(!hung&&panelToo) readPanel(p,tablesToo);
-        const qint64 age=lastAge; const bool fresh=age>=0&&age<=5;
+        const qint64 age=lastAge; const bool fresh=age>=0&&age<=12;
         account["state"]=hung||g_slow?"busy":fresh?"running":"nodata";
         readLog();
         const qint64 nowMs=QDateTime::currentMSecsSinceEpoch(); if(panelInfos!=lastInfos){ lastInfos=panelInfos; lastChange=nowMs; }
         DWORD_PTR res=0; account["settled"]=!hung&&nowMs-lastChange>2000&&SendMessageTimeoutW(p,WM_NULL,0,0,SMTO_ABORTIFHUNG,100,&res)!=0;
         QVariantList infos; for(const QVariant& v:panelInfos) if(!(fresh&&v.toMap()["text"].toString().contains("account figures are not available"))) infos<<v;
-        return {{"buttons",panelButtons},{"infos",infos},{"tables",liveTables(fresh)},{"live",account},{"log",eventLog}};
+        return {{"buttons",panelButtons},{"infos",infos},{"tables",liveTables(fresh)},{"live",account},{"log",eventLog},{"setup",setup},{"news",calendar}};
     }
 };
 

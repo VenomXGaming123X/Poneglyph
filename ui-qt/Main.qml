@@ -22,6 +22,23 @@ Window {
     property int pendingId: 0
     property string pendingText: ""
     property string said: ""
+    property real now: Date.now() / 1000
+    Timer { interval: 1000; repeat: true; running: true; onTriggered: win.now = Date.now() / 1000 }
+    readonly property bool onDashboard: buttons.some(b => b.id === 6990)
+    readonly property bool onNews: buttons.some(b => b.text.indexOf("Read the news") === 0)
+    function sessions(t) {
+        const h = (t % 86400) / 3600, left = end => { const m = Math.round(((end - h + 24) % 24) * 60); return Math.floor(m / 60) + "h " + (m % 60) + "m" }
+        return [["Asian", 0, 9], ["London", 7, 16], ["New York", 12, 21]].map(s => s[0] + (h >= s[1] && h < s[2] ? ":  OPEN, closes in " + left(s[2]) : ":  closed, opens in " + left(s[1]))).join("\n")
+    }
+    function setting(key) { return bridge.setup.find(s => s.indexOf(key) === 0) ?? "" }
+    function tips() {
+        const out = [], sl = parseFloat(setting("Stop loss").split(":")[1]), tp = parseFloat(setting("Take profit").split(":")[1])
+        for (const k of ["Bias condition", "S&R gatekeeper", "Consensus override"]) if (/:\s*Off/.test(setting(k))) out.push(k + " is off. Turning it on filters more entries.")
+        if (/No limit/.test(setting("Stop loss"))) out.push("No stop loss: one trade can lose without limit. Set one.")
+        if (/No limit/.test(setting("Daily loss"))) out.push("No daily loss limit: consider setting one.")
+        if (Math.abs(sl) > 0 && Math.abs(tp) > 0 && Math.abs(tp) < Math.abs(sl)) out.push("Take profit is smaller than stop loss: you need over " + Math.round(100 * Math.abs(sl) / (Math.abs(sl) + Math.abs(tp))) + "% winners just to break even, before spread.")
+        return out.length ? out.join("\n") : "No setting warnings."
+    }
     function closeInfo(label) {
         const bot = bridge.live.botWin ?? 0, yours = bridge.live.yourWin ?? 0
         if (label.indexOf("CLOSE PROFITABLE") === 0) return "Closes the bot's profitable trades only. In profit now: " + bot + " from the bot. Your own " + yours + " profitable trade(s) stay open."
@@ -73,7 +90,7 @@ Window {
     readonly property var buttons: bridge.buttons ?? []
     readonly property var tables: bridge.tables ?? []
     readonly property var infos: bridge.infos ?? []
-    readonly property var mainKeys: ["Indicators that must agree", "Stop loss distance", "Take profit distance", "Trades per timeframe"]
+    readonly property var mainKeys: ["Indicators that must agree", "Stop loss distance", "Take profit distance", "Trades per timeframe", "Majority rule"]
     function isMain(b) { return mainKeys.some(k => b.text.indexOf(k) === 0) }
     readonly property bool strategy: buttons.some(b => isMain(b))
     readonly property var actions: buttons.filter(b => b.kind !== "drop")
@@ -83,6 +100,13 @@ Window {
     readonly property var override: buttons.filter(b => b.id === 6121)
     readonly property var settings: buttons.filter(b => b.kind === "drop" && !(strategy && isMain(b)) && (b.id < 6119 || b.id > 6121))
 
+    component Part: ColumnLayout {
+        property string head
+        property string body
+        Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.alignment: Qt.AlignTop
+        Ink { text: parent.head; color: win.accent; font.bold: true; font.pixelSize: 12 }
+        Ink { text: parent.body; Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: 12 }
+    }
     component Group: Rectangle {
         id: group
         property var list: []
@@ -146,8 +170,27 @@ Window {
                 Ink { text: win.said; color: win.glow; Layout.fillWidth: true; elide: Text.ElideRight }
             }
         }
-        Group { list: win.top3; cols: win.top3.length > 3 ? 4 : 3; cap: 60 }
-        Group { list: win.actions; cols: page.wide - 1; cap: page.height * 0.22 }
+        Group { list: win.top3; cols: Math.max(3, win.top3.length); cap: 60 }
+        RowLayout {
+            Layout.fillWidth: true; spacing: 8
+            Group { list: win.actions; cols: win.onDashboard ? Math.max(2, page.wide - 3) : page.wide - 1; cap: page.height * 0.30; Layout.preferredWidth: 1; Layout.alignment: Qt.AlignTop }
+            Rectangle {
+                visible: win.onDashboard
+                Layout.fillWidth: true; Layout.preferredWidth: 1.2; Layout.preferredHeight: Math.max(170, page.height * 0.30)
+                radius: 12; color: win.side; border.color: Qt.alpha(win.accent, 0.28)
+                Flickable {
+                    anchors.fill: parent; anchors.margins: 10; clip: true; contentHeight: cards.implicitHeight
+                    ScrollBar.vertical: ScrollBar {}
+                    RowLayout {
+                        id: cards
+                        width: parent.width - 8; spacing: 14
+                        Part { head: "TRADING SESSION (approx.)"; body: win.sessions(win.now) }
+                        Part { head: "ACTIVE SETTINGS"; body: win.bridge.setup.join("\n") || "Reading..." }
+                        Part { head: "SETTING TIPS"; body: win.tips() }
+                    }
+                }
+            }
+        }
         Group { list: win.settings; cols: win.strategy || win.settings.length > 12 ? page.wide : Math.max(3, page.wide - 2); cap: page.height * (win.strategy ? 0.40 : 0.45) }
         RowLayout {
             visible: win.bias.length + win.gate.length + win.override.length > 0
@@ -155,6 +198,45 @@ Window {
             Group { title: "Bias"; list: win.bias; cols: 1; cap: 96; Layout.preferredWidth: 1 }
             Group { title: "Support and Resistance"; list: win.gate; cols: 1; cap: 96; Layout.preferredWidth: 1 }
             Group { title: "Override"; list: win.override; cols: 1; cap: 96; Layout.preferredWidth: 1 }
+        }
+        Rectangle {
+            visible: win.onNews
+            Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 160; Layout.preferredHeight: 260
+            radius: 12; color: win.side; border.color: Qt.alpha(win.accent, 0.28)
+            readonly property var cols: [70, 52, 92, 44, 30, -1, 74, 74, 74]
+            id: cal
+            function cell(n, c, t) {
+                const d = new Date(n.at * 1000), s = Math.round(n.at - t), m = Math.floor(s / 60)
+                return [Qt.formatDate(d, "ddd d MMM"), Qt.formatTime(d, "hh:mm"), s <= 0 ? "released" : s < 3600 ? m + "m " + (s % 60) + "s" : Math.floor(m / 60) + "h " + (m % 60) + "m", n.cur, "\u25CF", n.name, n.actual || "-", n.forecast || "-", n.previous || "-"][c]
+            }
+            ColumnLayout {
+                anchors.fill: parent; anchors.margins: 10; spacing: 4
+                Row {
+                    Repeater {
+                        model: ["Date", "Time", "Countdown", "Cur", "Imp", "Event", "Actual", "Forecast", "Previous"]
+                        Ink { required property int index; required property string modelData; text: modelData; width: cal.cols[index] < 0 ? Math.max(140, cal.width - 540) : cal.cols[index]; color: win.accent; font.bold: true; font.pixelSize: 12 }
+                    }
+                }
+                Ink { visible: win.bridge.news.length === 0; text: "No calendar events received from MetaTrader 5."; color: win.dim }
+                ListView {
+                    Layout.fillWidth: true; Layout.fillHeight: true; clip: true; model: win.bridge.news.length
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: Row {
+                        id: ev
+                        required property int index
+                        readonly property var n: win.bridge.news[index] ?? ({ at: 0, imp: 0 })
+                        Repeater {
+                            model: 9
+                            Ink {
+                                required property int index
+                                width: cal.cols[index] < 0 ? Math.max(140, cal.width - 540) : cal.cols[index]; height: 24; elide: Text.ElideRight; rightPadding: 6; font.pixelSize: 12
+                                text: cal.cell(ev.n, index, win.now) ?? ""
+                                color: index === 4 ? (ev.n.imp >= 3 ? "#ef6b73" : ev.n.imp === 2 ? "#e8a04c" : "#e0cf6a") : index === 2 && ev.n.at - win.now > 0 && ev.n.at - win.now < 1800 ? "#e8a04c" : win.ink
+                            }
+                        }
+                    }
+                }
+            }
         }
         Repeater {
             model: win.tables.length

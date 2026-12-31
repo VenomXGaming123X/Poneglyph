@@ -32,19 +32,22 @@ static std::atomic<bool> g_slow{false};   // a read timed out: Poneglyph is busy
 static QString text(HWND h){ static wchar_t b[65536]; DWORD_PTR n=0; b[0]=0; if(!SendMessageTimeoutW(h,WM_GETTEXT,65535,(LPARAM)b,SMTO_ABORTIFHUNG,300,&n)){ g_slow=true; return {}; } return QString::fromWCharArray(b,int(n)); }
 static LRESULT ask(HWND h,UINT m,WPARAM w,LPARAM l){ DWORD_PTR r=0; if(!SendMessageTimeoutW(h,m,w,l,SMTO_ABORTIFHUNG,300,&r)) g_slow=true; return (LRESULT)r; }
 // List rows live in Poneglyph's memory, so a small buffer is borrowed there to read them.
+// The borrowed buffer is NEVER freed while Poneglyph runs: a message that timed out is still answered later,
+// and answering into freed memory crashes Poneglyph. Slot 0 is the reader thread, slot 1 the screen thread.
 struct Remote {
-    HANDLE p=nullptr; BYTE* m=nullptr;
-    explicit Remote(HWND h){ DWORD pid=0; GetWindowThreadProcessId(h,&pid); p=OpenProcess(PROCESS_VM_OPERATION|PROCESS_VM_READ|PROCESS_VM_WRITE,FALSE,pid); if(p) m=(BYTE*)VirtualAllocEx(p,nullptr,4096,MEM_COMMIT,PAGE_READWRITE); }
-    ~Remote(){ if(m) VirtualFreeEx(p,m,0,MEM_RELEASE); if(p) CloseHandle(p); }
-    void put(const void* d,size_t n){ WriteProcessMemory(p,m,d,n,nullptr); }
+    BYTE* m=nullptr; HANDLE p=nullptr;
+    Remote(HWND h,int slot){ static HANDLE proc[2]={}; static BYTE* base[2]={}; static DWORD owner[2]={}; DWORD pid=0; GetWindowThreadProcessId(h,&pid); if(!pid) return;
+        if(pid!=owner[slot]){ if(proc[slot]) CloseHandle(proc[slot]); base[slot]=nullptr; owner[slot]=pid; proc[slot]=OpenProcess(PROCESS_VM_OPERATION|PROCESS_VM_READ|PROCESS_VM_WRITE,FALSE,pid); if(proc[slot]) base[slot]=(BYTE*)VirtualAllocEx(proc[slot],nullptr,8192,MEM_COMMIT,PAGE_READWRITE); }
+        p=proc[slot]; m=base[slot]; }
+    void put(const void* d,size_t n,size_t off){ WriteProcessMemory(p,m+off,d,n,nullptr); }
     void get(size_t off,void* d,size_t n){ ReadProcessMemory(p,m+off,d,n,nullptr); }
     QString str(size_t off){ wchar_t b[256]={0}; get(off,b,510); return QString::fromWCharArray(b); }
 };
 static QVariantMap table(HWND lv){
-    QVariantMap t; QVariantList head,rows; Remote r(lv); if(!r.m) return t;
+    QVariantMap t; QVariantList head,rows; Remote r(lv,0); if(!r.m) return t;
     const int cols=(int)ask((HWND)ask(lv,LVM_GETHEADER,0,0),HDM_GETITEMCOUNT,0,0), n=std::min<int>((int)ask(lv,LVM_GETITEMCOUNT,0,0),500);
-    for(int c=0;c<cols;c++){ LVCOLUMNW col{}; col.mask=LVCF_TEXT; col.pszText=(LPWSTR)(r.m+1024); col.cchTextMax=255; r.put(&col,sizeof col); ask(lv,LVM_GETCOLUMNW,c,(LPARAM)r.m); head<<r.str(1024); }
-    for(int i=0;i<n;i++){ QStringList cells; for(int c=0;c<cols;c++){ LVITEMW it{}; it.iSubItem=c; it.pszText=(LPWSTR)(r.m+1024); it.cchTextMax=255; r.put(&it,sizeof it); ask(lv,LVM_GETITEMTEXTW,i,(LPARAM)r.m); cells<<r.str(1024); }
+    for(int c=0;c<cols;c++){ LVCOLUMNW col{}; col.mask=LVCF_TEXT; col.pszText=(LPWSTR)(r.m+3072); col.cchTextMax=255; r.put(&col,sizeof col,2048); ask(lv,LVM_GETCOLUMNW,c,(LPARAM)(r.m+2048)); if(g_slow) return t; head<<r.str(3072); }
+    for(int i=0;i<n;i++){ QStringList cells; for(int c=0;c<cols;c++){ LVITEMW it{}; it.iSubItem=c; it.pszText=(LPWSTR)(r.m+1024); it.cchTextMax=255; r.put(&it,sizeof it,0); ask(lv,LVM_GETITEMTEXTW,i,(LPARAM)r.m); if(g_slow) return t; cells<<r.str(1024); }
         rows<<QVariantMap{{"cells",cells},{"selected",(ask(lv,LVM_GETITEMSTATE,i,LVIS_SELECTED)&LVIS_SELECTED)!=0}}; }
     t["head"]=head; t["rows"]=rows; return t;
 }
@@ -80,7 +83,7 @@ public:
                 }
                 QThread::msleep(60); } });
         connect(&timer,&QTimer::timeout,this,&Bridge::colours); timer.start(1000); colours(); worker->start(); }
-    ~Bridge(){ stop=true; if(worker){ worker->wait(3000); delete worker; } }
+    ~Bridge(){ stop=true; if(worker&&worker->wait(10000)) delete worker; }
     QVariantList buttons() const { return r["buttons"].toList(); }
     QVariantList infos() const { return r["infos"].toList(); }
     QVariantList tables() const { return r["tables"].toList(); }
@@ -100,9 +103,9 @@ public:
     }
     Q_INVOKABLE void selectRow(int id,const QString& key,bool on){
         const HWND p=FindWindowW(L"PGTradePanel",nullptr), lv=p?GetDlgItem(p,id):nullptr; if(!lv||IsHungAppWindow(p)) return;
-        Remote m(lv); if(!m.m) return; const int n=(int)ask(lv,LVM_GETITEMCOUNT,0,0);
-        for(int i=0;i<n;i++){ LVITEMW g{}; g.pszText=(LPWSTR)(m.m+1024); g.cchTextMax=255; m.put(&g,sizeof g); ask(lv,LVM_GETITEMTEXTW,i,(LPARAM)m.m); if(m.str(1024)!=key) continue;
-            LVITEMW it{}; it.stateMask=LVIS_SELECTED; it.state=on?LVIS_SELECTED:0; m.put(&it,sizeof it); ask(lv,LVM_SETITEMSTATE,i,(LPARAM)m.m); { QMutexLocker l(&pickLock); picked[key]=on; } break; }
+        Remote m(lv,1); if(!m.m) return; const int n=(int)ask(lv,LVM_GETITEMCOUNT,0,0);
+        for(int i=0;i<n;i++){ LVITEMW g{}; g.pszText=(LPWSTR)(m.m+1024); g.cchTextMax=255; m.put(&g,sizeof g,0); ask(lv,LVM_GETITEMTEXTW,i,(LPARAM)m.m); if(m.str(1024)!=key) continue;
+            LVITEMW it{}; it.stateMask=LVIS_SELECTED; it.state=on?LVIS_SELECTED:0; m.put(&it,sizeof it,4096); ask(lv,LVM_SETITEMSTATE,i,(LPARAM)(m.m+4096)); { QMutexLocker l(&pickLock); picked[key]=on; } break; }
         wake=true; }
 signals:
     void buttonsChanged();

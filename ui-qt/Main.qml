@@ -171,12 +171,12 @@ Window {
             }
         }
         Group { list: win.top3; cols: Math.max(3, win.top3.length); cap: 60 }
-        RowLayout {
+        ColumnLayout {
             Layout.fillWidth: true; spacing: 8
-            Group { list: win.actions; cols: win.onDashboard ? Math.max(2, page.wide - 3) : page.wide - 1; cap: page.height * 0.30; Layout.preferredWidth: 1; Layout.alignment: Qt.AlignTop }
+            Group { list: win.actions; cols: page.wide - 1; cap: page.height * 0.30 }
             Rectangle {
                 visible: win.onDashboard
-                Layout.fillWidth: true; Layout.preferredWidth: 1.2; Layout.preferredHeight: Math.max(170, page.height * 0.30)
+                Layout.fillWidth: true; Layout.preferredHeight: Math.min(cards.implicitHeight + 24, page.height * 0.42)
                 radius: 12; color: win.side; border.color: Qt.alpha(win.accent, 0.28)
                 Flickable {
                     anchors.fill: parent; anchors.margins: 10; clip: true; contentHeight: cards.implicitHeight
@@ -186,7 +186,7 @@ Window {
                         width: parent.width - 8; spacing: 14
                         Part { head: "TRADING SESSION (approx.)"; body: win.sessions(win.now) }
                         Part { head: "ACTIVE SETTINGS"; body: win.bridge.setup.join("\n") || "Reading..." }
-                        Part { head: "SETTING TIPS"; body: win.tips() }
+                        Part { head: "RECOMMENDATIONS (from your settings)"; body: win.tips() }
                     }
                 }
             }
@@ -198,6 +198,22 @@ Window {
             Group { title: "Bias"; list: win.bias; cols: 1; cap: 96; Layout.preferredWidth: 1 }
             Group { title: "Support and Resistance"; list: win.gate; cols: 1; cap: 96; Layout.preferredWidth: 1 }
             Group { title: "Override"; list: win.override; cols: 1; cap: 96; Layout.preferredWidth: 1 }
+        }
+        Rectangle {
+            visible: win.onDashboard
+            Layout.fillWidth: true; Layout.preferredHeight: strip2.implicitHeight + 20
+            radius: 12; color: win.side; border.color: Qt.alpha(win.accent, 0.28)
+            readonly property var soon: win.bridge.news.filter(n => n.at > win.now && n.imp >= 2).slice(0, 3)
+            id: news2
+            ColumnLayout {
+                id: strip2
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10 }
+                spacing: 3
+                Ink { text: "NEWS AND GOLD (XAUUSD)"; color: win.accent; font.bold: true; font.pixelSize: 12 }
+                Ink { Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: 12
+                    text: news2.soon.length ? news2.soon.map(n => Qt.formatTime(new Date(n.at * 1000), "hh:mm") + "  " + n.cur + "  " + n.name + "  (in " + Math.round((n.at - win.now) / 60) + " min)").join("\n") : "No medium or high impact event coming up in the data from MetaTrader." }
+                Ink { text: "AI gold prediction: not built yet."; color: win.dim; font.pixelSize: 12 }
+            }
         }
         Rectangle {
             visible: win.onNews

@@ -4,7 +4,7 @@
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "1.98"
+#property version   "1.99"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -388,7 +388,7 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
-   s += "EAVER=1.98\n";
+   s += "EAVER=1.99\n";
    string syms = "";
    int ns = SymbolsTotal(true);
    for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
@@ -605,17 +605,9 @@ int HoldSecs(const int key)
 {
    switch(key)
    {
-      case 10005: return 10;
-      case 10010: return 15;
-      case 10015: return 20;
-      case 10030: return 35;
-      case 1:     return 300;
-      case 3:     return 300;
-      case 5:     return 300;
-      case 15:    return 900;
-      case 60:    return 3600;
-      case 240:   return 14400;
-      case 1440:  return 86400;
+      case 10005: case 10010: case 10015: case 10030: return 60;
+      case 1: case 3: case 5: return 300;
+      case 15: case 60: case 240: case 1440: return 1200;
    }
    return 0;
 }
@@ -787,7 +779,7 @@ void ManageHold()
       if(hold > 0 && g_hold && age >= hold && !running)
       {
          // holding time is over: close at once, but only in profit; otherwise keep holding with the stop loss until it hits or the trade turns profitable
-         if(profit > 0.0)
+         if(profit >= 0.0)      // breakeven or better: the timer never closes a trade at a loss
          {
             state = "EXIT";
             if(g_trade.PositionClose(t)){ res = "CLOSED"; Print("PoneglyphBridge: holding time over, trade ", t, " closed in profit."); }
@@ -879,7 +871,7 @@ int OnInit()
    g_token = (double)MathRand() * 32768.0 + (double)MathRand() + 1.0;
    GlobalVariableSet("PGB_OWNER", g_token);
    EventSetMillisecondTimer(200);
-   Print("PoneglyphBridge 1.98 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+   Print("PoneglyphBridge 1.99 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 

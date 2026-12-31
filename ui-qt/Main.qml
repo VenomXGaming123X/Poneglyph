@@ -22,6 +22,12 @@ Window {
     property int pendingId: 0
     property string pendingText: ""
     property string said: ""
+    function closeInfo(label) {
+        const bot = bridge.live.botWin ?? 0, yours = bridge.live.yourWin ?? 0
+        if (label.indexOf("CLOSE PROFITABLE") === 0) return "Closes the bot's profitable trades only. In profit now: " + bot + " from the bot. Your own " + yours + " profitable trade(s) stay open."
+        if (label.indexOf("CLOSE ALL IN PROFITS") === 0) return "Closes every profitable trade, including your own. In profit now: " + bot + " from the bot, " + yours + " yours."
+        return ""
+    }
     property var running: ({})
     readonly property var slow: /^(Scan|Check|Refresh|Update|Train|Study|Set up|Read the|Send to|Diagnostic)/i
     function mark(id, on) { const m = Object.assign({}, running); if (on) m[id] = Date.now(); else delete m[id]; running = m }
@@ -320,6 +326,7 @@ Window {
             spacing: 14
             Ink { text: "Please confirm"; font.bold: true; font.pixelSize: 17 }
             Ink { text: win.pendingText + "?"; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+            Ink { text: win.closeInfo(win.pendingText); visible: text !== ""; color: win.dim; Layout.fillWidth: true; wrapMode: Text.WordWrap }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 Btn { text: "No"; onClicked: confirm.close() }

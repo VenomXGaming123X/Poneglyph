@@ -122,7 +122,7 @@ private:
         for(int i=all.size()-1;i>=0&&out.size()<150;i--) for(const char* k:keys) if(all[i].contains(k,Qt::CaseInsensitive)){ out<<all[i].trimmed(); break; }
         eventLog=out.join("\n"); }
     // Figures straight from the MT5 bridge file, so they stay current even when Poneglyph is busy.
-    struct Pos{ QString symbol,side; double lots,profit; QString entry,stop; };
+    struct Pos{ QString symbol,side; double lots,profit; QString entry,stop; bool bot; };
     QMap<QString,Pos> openNow; QVariantMap account; QVariantList panelButtons,panelInfos,panelTables; QHash<QString,bool> picked; QMutex pickLock; qint64 lastAge=-1;
     void readBridge(){
         const QString path=qEnvironmentVariable("APPDATA")+"/MetaQuotes/Terminal/Common/Files/Poneglyph/state.txt";
@@ -130,10 +130,12 @@ private:
         QFile f(path); lastAge=f.exists()?age:-1; if(!f.open(QIODevice::ReadOnly)) return;
         QMap<QString,Pos> pos; double floating=0; bool balance=false;
         for(const QString& raw:QString::fromLocal8Bit(f.readAll()).split('\n')){ const QString ln=raw.trimmed(); const QStringList v=ln.split('|');
-            if(v[0]=="POS"&&v.size()>=10){ pos[v[1]]={v[9],v[2].toInt()==0?"Buy":"Sell",v[3].toDouble(),v[7].toDouble(),v[4],v[5]}; floating+=v[7].toDouble(); }
+            if(v[0]=="POS"&&v.size()>=10){ pos[v[1]]={v[9],v[2].toInt()==0?"Buy":"Sell",v[3].toDouble(),v[7].toDouble(),v[4],v[5],v[8].toLongLong()==20261225}; floating+=v[7].toDouble(); }
             else if(ln.startsWith("BALANCE=")){ account["balance"]=ln.mid(8).toDouble(); balance=true; }
             else if(ln.startsWith("EQUITY=")) account["equity"]=ln.mid(7).toDouble(); }
         if(!balance) return;   // file caught half written: keep the last good figures
+        int botWin=0,yourWin=0; for(const Pos& x:pos) if(x.profit>0){ if(x.bot) botWin++; else yourWin++; }
+        account["botWin"]=botWin; account["yourWin"]=yourWin;
         openNow=pos; account["floating"]=floating; account["count"]=int(pos.size());
     }
     void readPanel(HWND p,bool withTables){

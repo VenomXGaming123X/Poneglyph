@@ -6064,6 +6064,12 @@ static void TrCloseSound(bool win){ static const std::vector<char> good=TrMakeCh
 static void TrExecSound(){ static const std::vector<char> w=[]{ std::vector<char> a=TrMakeChime(true); const int rate=22050, n=(int)(a.size()-44)/2;
         for(int i=0;i<n;i++){ const double t=(double)i/rate, env=t<0.5?std::min(1.0,std::min(t/0.008,(0.5-t)/0.02)):0.0; const int v=(int)(std::sin(6.283185307*1000.0*t)*env*0.70*32767.0); a[44+i*2]=(char)(v&255); a[45+i*2]=(char)((v>>8)&255); } return a; }();
     PlaySoundW((LPCWSTR)w.data(),nullptr,SND_MEMORY|SND_ASYNC|SND_NODEFAULT); }
+// Bot trades that closed while Poneglyph was off: written to the journal only, so today's risk counters are not touched.
+static void TrJournalMissed(){
+    std::set<long long> have; { std::ifstream f(TrJournal()); std::string ln; while(std::getline(f,ln)){ auto v=TrSplit(ln,'\t'); if(v.size()>=2) have.insert(std::strtoll(v[1].c_str(),nullptr,10)); } }
+    std::ofstream o(TrJournal(),std::ios::app); if(!o) return; int n=0;
+    for(const auto& c:g_ts.closed){ if(c.magic!=kTrMagic||have.count(c.ticket)) continue; o<<c.t<<"\t"<<c.ticket<<"\t"<<c.reason<<"\t"<<TrFmt(c.profit,2)<<"\t"<<c.comment<<"\t"<<c.sym<<"\n"; have.insert(c.ticket); n++; }
+    if(n) TrLog(std::to_string(n)+" bot trade(s) that closed while Poneglyph was off were added to the journal."); }
 static void TrOnTradeClosed(const TrClosed& c){
     bool manual=(c.reason=="MANUAL"); TrOnClosed(g_tg,g_tc,g_ts.t,c.profit,manual);
     { std::ofstream o(TrJournal(),std::ios::app); if(o) o<<c.t<<"\t"<<c.ticket<<"\t"<<c.reason<<"\t"<<TrFmt(c.profit,2)<<"\t"<<c.comment<<"\t"<<c.sym<<"\n"; }
@@ -6346,6 +6352,28 @@ static ShPerf ShPerformance(const std::vector<ShTrade>& v,long long offset){
 static std::vector<ShTrade> ShReadJournal(){
     std::vector<ShTrade> v; std::ifstream f(TrJournal()); std::string ln; while(std::getline(f,ln)){ auto c=TrSplit(ln,'\t'); if(c.size()<5) continue; ShTrade t; t.t=std::strtoll(c[0].c_str(),nullptr,10); t.pnl=std::strtod(c[3].c_str(),nullptr);
         auto cp=TrSplit(c[4],'-'); if(cp.size()>=3&&cp[2]!="M") t.codes=TrCodeUnpack(cp[2]); v.push_back(t); } return v; }
+// Loss review of the journal: where the losing trades come from. Text only; nothing here changes trading.
+static std::string TrLossReview(std::istream& f,long long offset){
+    struct G{ int n=0,l=0; double pnl=0; }; std::map<std::string,G> ses,tfs,syms,ways,entries; std::vector<std::pair<double,std::string>> worst;
+    int n=0,w=0,l=0; double sw=0,sl=0; std::string ln;
+    auto add=[](std::map<std::string,G>& m,const std::string& k,double p){ G& g=m[k]; g.n++; if(p<0) g.l++; g.pnl+=p; };
+    while(std::getline(f,ln)){ auto v=TrSplit(ln,'\t'); if(v.size()<5) continue;
+        const long long t=std::strtoll(v[0].c_str(),nullptr,10); const double p=std::strtod(v[3].c_str(),nullptr); auto cp=TrSplit(v[4],'-');
+        const std::string sym=v.size()>5&&!v[5].empty()?v[5]:std::string("unknown"), ses0=ShSessionName(ShSessionOf(t-offset));
+        const char* tfn=cp.size()>=4?TrTfNameOf(std::atoi(cp.back().c_str())):""; const std::string tf=tfn&&*tfn?tfn:"unknown";
+        const std::string entry=cp.size()>=2&&cp[1].size()==2&&cp[1][1]=='O'?"consensus override (Bias / S&R outvoted)":cp.size()>=3&&cp[2]=="M"?"majority rule":cp.size()>=3?"indicator setup":"unknown";
+        n++; if(p>0){ w++; sw+=p; } else if(p<0){ l++; sl-=p; }
+        add(ses,ses0,p); add(tfs,tf,p); add(syms,sym,p); add(ways,v[2],p); add(entries,entry,p);
+        if(p<0) worst.push_back({p,sym+" "+tf+", "+ses0+", closed by "+v[2]+", "+entry}); }
+    std::string o="\n\nLOSS REVIEW\n"; if(!n) return o+"  no closed bot trades yet\n";
+    o+="  "+std::to_string(n)+" closed: "+std::to_string(w)+" won, "+std::to_string(l)+" lost\n";
+    if(w&&l){ const double aw=sw/w, al=sl/l; o+="  Average win "+TrFmt(aw,2)+", average loss "+TrFmt(al,2)+". To break even at these sizes you need to win "+std::to_string((int)(100.0*al/(aw+al)+0.5))+"% of trades; you win "+std::to_string((int)(100.0*w/(w+l)+0.5))+"%.\n"; }
+    auto show=[&](const char* title,const std::map<std::string,G>& m){ std::vector<std::pair<std::string,G>> r(m.begin(),m.end()); std::sort(r.begin(),r.end(),[](const std::pair<std::string,G>& a,const std::pair<std::string,G>& b){ return a.second.pnl<b.second.pnl; });
+        o+=std::string("  ")+title+" (worst first)\n"; for(auto& q:r) o+="    "+q.first+": "+std::to_string(q.second.l)+" lost of "+std::to_string(q.second.n)+", net "+TrFmt(q.second.pnl,2)+(q.second.n<20?"  (too few to judge)":"")+"\n"; };
+    show("By session",ses); show("By timeframe",tfs); show("By symbol",syms); show("By how it closed",ways); show("By how it was entered",entries);
+    if(!worst.empty()){ std::sort(worst.begin(),worst.end()); o+="  Largest losses\n"; for(size_t i=0;i<worst.size()&&i<5;i++) o+="    "+TrFmt(worst[i].first,2)+"  "+worst[i].second+"\n"; }
+    return o; }
+static std::string TrLossReviewText(){ std::ifstream f(TrJournal()); return TrLossReview(f,ShBrokerOffset()); }
 struct ShFormula{ const char* id; const char* what; bool built; };
 static const ShFormula kShRegistry[13]={
     {"M01","aggregate confidence",false},{"M02","regime entropy",true},{"M03","normalized entropy",true},{"M04","Kalman NIS",true},{"M05","correlation-adjusted votes",true},
@@ -6630,7 +6658,7 @@ static void TrTick(){
     if(g_trRemember&&g_ts.login>0){ std::string a=std::to_string(g_ts.login)+(g_ts.server.empty()?std::string():"@"+g_ts.server)+" ("+g_ts.mode+")"; if(std::find(g_trAccts.begin(),g_trAccts.end(),a)==g_trAccts.end()){ g_trAccts.push_back(a); if(g_trAccts.size()>30) g_trAccts.erase(g_trAccts.begin()); TrSave(); } }
     if(g_trPending.dir!=0&&GetTickCount64()-g_trPending.at>180000ull){ g_trPending.dir=0; TrLog("The waiting setup was too old and was dropped."); }
     { std::string a=TrReadAll(dir/"ack.txt"); while(!a.empty()&&(a.back()=='\n'||a.back()=='\r')) a.pop_back(); if(!a.empty()&&a!=g_trAckRaw){ g_trAckRaw=a; TrLog("MetaTrader 5 answered: "+a); if(a.find("OK")!=std::string::npos&&a.find("opened")!=std::string::npos) TrExecSound(); } }
-    if(!g_trSeenInit){ for(auto& c:g_ts.closed) g_trSeen.insert(c.ticket); g_trSeenInit=true; }
+    if(!g_trSeenInit){ TrJournalMissed(); for(auto& c:g_ts.closed) g_trSeen.insert(c.ticket); g_trSeenInit=true; }
     int won=0,lost=0; for(auto& c:g_ts.closed){ if(g_trSeen.count(c.ticket)) continue; g_trSeen.insert(c.ticket); if(c.magic==kTrMagic) TrOnTradeClosed(c); if(c.profit>0) won++; else if(c.profit<0) lost++; }
     if(won) TrCloseSound(true); else if(lost) TrCloseSound(false);
     if(g_ts.dayHalt&&!g_trHaltSeen){ g_trHaltSeen=true; TrLog("Daily loss limit reached. The bridge closed the bot's trades and stopped trading for today."); TrLearnNow("daily loss limit reached"); } if(!g_ts.dayHalt) g_trHaltSeen=false;
@@ -6775,6 +6803,7 @@ static std::string TrStrategyText(const std::map<char,TrStat>& by){
         t+="  "+std::string(kTrInd[i].name)+": "+std::to_string((int)(100.0*it->second.w/it->second.n+0.5))+"% of "+std::to_string(it->second.n)+(best.empty()?std::string():", best on "+best+" ("+TrFmt(br,2)+")")+"\n"; }
     if(!shown) t+="  no closed bot trades yet\n";
     return t; }
+static std::string TrLossReviewText();
 static std::string TrJournalText(){
     std::map<char,TrStat> by; TrStat all; std::vector<std::string> last; TrStats(by,all,last); std::string t="WHAT THE BRAIN HAS LEARNED\n";
     if(all.n==0) t+="No closed bot trades yet. Every closed trade is written to the journal and the Brain learns from it.\n"; else t+=std::to_string(all.n)+" closed trades, "+std::to_string(all.w)+" won, net "+TrFmt(all.pnl,2)+"\n";
@@ -6783,7 +6812,7 @@ static std::string TrJournalText(){
     t+=std::string("\nBEST INDICATORS PER SYMBOL (your real trades)\n"); { bool anyS=false; for(auto& sy:g_trBySym){ std::map<char,TrRep> m; for(auto& q:sy.second){ TrRep r; r.n=q.second.n; r.w=q.second.w; m[q.first]=r; } const TrStat& sa=g_trSymAll[sy.first]; anyS=true; t+="  "+sy.first+": "+std::to_string(sa.n)+" trades, "+std::to_string(sa.w)+" won ("+TrPct(sa.w,sa.n)+"), net "+TrFmt(sa.pnl,2)+"\n      best: "+TrRanked(m,3,true)+"\n      weakest: "+TrRanked(m,2,false)+"\n"; } if(!anyS) t+="  (none yet. New trades are saved with their symbol, indicators and timeframe, so this fills itself.)\n"; }
     t+=std::string("\nTRAINING  (Auto-training: ")+(g_trAutoTrain?"ON":"OFF")+")\nThe bot compares every indicator with what the price really did afterwards, on recent candles and on your real trades, and rests weak indicators for that symbol only (Poneglyph Edge). It runs by itself every 10 minutes while connected, on demo and real accounts alike.\n"+(g_trTrainTxt.empty()?std::string("  Not trained yet.\n"):g_trTrainTxt);
     t+="\nADVICE (nothing is changed by itself)\n"+TrAdvice(by,all)+"\nLAST TRADES (time, why it closed, profit, setup)\n"; for(size_t i=last.size();i-->0;) t+="  "+last[i]+"\n"; if(last.empty()) t+="  (none)\n";
-    t+="\nThe journal file is in your Poneglyph Brain folder (trading_journal.tsv). It is never uploaded."; t+=TrStrategyText(by); t+=ShReport(); return t; }
+    t+="\nThe journal file is in your Poneglyph Brain folder (trading_journal.tsv). It is never uploaded."; t+=TrStrategyText(by); t+=TrLossReviewText(); t+=ShReport(); return t; }
 // Journal "Brainstorming": the four voices side by side. Text only: nothing here opens, closes or changes a trade.
 static std::string TrBrainstormText(){
     std::map<char,TrStat> by; TrStat all; std::vector<std::string> last; TrStats(by,all,last); const int rate=all.n?(int)(100.0*all.w/all.n+0.5):0;

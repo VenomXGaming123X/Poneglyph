@@ -4,7 +4,7 @@
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "2.02"
+#property version   "2.03"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -24,6 +24,7 @@ double   g_dayStart  = 0.0;
 long     g_dayKey    = -1;
 bool     g_dayHalt   = false;
 int g_slowMs = 0;                  // milliseconds the last heavy cycle took
+uint g_appSeen = 0;                // when Poneglyph last sent its settings
 string   g_closed[];                // newest last: "CLS|ticket|reason|profit|time|magic|comment"
 string   g_newsCache = "";          // "NEWS|utc|currency|importance|name|forecast|previous|actual" lines, refreshed once a minute
 datetime g_newsAt    = 0;
@@ -413,7 +414,7 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
-   s += "EAVER=2.02\n";
+   s += "EAVER=2.03\n";
    s += "SLOWMS=" + (string)g_slowMs + "\n";
    string syms = "";
    int ns = SymbolsTotal(true);
@@ -554,6 +555,7 @@ void PollCommands()
       }
       else if(act == "CFG" && cnt >= 6)
       {
+         g_appSeen = GetTickCount();
          // CFG|maxLot|maxOpen|dailyLossPct|allowReal   (0 = no limit; a value below 0 keeps the current one)
          double v1 = StringToDouble(p[2]); double v2 = StringToDouble(p[3]); double v3 = StringToDouble(p[4]); double v4 = StringToDouble(p[5]);
          if(v1 >= 0.0){ g_maxLot = v1; GlobalVariableSet("PGB_MAXLOT", v1); }
@@ -709,7 +711,7 @@ string g_stopDetail = "";      // numbers behind the last refused stop, printed 
 // Step trailing stop, active from the start of every trade: at +1 step of profit the stop locks +1 step, at +2 steps +2 steps, and so on.
 // The stop only moves toward the price. If the broker's minimum distance does not allow the exact level yet, it sits as close as allowed.
 // Returns "" when there is nothing to do, "MOVED", or the broker's reason when the move was refused.
-string StepTrail(const ulong t, const string sym, const bool buy, const double open, const double sl, const double tp, const double step)
+string StepTrail(const ulong t, const string sym, const bool buy, const double open, const double sl, const double tp, const double step, const double minGain)
 {
    g_stopDetail = "";
    if(step <= 0.0) return "";
@@ -728,8 +730,8 @@ string StepTrail(const ulong t, const string sym, const bool buy, const double o
       if(off <= 0.0) return err;
       double cand = TickRound(sym, buy, buy ? open + off : open - off);
       if(buy ? cand < open : cand > open) return err;
-      if(buy){ if(sl > 0.0 && cand <= sl + 0.1 * step) return err; }
-      else   { if(sl > 0.0 && cand >= sl - 0.1 * step) return err; }
+      if(buy){ if(sl > 0.0 && cand <= sl + minGain * step) return err; }
+      else   { if(sl > 0.0 && cand >= sl - minGain * step) return err; }
       if(g_trade.PositionModify(t, cand, tp)){ g_stopDetail = ""; Print("PoneglyphBridge: trade ", t, " trailing stop moved to ", DoubleToString(cand, (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)), " (locked +", DoubleToString((buy ? cand - open : open - cand) / PipSize(sym), 1), " pips)."); return "MOVED"; }
       uint rc = g_trade.ResultRetcode();
       if(rc == TRADE_RETCODE_NO_CHANGES) return "";
@@ -796,8 +798,11 @@ void ManageHold()
    {
       ulong t = PositionGetTicket(i);
       if(t == 0) continue;
-      if(PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
-      string cm = PositionGetString(POSITION_COMMENT);
+      long mg = PositionGetInteger(POSITION_MAGIC);
+      bool hand = (mg == 0);                       // opened by hand: the trailing stop only, never a timed or forced close
+      if(mg != InpMagic && !hand) continue;
+      if(hand && (g_appSeen == 0 || GetTickCount() - g_appSeen > 300000)) continue;      // only while Poneglyph is running
+      string cm = hand ? "" : PositionGetString(POSITION_COMMENT);
       int last = -1;
       int d = StringFind(cm, "-", 0);
       while(d >= 0){ last = d; d = StringFind(cm, "-", d + 1); }
@@ -852,7 +857,7 @@ void ManageHold()
          if(profit > 0.0)
          {
             string moved = res;
-            res = StepTrail(t, sym, buy, open, sl, tp, step);
+            res = StepTrail(t, sym, buy, open, sl, tp, step, hand ? 0.99 : 0.1);
             if(res == "") res = moved;
          }
          state = running ? "RUN" : ((hold > 0 && g_hold && age < hold) ? "HOLD" : "TRAIL");
@@ -926,7 +931,7 @@ int OnInit()
    g_token = (double)MathRand() * 32768.0 + (double)MathRand() + 1.0;
    GlobalVariableSet("PGB_OWNER", g_token);
    EventSetMillisecondTimer(200);
-   Print("PoneglyphBridge 2.02 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+   Print("PoneglyphBridge 2.03 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 

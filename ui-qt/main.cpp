@@ -29,7 +29,7 @@
 
 static HWND g_host=nullptr;
 static std::atomic<bool> g_slow{false};   // a read timed out: Poneglyph is busy (background thread only)
-static QString text(HWND h){ static wchar_t b[65536]; DWORD_PTR n=0; b[0]=0; if(!SendMessageTimeoutW(h,WM_GETTEXT,65535,(LPARAM)b,SMTO_ABORTIFHUNG,300,&n)){ g_slow=true; return {}; } return QString::fromWCharArray(b,int(n)); }
+static QString text(HWND h){ static wchar_t b[262144]; DWORD_PTR n=0; b[0]=0; if(!SendMessageTimeoutW(h,WM_GETTEXT,262143,(LPARAM)b,SMTO_ABORTIFHUNG,300,&n)){ g_slow=true; return {}; } return QString::fromWCharArray(b,int(n)); }
 static LRESULT ask(HWND h,UINT m,WPARAM w,LPARAM l){ DWORD_PTR r=0; if(!SendMessageTimeoutW(h,m,w,l,SMTO_ABORTIFHUNG,300,&r)) g_slow=true; return (LRESULT)r; }
 // List rows live in Poneglyph's memory, so a small buffer is borrowed there to read them.
 // The borrowed buffer is NEVER freed while Poneglyph runs: a message that timed out is still answered later,

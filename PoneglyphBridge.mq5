@@ -4,7 +4,7 @@
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "2.00"
+#property version   "2.01"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -293,6 +293,7 @@ int CloseAll(const bool everyMagic)
 void CheckDay()
 {
    if(DayKey() != g_dayKey) LoadDay();
+   if(g_dayHalt && g_dayLoss <= 0.0){ g_dayHalt = false; GlobalVariableSet("PGB_HALT", 0.0); }   // no limit: lift today's stop
    double eq = AccountInfoDouble(ACCOUNT_EQUITY);
    if(!g_dayHalt && g_dayLoss > 0.0 && g_dayStart > 0.0 && (g_dayStart - eq) / g_dayStart * 100.0 >= g_dayLoss)
    {
@@ -388,7 +389,7 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
-   s += "EAVER=2.00\n";
+   s += "EAVER=2.01\n";
    string syms = "";
    int ns = SymbolsTotal(true);
    for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
@@ -539,7 +540,7 @@ void PollCommands()
          double v1 = StringToDouble(p[2]); double v2 = StringToDouble(p[3]); double v3 = StringToDouble(p[4]); double v4 = StringToDouble(p[5]);
          if(v1 >= 0.0){ g_maxLot = v1; GlobalVariableSet("PGB_MAXLOT", v1); }
          if(v2 >= 0.0){ g_maxOpen = (int)v2; GlobalVariableSet("PGB_MAXOPEN", v2); }
-         if(v3 >= 0.0){ g_dayLoss = v3; GlobalVariableSet("PGB_DAYLOSS", v3); }
+         if(v3 >= 0.0){ if(g_dayHalt && (v3 <= 0.0 || v3 > g_dayLoss)){ g_dayHalt = false; GlobalVariableSet("PGB_HALT", 0.0); }  g_dayLoss = v3; GlobalVariableSet("PGB_DAYLOSS", v3); }
          if(v4 >= 0.0) g_allowReal = (v4 > 0.5) || InpAllowReal;
          if(cnt >= 7){ double v5 = StringToDouble(p[6]); if(v5 >= 0.0){ g_hold = (v5 > 0.5); GlobalVariableSet("PGB_HOLD", v5); } }
          if(cnt >= 8){ double v6 = StringToDouble(p[7]); if(v6 >= 0.0){ g_trail = (v6 > 0.5); GlobalVariableSet("PGB_TRAIL", v6); } }
@@ -907,7 +908,7 @@ int OnInit()
    g_token = (double)MathRand() * 32768.0 + (double)MathRand() + 1.0;
    GlobalVariableSet("PGB_OWNER", g_token);
    EventSetMillisecondTimer(200);
-   Print("PoneglyphBridge 2.00 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+   Print("PoneglyphBridge 2.01 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 

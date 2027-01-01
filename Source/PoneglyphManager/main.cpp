@@ -4705,7 +4705,8 @@ static double TrLot(double equity,const TrCfg& c,const TrSpec& sp,double slDist,
 struct TrGuard{ long long dayKey=-1; double dayStartEq=0; int streak=0; long long cooldownUntil=0; int tradesToday=0; bool paused=false, dayHalt=false; std::string pauseWhy; unsigned recent=0; int recentN=0; };
 static std::string TrAllow(TrGuard& g,const TrCfg& c,long long now,long long dayKey,int hour,double equity,int openCount,double spreadPts){
     if(g.dayKey!=dayKey){ g.dayKey=dayKey; g.dayStartEq=equity; g.tradesToday=0; g.dayHalt=false; }
-    if(g.dayStartEq>0&&(g.dayStartEq-equity)/g.dayStartEq*100.0>=c.dailyLossPct) g.dayHalt=true;
+    if(c.dailyLossPct<=0||c.dailyLossPct>=1e8) g.dayHalt=false;   // no limit: lift today's stop
+    else if(g.dayStartEq>0&&(g.dayStartEq-equity)/g.dayStartEq*100.0>=c.dailyLossPct) g.dayHalt=true;
     if(g.paused) return "paused - "+g.pauseWhy;
     if(g.dayHalt) return "daily loss limit reached - no new trades today";
     if(now<g.cooldownUntil) return "cooling down after losses";
@@ -4864,7 +4865,7 @@ R"PGEA(//+------------------------------------------------------------------+
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "2.00"
+#property version   "2.01"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -5154,6 +5155,7 @@ int CloseAll(const bool everyMagic)
 void CheckDay()
 {
    if(DayKey() != g_dayKey) LoadDay();
+   if(g_dayHalt && g_dayLoss <= 0.0){ g_dayHalt = false; GlobalVariableSet("PGB_HALT", 0.0); }   // no limit: lift today's stop
    double eq = AccountInfoDouble(ACCOUNT_EQUITY);
    if(!g_dayHalt && g_dayLoss > 0.0 && g_dayStart > 0.0 && (g_dayStart - eq) / g_dayStart * 100.0 >= g_dayLoss)
    {
@@ -5249,7 +5251,7 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
-   s += "EAVER=2.00\n";
+   s += "EAVER=2.01\n";
    string syms = "";
    int ns = SymbolsTotal(true);
    for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
@@ -5401,7 +5403,7 @@ void PollCommands()
          double v1 = StringToDouble(p[2]); double v2 = StringToDouble(p[3]); double v3 = StringToDouble(p[4]); double v4 = StringToDouble(p[5]);
          if(v1 >= 0.0){ g_maxLot = v1; GlobalVariableSet("PGB_MAXLOT", v1); }
          if(v2 >= 0.0){ g_maxOpen = (int)v2; GlobalVariableSet("PGB_MAXOPEN", v2); }
-         if(v3 >= 0.0){ g_dayLoss = v3; GlobalVariableSet("PGB_DAYLOSS", v3); }
+         if(v3 >= 0.0){ if(g_dayHalt && (v3 <= 0.0 || v3 > g_dayLoss)){ g_dayHalt = false; GlobalVariableSet("PGB_HALT", 0.0); }  g_dayLoss = v3; GlobalVariableSet("PGB_DAYLOSS", v3); }
          if(v4 >= 0.0) g_allowReal = (v4 > 0.5) || InpAllowReal;
          if(cnt >= 7){ double v5 = StringToDouble(p[6]); if(v5 >= 0.0){ g_hold = (v5 > 0.5); GlobalVariableSet("PGB_HOLD", v5); } }
          if(cnt >= 8){ double v6 = StringToDouble(p[7]); if(v6 >= 0.0){ g_trail = (v6 > 0.5); GlobalVariableSet("PGB_TRAIL", v6); } }
@@ -5771,7 +5773,7 @@ int OnInit()
    GlobalVariableSet("PGB_OWNER", g_token);
    EventSetMillisecondTimer(200);
 )PGEA"
-R"PGEA(   Print("PoneglyphBridge 2.00 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+R"PGEA(   Print("PoneglyphBridge 2.01 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 
@@ -6537,7 +6539,7 @@ static void ShEvidence(int tfMin,int dir,const std::string& outcome,bool withVot
         const bool fresh=!fs::exists(p,ec); std::ofstream o(p,std::ios::app); if(!o) return;
         if(fresh) o<<"utc\tengine\tsymbol\ttimeframe\tdirection\toutcome\tdata\tsession\tnis\tvol_ratio\tp_trend\tp_chop\tp_stress\tentropy\tagreeing\tindependent\tspread_points\n";
         std::string why=outcome; for(char& c:why) if(c=='\t'||c=='\n'||c=='\r') c=' ';
-        o<<now<<"\tbridge2.00/ind"<<kTrIndN<<"/b"<<g_trBiasNeed<<"s"<<g_trSrNeed<<"o"<<g_trOvNeed<<"\t"<<g_ts.symbol<<"\t"<<TrTfShort(tfMin)<<"\t"<<(dir>0?"BUY":"SELL")<<"\t"<<why<<"\t"<<ShStatusName(d.st)<<"\t"<<ShSessionName(ShSessionOf(now));
+        o<<now<<"\tbridge2.01/ind"<<kTrIndN<<"/b"<<g_trBiasNeed<<"s"<<g_trSrNeed<<"o"<<g_trOvNeed<<"\t"<<g_ts.symbol<<"\t"<<TrTfShort(tfMin)<<"\t"<<(dir>0?"BUY":"SELL")<<"\t"<<why<<"\t"<<ShStatusName(d.st)<<"\t"<<ShSessionName(ShSessionOf(now));
         if(g.st==SH_VALID) o<<"\t"<<TrFmt(g.nis,2)<<"\t"<<TrFmt(g.vr,2)<<"\t"<<TrFmt(g.p[0],2)<<"\t"<<TrFmt(g.p[1],2)<<"\t"<<TrFmt(g.p[2],2)<<"\t"<<TrFmt(g.entropy,2); else o<<"\t\t\t\t\t\t";
         if(withVotes) o<<"\t"<<n<<"\t"<<TrFmt(neff,1); else o<<"\t\t"; o<<"\t"<<TrFmt(g_ts.spread,0)<<"\n";
     }catch(...){ static bool said=false; if(!said){ said=true; TrLog("Intelligence (shadow): evidence could not be written."); } } }
@@ -6580,7 +6582,7 @@ static std::string TrRiskWhy(const TrSignal& sg,int tfMin,bool& soft){
           if(bias!=0&&bias!=sg.dir) why=std::string("Bias is ")+(bias>0?"BUY":"SELL")+" on "+TrTfShort(tfMin)+" ("+std::to_string(bias>0?bs.buy:bs.sell)+" of 8 agree), so this "+(sg.dir>0?"buy":"sell")+" waits";
           if(why.empty()&&g_trSrNeed>0){
               const TrLvlSnap& ls=TrLvlRead(g_ts.symbol,htf);
-              if(!loaded){ why="waiting for higher-timeframe candles from MetaTrader 5 (the bridge must be version 2.00)"; soft=false; }
+              if(!loaded){ why="waiting for higher-timeframe candles from MetaTrader 5 (the bridge must be version 2.01)"; soft=false; }
               else { const double px=sg.dir>0?g_ts.ask:g_ts.bid, tol=std::max(0.5*TrAtr(bars),0.5*ls.atr15);
                   why=TrSrWhy(sg.bounce?TrLevelsAhead(ls.lv,px,sg.dir,tol):ls.lv,bs.maj,px,sg.dir,std::max(sg.slDist,tol),tol,g_trSrNeed); } }
           if(why.empty()&&g_trBiasNeed>0&&!sg.maj&&TrTfSec(tfMin)<=900&&against>with) why="the higher timeframes are against it ("+std::to_string(with)+" agree, "+std::to_string(against)+" against)";
@@ -7114,9 +7116,9 @@ static void TrInitOpts(){ if(!g_trOpts.empty()) return; int id=TRP_OPT0;
     add(4,"Biggest lot",{0.01,0.02,0.05,0.10,0.20,0.50,1.0,2.0,5.0,10.0,50.0,100.0},[]{return g_tc.maxLot;},[](double v){g_tc.maxLot=std::max(0.0,v);},2,"",1e6);
     add(4,"Most open trades",{1,2,3,5,8,10,20,50,100},[]{return (double)g_tc.maxOpen;},[](double v){g_tc.maxOpen=(int)std::clamp(v,0.0,1e9);},0,"",1e9);
     add(4,"Most trades per day",{3,5,10,20,50,100,200,500,1000},[]{return (double)g_tc.maxPerDay;},[](double v){g_tc.maxPerDay=(int)std::clamp(v,0.0,1e9);},0,"",1e9);
-    add(4,"Daily loss limit",{0.5,1.0,2.0,3.0,5.0,10.0,20.0,30.0,50.0,75.0,100.0},[]{return g_tc.dailyLossPct;},[](double v){g_tc.dailyLossPct=std::max(0.0,v);},1," % of equity",1e9);
-    add(4,"Losses in a row, then rest",{2,3,4,5,8,10,20},[]{return (double)g_tc.lossStreak;},[](double v){g_tc.lossStreak=(int)std::clamp(v,0.0,1e9);},0,"",1e9);
-    add(4,"Rest time",{5,15,30,60,120,240,480,1440},[]{return (double)g_tc.cooldownMin;},[](double v){g_tc.cooldownMin=(int)std::clamp(v,0.0,1e7);},0," minutes",0);
+    add(4,"Daily loss limit",{0.5,1.0,2.0,3.0,5.0,10.0,20.0,30.0,50.0,75.0,100.0},[]{return g_tc.dailyLossPct;},[](double v){g_tc.dailyLossPct=std::max(0.0,v); g_tg.dayHalt=false;},1," % of equity",1e9);
+    add(4,"Losses in a row, then rest",{2,3,4,5,8,10,20},[]{return (double)g_tc.lossStreak;},[](double v){g_tc.lossStreak=(int)std::clamp(v,0.0,1e9); g_tg.cooldownUntil=0;},0,"",1e9);
+    add(4,"Rest time",{5,15,30,60,120,240,480,1440},[]{return (double)g_tc.cooldownMin;},[](double v){g_tc.cooldownMin=(int)std::clamp(v,0.0,1e7); g_tg.cooldownUntil=0;},0," minutes",0);
     add(4,"Biggest spread",{10,20,30,50,100,200,500,1000},[]{return g_tc.maxSpread;},[](double v){g_tc.maxSpread=std::max(0.0,v);},0," points",0);
     add(4,"Spread limit vs stop",{0.05,0.10,0.15,0.20,0.30,0.50,1.0},[]{return g_tc.maxSpreadShare;},[](double v){g_tc.maxSpreadShare=std::max(0.0,v);},2," of stop",0);
     add(5,"Stay out before big news",{5,15,30,45,60,90,120,180},[]{return (double)g_tc.newsBefore;},[](double v){g_tc.newsBefore=(int)std::clamp(v,0.0,1e5);},0," minutes",0);
@@ -7501,7 +7503,7 @@ static void TrWatchdog(){
         double spr=0,pt=0; if(p.symbol==g_ts.symbol){ spr=g_ts.spread; pt=g_ts.sp.point; } else { auto x=g_ts.x.find(p.symbol); if(x!=g_ts.x.end()){ spr=x->second.spread; pt=x->second.sp.point; } } if(pt<=0) continue;
         double be=buy?p.open+spr*pt:p.open-spr*pt; TrSendLine(std::to_string(TrNewId())+"|MODSL|"+std::to_string(p.ticket)+"|"+TrFmt(be,8)+"\n");
         TrLog("Poneglyph stepped in: trade "+std::to_string(p.ticket)+" ("+p.symbol+") is in profit but its stop was still on the losing side, so Poneglyph asked the bridge to move it to break-even."); } }
-static void TrBridgeUpdateTick(){ static bool upd=false; if(!upd&&g_trConn&&g_ts.eaVer!="2.00"&&(g_tc.mode!=1||!TrAnyBotTrade())&&!g_trFixBusy&&!g_trFixFinished.load()){ upd=true; TrLog(std::string("The bridge inside MetaTrader 5 is an older version (")+(g_ts.eaVer.empty()?std::string("before 1.50"):g_ts.eaVer)+"). Poneglyph updates it now so every selected symbol can be scanned."); g_trStartAfterFix=false; TrFixStart(false); } }
+static void TrBridgeUpdateTick(){ static bool upd=false; if(!upd&&g_trConn&&g_ts.eaVer!="2.01"&&(g_tc.mode!=1||!TrAnyBotTrade())&&!g_trFixBusy&&!g_trFixFinished.load()){ upd=true; TrLog(std::string("The bridge inside MetaTrader 5 is an older version (")+(g_ts.eaVer.empty()?std::string("before 1.50"):g_ts.eaVer)+"). Poneglyph updates it now so every selected symbol can be scanned."); g_trStartAfterFix=false; TrFixStart(false); } }
 static void TrInstallBridge(){ g_trStartAfterFix=false; TrFixStart(true); }
 static void TrSetupPoll(){ if(!g_trSetupDone.exchange(false)) return; std::string m; { std::lock_guard<std::mutex> lk(g_trSetupMu); m=g_trSetupMsg; } TrLog("Bridge set-up finished."); Msg("Bridge set-up",m); }
 static void TrStartStop();
@@ -7511,7 +7513,7 @@ static void TrDiagScan(){
     int bad=0; std::string t="DIAGNOSTIC SCAN\n\nCONNECTION\n"; auto line=[&](bool ok,const std::string& m){ t+=std::string(ok?"  OK       ":"  PROBLEM  ")+m+"\n"; if(!ok) bad++; };
     line(g_trConn,g_trConn?"MetaTrader 5 is answering (full data "+std::to_string(g_trAgeMs)+" ms old)":std::string("MetaTrader 5 is not answering"));
     if(g_trConn){
-        line(g_ts.eaVer=="2.00","bridge version "+(g_ts.eaVer.empty()?std::string("unknown"):g_ts.eaVer)+" (needed: 2.00)");
+        line(g_ts.eaVer=="2.01","bridge version "+(g_ts.eaVer.empty()?std::string("unknown"):g_ts.eaVer)+" (needed: 2.01)");
         line(g_trLiveOk&&g_trLiveAge<=1000,g_trLiveOk?"live feed "+std::to_string(g_trLiveAge)+" ms old":std::string("no live feed (old bridge, or MetaTrader 5 is frozen)"));
         line(g_ts.algoOk,"Algo Trading switched on in MetaTrader 5"); line(!g_ts.real,g_ts.real?"REAL MONEY account. Test on a demo account first":"demo account");
         t+="\nOPEN BOT TRADES\n"; int n=0; for(const auto& p:g_ts.pos){ if(p.magic!=kTrMagic) continue; n++; auto it=g_ts.trl.find(p.ticket); const bool have=it!=g_ts.trl.end(); const double mine=TrCurPips(p);

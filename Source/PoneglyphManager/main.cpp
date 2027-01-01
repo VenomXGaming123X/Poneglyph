@@ -1121,7 +1121,10 @@ static void MemLocalItems(std::vector<SyncItem>& v){
     { std::error_code e6; for(fs::directory_iterator it(MemDir()/"Recovery",e6),end; !e6&&it!=end; it.increment(e6)){ std::string n=pathToUtf8(it->path().filename()); std::error_code e2; if(it->is_regular_file(e2)&&it->path().extension()==".md"&&n.size()>=16&&std::isdigit((unsigned char)n[0])&&MemSafePath(n)) v.push_back({"recovery",n,pathToUtf8(it->path()),"Poneglyph-Memory/recovery/"+ymd(n),"",false}); } }
     { fs::path mr=ModsRoot(); int cnt=0; std::error_code e4; for(fs::recursive_directory_iterator it(mr,fs::directory_options::skip_permission_denied,e4),end; !e4&&it!=end&&cnt<400; it.increment(e4)){ if(it.depth()>4){ it.disable_recursion_pending(); continue; } std::error_code e2; if(!it->is_regular_file(e2)||!MemTextExt(it->path())) continue; auto sz=fs::file_size(it->path(),e2); if(e2||sz>200000||sz==0) continue; std::string rel=pathToUtf8(fs::relative(it->path(),mr,e2)); for(auto& c:rel) if(c=='\\') c='/'; if(rel.find(".pg_bak")!=std::string::npos||rel.find(".log")!=std::string::npos) continue; std::string rp="Poneglyph-Memory/mods/"+rel; if(!MemSafePath(rp)) continue; v.push_back({"mods",rel,pathToUtf8(it->path()),rp,"",false}); cnt++; } }
     for(const char* b:{"learned_facts.tsv","studied.tsv","assoc.tsv"}){ fs::path p=appDataDir()/"Brain"/b; std::error_code e2; if(fs::is_regular_file(p,e2)){ auto sz=fs::file_size(p,e2); if(!e2&&sz>0&&sz<=20000000) v.push_back({"brain-library",b,pathToUtf8(p),std::string("Poneglyph-Memory/brain-library/")+b,"",false}); } }
-    { fs::path p=appDataDir()/"Brain"/"trading_lessons.tsv"; std::error_code e2; if(fs::is_regular_file(p,e2)){ auto sz=fs::file_size(p,e2); if(!e2&&sz>0&&sz<=20000000) v.push_back({"brain-library","trading_lessons.tsv",pathToUtf8(p),"Poneglyph-Memory/trading/trading_lessons.tsv","",false}); } } }
+    { fs::path p=appDataDir()/"Brain"/"trading_lessons.tsv"; std::error_code e2; if(fs::is_regular_file(p,e2)){ auto sz=fs::file_size(p,e2); if(!e2&&sz>0&&sz<=20000000) v.push_back({"brain-library","trading_lessons.tsv",pathToUtf8(p),"Poneglyph-Memory/trading/trading_lessons.tsv","",false}); } }
+    { const fs::path br=appDataDir()/"Brain"; auto add=[&](const fs::path& p,const std::string& name){ std::error_code e3; if(!fs::is_regular_file(p,e3)) return; const auto sz=fs::file_size(p,e3); if(!e3&&sz>0&&sz<=20000000) v.push_back({"brain-library",name,pathToUtf8(p),"Poneglyph-Memory/trading/"+name,"",false}); };
+      for(const char* n:{"trading_journal.tsv","mt5_history.tsv","trading_events.log","shadow_evidence.tsv"}) add(br/n,n);
+      std::error_code e4; for(fs::directory_iterator it(br/"History",e4),end; !e4&&it!=end; it.increment(e4)) add(it->path(),"History/"+pathToUtf8(it->path().filename())); } }
 static std::set<std::string> MemLines(const std::string& t){ std::set<std::string> s; std::istringstream is(t); std::string l; while(std::getline(is,l)){ while(!l.empty()&&(l.back()=='\r'||l.back()==' ')) l.pop_back(); if(!l.empty()) s.insert(l); } return s; }
 static std::string MemUnion(const std::string& base,const std::string& other,size_t& added){ std::set<std::string> have=MemLines(base); std::string o=base; if(!o.empty()&&o.back()!='\n') o+="\n"; added=0; std::istringstream is(other); std::string l; while(std::getline(is,l)){ while(!l.empty()&&(l.back()=='\r'||l.back()==' ')) l.pop_back(); if(!l.empty()&&!have.count(l)){ have.insert(l); o+=l+"\n"; added++; } } return o; }
 static std::string MemReadAll(const std::string& p){ std::ifstream f(fs::path(W(p)),std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>()); }
@@ -4834,7 +4837,7 @@ R"PGEA(//+------------------------------------------------------------------+
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "1.99"
+#property version   "2.00"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -5219,7 +5222,7 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
-   s += "EAVER=1.99\n";
+   s += "EAVER=2.00\n";
    string syms = "";
    int ns = SymbolsTotal(true);
    for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
@@ -5402,13 +5405,13 @@ long OpeningMagic(const ulong positionId, string &comment)
    return 0;
 }
 
-void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request, const MqlTradeResult &result)
+bool g_histDirty = true;      // history.txt is rewritten after every closing deal and every ten minutes
+uint g_histAt = 0;
+
+// One closing deal as a CLS line. The deal must already be selected.
+string DealLine(const ulong d)
 {
-   if(trans.type != TRADE_TRANSACTION_DEAL_ADD) return;
-   ulong d = trans.deal;
-   if(!HistoryDealSelect(d)) return;
-   ENUM_DEAL_ENTRY en = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(d, DEAL_ENTRY);
-   if(en != DEAL_ENTRY_OUT && en != DEAL_ENTRY_OUT_BY) return;
+   string dealSym = HistoryDealGetString(d, DEAL_SYMBOL);
    ENUM_DEAL_REASON rs = (ENUM_DEAL_REASON)HistoryDealGetInteger(d, DEAL_REASON);
    string why = "OTHER";
    if(rs == DEAL_REASON_CLIENT || rs == DEAL_REASON_MOBILE || rs == DEAL_REASON_WEB) why = "MANUAL";
@@ -5421,7 +5424,43 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
    long when = (long)HistoryDealGetInteger(d, DEAL_TIME);
    string cm;
    long magic = OpeningMagic(pid, cm);
-   string line = "CLS|" + (string)d + "|" + why + "|" + D(profit, 2) + "|" + (string)when + "|" + (string)magic + "|" + cm + "|" + HistoryDealGetString(d, DEAL_SYMBOL);
+   string line = "CLS|" + (string)d + "|" + why + "|" + D(profit, 2) + "|" + (string)when + "|" + (string)magic + "|" + cm + "|" + dealSym;
+   return line;
+}
+
+// Every closed deal the terminal knows about (newest 3000), so Poneglyph can rebuild its records from MetaTrader 5.
+void WriteHistory()
+{
+   if(!HistorySelect(0, TimeCurrent() + 86400)) return;
+   ulong ids[];
+   int n = 0;
+   for(int i = HistoryDealsTotal() - 1; i >= 0 && n < 3000; i--)
+   {
+      ulong d = HistoryDealGetTicket(i);
+      if(d == 0) continue;
+      ENUM_DEAL_ENTRY en = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(d, DEAL_ENTRY);
+      if(en != DEAL_ENTRY_OUT && en != DEAL_ENTRY_OUT_BY) continue;
+      ArrayResize(ids, n + 1, 3000);
+      ids[n++] = d;
+   }
+   int h = FileOpen(Fx("history.tmp"), FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(h == INVALID_HANDLE) return;
+   for(int i = n - 1; i >= 0; i--)
+      if(HistoryDealSelect(ids[i])) FileWriteString(h, DealLine(ids[i]) + "\n");
+   FileWriteString(h, "END\n");
+   FileClose(h);
+   FileMove(Fx("history.tmp"), FILE_COMMON, Fx("history.txt"), FILE_REWRITE | FILE_COMMON);
+}
+
+void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request, const MqlTradeResult &result)
+{
+   if(trans.type != TRADE_TRANSACTION_DEAL_ADD) return;
+   ulong d = trans.deal;
+   if(!HistoryDealSelect(d)) return;
+   ENUM_DEAL_ENTRY en = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(d, DEAL_ENTRY);
+   if(en != DEAL_ENTRY_OUT && en != DEAL_ENTRY_OUT_BY) return;
+   string line = DealLine(d);
+   g_histDirty = true;
    int n = ArraySize(g_closed);
    if(n >= 30)
    {
@@ -5500,7 +5539,8 @@ string StepTrail(const ulong t, const string sym, const bool buy, const double o
       int n = (int)MathFloor(d / step + 1e-7);
       if(n < 1) return err;
       double gap = StopGap(sym);
-      if(tp > 0.0 && (buy ? tp - bid : ask - tp) <= gap) return "";      // the take profit is about to be hit, the broker would refuse any change
+)PGEA"
+R"PGEA(      if(tp > 0.0 && (buy ? tp - bid : ask - tp) <= gap) return "";      // the take profit is about to be hit, the broker would refuse any change
       double off = MathMin((double)n * step, d - gap * (attempt + 1));   // the retry keeps twice the distance, for a fast market
       if(off <= 0.0) return err;
       double cand = TickRound(sym, buy, buy ? open + off : open - off);
@@ -5512,8 +5552,7 @@ string StepTrail(const ulong t, const string sym, const bool buy, const double o
       if(rc == TRADE_RETCODE_NO_CHANGES) return "";
       int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
       err = "the broker refused the trailing step (" + (string)rc + " " + g_trade.ResultRetcodeDescription() + ")";
-)PGEA"
-R"PGEA(      g_stopDetail = sym + (buy ? " BUY" : " SELL") + " price " + DoubleToString(price, dg) + ", wanted stop " + DoubleToString(cand, dg) + ", old stop " + DoubleToString(sl, dg) + ", take profit " + DoubleToString(tp, dg) + ", minimum distance " + DoubleToString(gap, dg);
+      g_stopDetail = sym + (buy ? " BUY" : " SELL") + " price " + DoubleToString(price, dg) + ", wanted stop " + DoubleToString(cand, dg) + ", old stop " + DoubleToString(sl, dg) + ", take profit " + DoubleToString(tp, dg) + ", minimum distance " + DoubleToString(gap, dg);
       if(rc != TRADE_RETCODE_INVALID_STOPS && rc != TRADE_RETCODE_INVALID_PRICE) break;
    }
    return err;
@@ -5704,7 +5743,8 @@ int OnInit()
    g_token = (double)MathRand() * 32768.0 + (double)MathRand() + 1.0;
    GlobalVariableSet("PGB_OWNER", g_token);
    EventSetMillisecondTimer(200);
-   Print("PoneglyphBridge 1.99 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+)PGEA"
+R"PGEA(   Print("PoneglyphBridge 2.00 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 
@@ -5737,8 +5777,7 @@ void StyleChartProps(const long c)
    ChartSetInteger(c, CHART_COLOR_CHART_UP, 3329330);
    ChartSetInteger(c, CHART_COLOR_CHART_DOWN, 255);
    ChartSetInteger(c, CHART_COLOR_CHART_LINE, 16777215);
-)PGEA"
-R"PGEA(   ChartSetInteger(c, CHART_COLOR_CANDLE_BULL, 3329330);
+   ChartSetInteger(c, CHART_COLOR_CANDLE_BULL, 3329330);
    ChartSetInteger(c, CHART_COLOR_CANDLE_BEAR, 255);
    ChartSetInteger(c, CHART_COLOR_BID, 65535);
    ChartSetInteger(c, CHART_COLOR_ASK, 65535);
@@ -5868,6 +5907,7 @@ void OnTimer()
    PollCommands();
    WriteLive();
    if(GetTickCount() - lastSlow < 950) return;
+   if(g_histDirty || GetTickCount() - g_histAt > 600000){ g_histDirty = false; g_histAt = GetTickCount(); WriteHistory(); }
    lastSlow = GetTickCount();
    AddPrice((long)TimeCurrent(), SymbolInfoDouble(_Symbol, SYMBOL_BID));
    for(int q = 0; q < ArraySize(g_ext); q++) if(g_ext[q] != NULL) AddPriceX(g_ext[q], (long)TimeCurrent(), SymbolInfoDouble(g_ext[q].name, SYMBOL_BID));
@@ -5946,7 +5986,7 @@ static std::string TrReadAll(const fs::path& p){ HANDLE h=CreateFileW(p.c_str(),
 static bool TrWriteAtomic(const fs::path& p,const std::string& s){ fs::path t=p; t+=L".tmp"; { std::ofstream o(t,std::ios::binary|std::ios::trunc); if(!o) return false; o.write(s.data(),(std::streamsize)s.size()); o.flush(); if(!o) return false; } return MoveFileExW(t.c_str(),p.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0; }
 static std::string TrClock(){ SYSTEMTIME st; GetLocalTime(&st); char b[16]; std::snprintf(b,sizeof b,"%02d:%02d:%02d",(int)st.wHour,(int)st.wMinute,(int)st.wSecond); return b; }
 static void TrLog(const std::string& m){ std::string l=TrClock()+"  "+m; g_trLog.push_back(l); if(g_trLog.size()>40) g_trLog.erase(g_trLog.begin());
-    std::error_code ec; fs::path lp=appDataDir()/"Brain"/"trading_events.log"; fs::create_directories(lp.parent_path(),ec); if(fs::exists(lp,ec)&&fs::file_size(lp,ec)>1000000){ fs::path old=lp; old.replace_filename("trading_events.old.log"); fs::remove(old,ec); fs::rename(lp,old,ec); } std::ofstream o(lp,std::ios::app); if(o) o<<l<<"\n"; }
+    std::error_code ec; fs::path lp=appDataDir()/"Brain"/"trading_events.log"; fs::create_directories(lp.parent_path(),ec); if(fs::exists(lp,ec)&&fs::file_size(lp,ec)>1000000){ const fs::path keep=lp.parent_path()/"History"; fs::create_directories(keep,ec); fs::rename(lp,keep/("trading_events_"+std::to_string((long long)time(nullptr))+".log"),ec); } /* full files are kept, never deleted */ std::ofstream o(lp,std::ios::app); if(o) o<<l<<"\n"; }
 // ---- News for the Trading panel. Poneglyph reads the headlines and the economic calendar quietly in the background (every 10 minutes) and the Local AI,
 //   when it is already ready, gives a one-line mood for gold every 30 minutes. They only feed information to the bot: they can hold a trade back, never start one.
 static void TrLog(const std::string& m);
@@ -6074,6 +6114,19 @@ static void TrCloseSound(bool win){ static const std::vector<char> good=TrMakeCh
 static void TrExecSound(){ static const std::vector<char> w=[]{ std::vector<char> a=TrMakeChime(true); const int rate=22050, n=(int)(a.size()-44)/2;
         for(int i=0;i<n;i++){ const double t=(double)i/rate, env=t<0.5?std::min(1.0,std::min(t/0.008,(0.5-t)/0.02)):0.0; const int v=(int)(std::sin(6.283185307*1000.0*t)*env*0.70*32767.0); a[44+i*2]=(char)(v&255); a[45+i*2]=(char)((v>>8)&255); } return a; }();
     PlaySoundW((LPCWSTR)w.data(),nullptr,SND_MEMORY|SND_ASYNC|SND_NODEFAULT); }
+// MetaTrader 5 history (history.txt): every closed deal is kept in Brain\\mt5_history.tsv, and bot trades the journal never saw are added to it.
+// Like the function below, this does not touch today's risk counters. Deals from the last two minutes are left to the live path.
+static void TrHistImport(const fs::path& dir){
+    static fs::file_time_type seen{}; std::error_code ec; const fs::path hp=dir/"history.txt"; const auto lw=fs::last_write_time(hp,ec); if(ec||lw==seen) return;
+    const std::string txt=TrReadAll(hp); if(txt.find("END")==std::string::npos) return; seen=lw; const TrState st=TrParse(txt);
+    auto row=[](const TrClosed& c){ return std::to_string(c.t)+"\t"+std::to_string(c.ticket)+"\t"+c.reason+"\t"+TrFmt(c.profit,2)+"\t"+c.comment+"\t"+c.sym; };
+    auto load=[](const fs::path& p,std::map<long long,std::string>& m){ std::ifstream f(p); std::string ln; while(std::getline(f,ln)){ auto v=TrSplit(ln,'\t'); if(v.size()>=2) m[std::strtoll(v[1].c_str(),nullptr,10)]=ln; } };
+    auto save=[](const fs::path& p,const std::map<long long,std::string>& m){ std::vector<std::pair<long long,std::string>> r; for(auto& q:m) r.push_back({std::strtoll(q.second.c_str(),nullptr,10),q.second}); std::stable_sort(r.begin(),r.end(),[](const std::pair<long long,std::string>& a,const std::pair<long long,std::string>& b){ return a.first<b.first; });
+        fs::path tmp=p; tmp+=".tmp"; { std::ofstream o(tmp,std::ios::trunc); if(!o) return; for(auto& q:r) o<<q.second<<"\n"; if(!o) return; } std::error_code e; fs::rename(tmp,p,e); };
+    std::map<long long,std::string> all,jr; const fs::path hf=appDataDir()/"Brain"/"mt5_history.tsv"; load(hf,all); load(TrJournal(),jr); const size_t had=all.size(); int added=0;
+    for(const auto& c:st.closed){ if(!all.count(c.ticket)) all[c.ticket]=row(c); if(c.magic==kTrMagic&&!jr.count(c.ticket)&&c.t<g_ts.t-120){ jr[c.ticket]=row(c); added++; } }
+    if(all.size()!=had) save(hf,all);
+    if(added){ save(TrJournal(),jr); TrLog("MetaTrader 5 history: "+std::to_string(added)+" past bot trade(s) added to the journal."); } }
 // Bot trades that closed while Poneglyph was off: written to the journal only, so today's risk counters are not touched.
 static void TrJournalMissed(){
     std::set<long long> have; { std::ifstream f(TrJournal()); std::string ln; while(std::getline(f,ln)){ auto v=TrSplit(ln,'\t'); if(v.size()>=2) have.insert(std::strtoll(v[1].c_str(),nullptr,10)); } }
@@ -6404,11 +6457,11 @@ static void ShEvidence(int tfMin,int dir,const std::string& outcome,bool withVot
         auto q=g_ts.tf.find(tfMin); if(q==g_ts.tf.end()) return; const std::vector<TrBar>& b=q->second;
         const long long now=(long long)time(nullptr), off=ShBrokerOffset(); const ShData d=ShCheck(b,now+off,TrTfSec(tfMin)); const ShDiag g=ShDiagnose(b);
         int n=0; const double neff=withVotes?ShEffectiveVotes(b,g_tc.indMask,dir,n):0;
-        const fs::path p=ShEvidenceFile(); std::error_code ec; if(fs::exists(p,ec)&&fs::file_size(p,ec)>5000000){ fs::path old=p; old+=".old"; fs::remove(old,ec); fs::rename(p,old,ec); }
+        const fs::path p=ShEvidenceFile(); std::error_code ec; if(fs::exists(p,ec)&&fs::file_size(p,ec)>5000000){ const fs::path keep=p.parent_path()/"History"; fs::create_directories(keep,ec); fs::rename(p,keep/("shadow_evidence_"+std::to_string((long long)time(nullptr))+".tsv"),ec); }
         const bool fresh=!fs::exists(p,ec); std::ofstream o(p,std::ios::app); if(!o) return;
         if(fresh) o<<"utc\tengine\tsymbol\ttimeframe\tdirection\toutcome\tdata\tsession\tnis\tvol_ratio\tp_trend\tp_chop\tp_stress\tentropy\tagreeing\tindependent\tspread_points\n";
         std::string why=outcome; for(char& c:why) if(c=='\t'||c=='\n'||c=='\r') c=' ';
-        o<<now<<"\tbridge1.99/ind"<<kTrIndN<<"/b"<<g_trBiasNeed<<"s"<<g_trSrNeed<<"o"<<g_trOvNeed<<"\t"<<g_ts.symbol<<"\t"<<TrTfShort(tfMin)<<"\t"<<(dir>0?"BUY":"SELL")<<"\t"<<why<<"\t"<<ShStatusName(d.st)<<"\t"<<ShSessionName(ShSessionOf(now));
+        o<<now<<"\tbridge2.00/ind"<<kTrIndN<<"/b"<<g_trBiasNeed<<"s"<<g_trSrNeed<<"o"<<g_trOvNeed<<"\t"<<g_ts.symbol<<"\t"<<TrTfShort(tfMin)<<"\t"<<(dir>0?"BUY":"SELL")<<"\t"<<why<<"\t"<<ShStatusName(d.st)<<"\t"<<ShSessionName(ShSessionOf(now));
         if(g.st==SH_VALID) o<<"\t"<<TrFmt(g.nis,2)<<"\t"<<TrFmt(g.vr,2)<<"\t"<<TrFmt(g.p[0],2)<<"\t"<<TrFmt(g.p[1],2)<<"\t"<<TrFmt(g.p[2],2)<<"\t"<<TrFmt(g.entropy,2); else o<<"\t\t\t\t\t\t";
         if(withVotes) o<<"\t"<<n<<"\t"<<TrFmt(neff,1); else o<<"\t\t"; o<<"\t"<<TrFmt(g_ts.spread,0)<<"\n";
     }catch(...){ static bool said=false; if(!said){ said=true; TrLog("Intelligence (shadow): evidence could not be written."); } } }
@@ -6451,7 +6504,7 @@ static std::string TrRiskWhy(const TrSignal& sg,int tfMin,bool& soft){
           if(bias!=0&&bias!=sg.dir) why=std::string("Bias is ")+(bias>0?"BUY":"SELL")+" on "+TrTfShort(tfMin)+" ("+std::to_string(bias>0?bs.buy:bs.sell)+" of 8 agree), so this "+(sg.dir>0?"buy":"sell")+" waits";
           if(why.empty()&&g_trSrNeed>0){
               const TrLvlSnap& ls=TrLvlRead(g_ts.symbol,htf);
-              if(!loaded){ why="waiting for higher-timeframe candles from MetaTrader 5 (the bridge must be version 1.99)"; soft=false; }
+              if(!loaded){ why="waiting for higher-timeframe candles from MetaTrader 5 (the bridge must be version 2.00)"; soft=false; }
               else { const double px=sg.dir>0?g_ts.ask:g_ts.bid, tol=std::max(0.5*TrAtr(bars),0.5*ls.atr15);
                   why=TrSrWhy(sg.bounce?TrLevelsAhead(ls.lv,px,sg.dir,tol):ls.lv,bs.maj,px,sg.dir,std::max(sg.slDist,tol),tol,g_trSrNeed); } }
           if(why.empty()&&g_trBiasNeed>0&&!sg.maj&&TrTfSec(tfMin)<=900&&against>with) why="the higher timeframes are against it ("+std::to_string(with)+" agree, "+std::to_string(against)+" against)";
@@ -6671,7 +6724,7 @@ static void TrTick(){
     if(!dir.empty()&&fs::exists(sp,ec)){ auto lw=fs::last_write_time(sp,ec); if(!ec){ auto age=fs::file_time_type::clock::now()-lw; fresh=age<std::chrono::seconds(12); g_trAgeMs=(long long)std::chrono::duration_cast<std::chrono::milliseconds>(age).count(); } }
     g_trConn=false; if(fresh){ TrState s=TrParse(TrReadAll(sp)); if(s.ok){ g_ts=s; g_trConn=true; TrLiveApply(); TrHtfRead(dir); } }
     if(!g_trConn){ if(g_tc.mode==1) g_trWhy="MetaTrader 5 is not answering (the bridge is not running)"; TrFixPoll(); TrFixTick(false); TrRefresh(); return; }
-    TrGuardTick(); TrSetupPoll(); TrFixPoll(); TrFixTick(true); TrSyncCfg(); TrSyncWl(); TrTrainTick(); TrBridgeUpdateTick(); TrWatchdog(); TrAudit(); TrAutoBrain(); TrCalibTick(); TrIdleTick(); if(g_trLastSym!=g_ts.symbol){ g_trLastSym=g_ts.symbol; TrSave(); }
+    TrGuardTick(); TrSetupPoll(); TrFixPoll(); TrFixTick(true); TrSyncCfg(); TrSyncWl(); TrTrainTick(); TrBridgeUpdateTick(); TrWatchdog(); TrAudit(); TrHistImport(TrBridgeDir()); TrAutoBrain(); TrCalibTick(); TrIdleTick(); if(g_trLastSym!=g_ts.symbol){ g_trLastSym=g_ts.symbol; TrSave(); }
     TrNewsKick(false); TrAiMaybeAsk(); for(auto& nsym:TrTargets()) TrWithSym(nsym,[&]{ TrNewsWatch(); });
     if(g_trRemember&&g_ts.login>0){ std::string a=std::to_string(g_ts.login)+(g_ts.server.empty()?std::string():"@"+g_ts.server)+" ("+g_ts.mode+")"; if(std::find(g_trAccts.begin(),g_trAccts.end(),a)==g_trAccts.end()){ g_trAccts.push_back(a); if(g_trAccts.size()>30) g_trAccts.erase(g_trAccts.begin()); TrSave(); } }
     if(g_trPending.dir!=0&&GetTickCount64()-g_trPending.at>180000ull){ g_trPending.dir=0; TrLog("The waiting setup was too old and was dropped."); }
@@ -6842,7 +6895,7 @@ static std::string TrJournalText(){
     t+=std::string("\nBEST INDICATORS PER SYMBOL (your real trades)\n"); { bool anyS=false; for(auto& sy:g_trBySym){ std::map<char,TrRep> m; for(auto& q:sy.second){ TrRep r; r.n=q.second.n; r.w=q.second.w; m[q.first]=r; } const TrStat& sa=g_trSymAll[sy.first]; anyS=true; t+="  "+sy.first+": "+std::to_string(sa.n)+" trades, "+std::to_string(sa.w)+" won ("+TrPct(sa.w,sa.n)+"), net "+TrFmt(sa.pnl,2)+"\n      best: "+TrRanked(m,3,true)+"\n      weakest: "+TrRanked(m,2,false)+"\n"; } if(!anyS) t+="  (none yet. New trades are saved with their symbol, indicators and timeframe, so this fills itself.)\n"; }
     t+=std::string("\nTRAINING  (Auto-training: ")+(g_trAutoTrain?"ON":"OFF")+")\nThe bot compares every indicator with what the price really did afterwards, on recent candles and on your real trades, and rests weak indicators for that symbol only (Poneglyph Edge). It runs by itself every 10 minutes while connected, on demo and real accounts alike.\n"+(g_trTrainTxt.empty()?std::string("  Not trained yet.\n"):g_trTrainTxt);
     t+="\nADVICE (nothing is changed by itself)\n"+TrAdvice(by,all)+"\nLAST TRADES (time, why it closed, profit, setup)\n"; for(size_t i=last.size();i-->0;) t+="  "+last[i]+"\n"; if(last.empty()) t+="  (none)\n";
-    t+="\nThe journal file is in your Poneglyph Brain folder (trading_journal.tsv). It is never uploaded."; t+=TrStrategyText(by); t+=ShReport(); return TrLossReviewText().substr(2)+"\n"+t; }      // loss review first: long screens cut off the end
+    t+="\nThe journal file is in your Poneglyph Brain folder (trading_journal.tsv). It is uploaded only to a private repository."; t+=TrStrategyText(by); t+=ShReport(); return TrLossReviewText().substr(2)+"\n"+t; }      // loss review first: long screens cut off the end
 // Journal "Brainstorming": the four voices side by side. Text only: nothing here opens, closes or changes a trade.
 static std::string TrBrainstormText(){
     std::map<char,TrStat> by; TrStat all; std::vector<std::string> last; TrStats(by,all,last); const int rate=all.n?(int)(100.0*all.w/all.n+0.5):0;
@@ -7332,7 +7385,7 @@ static void TrWatchdog(){
         double spr=0,pt=0; if(p.symbol==g_ts.symbol){ spr=g_ts.spread; pt=g_ts.sp.point; } else { auto x=g_ts.x.find(p.symbol); if(x!=g_ts.x.end()){ spr=x->second.spread; pt=x->second.sp.point; } } if(pt<=0) continue;
         double be=buy?p.open+spr*pt:p.open-spr*pt; TrSendLine(std::to_string(TrNewId())+"|MODSL|"+std::to_string(p.ticket)+"|"+TrFmt(be,8)+"\n");
         TrLog("Poneglyph stepped in: trade "+std::to_string(p.ticket)+" ("+p.symbol+") is in profit but its stop was still on the losing side, so Poneglyph asked the bridge to move it to break-even."); } }
-static void TrBridgeUpdateTick(){ static bool upd=false; if(!upd&&g_trConn&&g_ts.eaVer!="1.99"&&(g_tc.mode!=1||!TrAnyBotTrade())&&!g_trFixBusy&&!g_trFixFinished.load()){ upd=true; TrLog(std::string("The bridge inside MetaTrader 5 is an older version (")+(g_ts.eaVer.empty()?std::string("before 1.50"):g_ts.eaVer)+"). Poneglyph updates it now so every selected symbol can be scanned."); g_trStartAfterFix=false; TrFixStart(false); } }
+static void TrBridgeUpdateTick(){ static bool upd=false; if(!upd&&g_trConn&&g_ts.eaVer!="2.00"&&(g_tc.mode!=1||!TrAnyBotTrade())&&!g_trFixBusy&&!g_trFixFinished.load()){ upd=true; TrLog(std::string("The bridge inside MetaTrader 5 is an older version (")+(g_ts.eaVer.empty()?std::string("before 1.50"):g_ts.eaVer)+"). Poneglyph updates it now so every selected symbol can be scanned."); g_trStartAfterFix=false; TrFixStart(false); } }
 static void TrInstallBridge(){ g_trStartAfterFix=false; TrFixStart(true); }
 static void TrSetupPoll(){ if(!g_trSetupDone.exchange(false)) return; std::string m; { std::lock_guard<std::mutex> lk(g_trSetupMu); m=g_trSetupMsg; } TrLog("Bridge set-up finished."); Msg("Bridge set-up",m); }
 static void TrStartStop();
@@ -7342,7 +7395,7 @@ static void TrDiagScan(){
     int bad=0; std::string t="DIAGNOSTIC SCAN\n\nCONNECTION\n"; auto line=[&](bool ok,const std::string& m){ t+=std::string(ok?"  OK       ":"  PROBLEM  ")+m+"\n"; if(!ok) bad++; };
     line(g_trConn,g_trConn?"MetaTrader 5 is answering (full data "+std::to_string(g_trAgeMs)+" ms old)":std::string("MetaTrader 5 is not answering"));
     if(g_trConn){
-        line(g_ts.eaVer=="1.99","bridge version "+(g_ts.eaVer.empty()?std::string("unknown"):g_ts.eaVer)+" (needed: 1.99)");
+        line(g_ts.eaVer=="2.00","bridge version "+(g_ts.eaVer.empty()?std::string("unknown"):g_ts.eaVer)+" (needed: 2.00)");
         line(g_trLiveOk&&g_trLiveAge<=1000,g_trLiveOk?"live feed "+std::to_string(g_trLiveAge)+" ms old":std::string("no live feed (old bridge, or MetaTrader 5 is frozen)"));
         line(g_ts.algoOk,"Algo Trading switched on in MetaTrader 5"); line(!g_ts.real,g_ts.real?"REAL MONEY account. Test on a demo account first":"demo account");
         t+="\nOPEN BOT TRADES\n"; int n=0; for(const auto& p:g_ts.pos){ if(p.magic!=kTrMagic) continue; n++; auto it=g_ts.trl.find(p.ticket); const bool have=it!=g_ts.trl.end(); const double mine=TrCurPips(p);

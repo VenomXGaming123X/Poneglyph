@@ -4,7 +4,7 @@
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "1.99"
+#property version   "2.00"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -388,7 +388,7 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
-   s += "EAVER=1.99\n";
+   s += "EAVER=2.00\n";
    string syms = "";
    int ns = SymbolsTotal(true);
    for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
@@ -570,13 +570,13 @@ long OpeningMagic(const ulong positionId, string &comment)
    return 0;
 }
 
-void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request, const MqlTradeResult &result)
+bool g_histDirty = true;      // history.txt is rewritten after every closing deal and every ten minutes
+uint g_histAt = 0;
+
+// One closing deal as a CLS line. The deal must already be selected.
+string DealLine(const ulong d)
 {
-   if(trans.type != TRADE_TRANSACTION_DEAL_ADD) return;
-   ulong d = trans.deal;
-   if(!HistoryDealSelect(d)) return;
-   ENUM_DEAL_ENTRY en = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(d, DEAL_ENTRY);
-   if(en != DEAL_ENTRY_OUT && en != DEAL_ENTRY_OUT_BY) return;
+   string dealSym = HistoryDealGetString(d, DEAL_SYMBOL);
    ENUM_DEAL_REASON rs = (ENUM_DEAL_REASON)HistoryDealGetInteger(d, DEAL_REASON);
    string why = "OTHER";
    if(rs == DEAL_REASON_CLIENT || rs == DEAL_REASON_MOBILE || rs == DEAL_REASON_WEB) why = "MANUAL";
@@ -589,7 +589,43 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
    long when = (long)HistoryDealGetInteger(d, DEAL_TIME);
    string cm;
    long magic = OpeningMagic(pid, cm);
-   string line = "CLS|" + (string)d + "|" + why + "|" + D(profit, 2) + "|" + (string)when + "|" + (string)magic + "|" + cm + "|" + HistoryDealGetString(d, DEAL_SYMBOL);
+   string line = "CLS|" + (string)d + "|" + why + "|" + D(profit, 2) + "|" + (string)when + "|" + (string)magic + "|" + cm + "|" + dealSym;
+   return line;
+}
+
+// Every closed deal the terminal knows about (newest 3000), so Poneglyph can rebuild its records from MetaTrader 5.
+void WriteHistory()
+{
+   if(!HistorySelect(0, TimeCurrent() + 86400)) return;
+   ulong ids[];
+   int n = 0;
+   for(int i = HistoryDealsTotal() - 1; i >= 0 && n < 3000; i--)
+   {
+      ulong d = HistoryDealGetTicket(i);
+      if(d == 0) continue;
+      ENUM_DEAL_ENTRY en = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(d, DEAL_ENTRY);
+      if(en != DEAL_ENTRY_OUT && en != DEAL_ENTRY_OUT_BY) continue;
+      ArrayResize(ids, n + 1, 3000);
+      ids[n++] = d;
+   }
+   int h = FileOpen(Fx("history.tmp"), FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(h == INVALID_HANDLE) return;
+   for(int i = n - 1; i >= 0; i--)
+      if(HistoryDealSelect(ids[i])) FileWriteString(h, DealLine(ids[i]) + "\n");
+   FileWriteString(h, "END\n");
+   FileClose(h);
+   FileMove(Fx("history.tmp"), FILE_COMMON, Fx("history.txt"), FILE_REWRITE | FILE_COMMON);
+}
+
+void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request, const MqlTradeResult &result)
+{
+   if(trans.type != TRADE_TRANSACTION_DEAL_ADD) return;
+   ulong d = trans.deal;
+   if(!HistoryDealSelect(d)) return;
+   ENUM_DEAL_ENTRY en = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(d, DEAL_ENTRY);
+   if(en != DEAL_ENTRY_OUT && en != DEAL_ENTRY_OUT_BY) return;
+   string line = DealLine(d);
+   g_histDirty = true;
    int n = ArraySize(g_closed);
    if(n >= 30)
    {
@@ -871,7 +907,7 @@ int OnInit()
    g_token = (double)MathRand() * 32768.0 + (double)MathRand() + 1.0;
    GlobalVariableSet("PGB_OWNER", g_token);
    EventSetMillisecondTimer(200);
-   Print("PoneglyphBridge 1.99 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+   Print("PoneglyphBridge 2.00 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 
@@ -1034,6 +1070,7 @@ void OnTimer()
    PollCommands();
    WriteLive();
    if(GetTickCount() - lastSlow < 950) return;
+   if(g_histDirty || GetTickCount() - g_histAt > 600000){ g_histDirty = false; g_histAt = GetTickCount(); WriteHistory(); }
    lastSlow = GetTickCount();
    AddPrice((long)TimeCurrent(), SymbolInfoDouble(_Symbol, SYMBOL_BID));
    for(int q = 0; q < ArraySize(g_ext); q++) if(g_ext[q] != NULL) AddPriceX(g_ext[q], (long)TimeCurrent(), SymbolInfoDouble(g_ext[q].name, SYMBOL_BID));

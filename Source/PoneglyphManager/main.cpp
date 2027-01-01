@@ -6292,7 +6292,10 @@ static std::string TrSrWhy(const std::vector<TrLevel>& lv,const int (&maj)[8],do
 // A bounce trades off the level at the price, so only levels clearly ahead of it can still hold it back.
 static std::vector<TrLevel> TrLevelsAhead(const std::vector<TrLevel>& lv,double price,int dir,double tol){ std::vector<TrLevel> o; for(const auto& v:lv) if((v.price-price)*dir>tol) o.push_back(v); return o; }
 // Bias condition: +1 buy, -1 sell, 0 no bias set. need votes on one side and more than the other side.
-static int TrBiasDir(int buy,int sell,int need){ if(need<=0) return 0; if(buy>=need&&buy>sell) return 1; if(sell>=need&&sell>buy) return -1; return 0; }
+/* Neutral indicators are not counted: a side needs need/8 of the votes actually cast, from at least kTrBiasQuorum voters. */
+static const int kTrBiasQuorum=4;
+static int TrBiasDir(int buy,int sell,int need){ const int cast=buy+sell; if(need<=0||cast<kTrBiasQuorum) return 0; if(buy>sell&&buy*8>=need*cast) return 1; if(sell>buy&&sell*8>=need*cast) return -1; return 0; }
+static std::string TrBiasNeedText(int need){ return std::to_string((need*1000/8+5)/10)+"% of the votes cast, at least "+std::to_string(kTrBiasQuorum)+" voters"; }
 // Gold also needs the indicators to agree. Returns "" when allowed.
 static std::string TrGoldVotes(const std::vector<TrBar>& b,const TrMask& mask,int dir,int pct){
     const double atr=TrAtr(b); if(atr<=0||b.size()<80) return "gold strict mode: not enough candles yet"; int yes=0,no=0; TrBreakGate bg;
@@ -6338,7 +6341,7 @@ static std::map<std::string,TrBiasSnap> g_trBiasSnap; static std::map<std::strin
 static bool TrSnapFresh(ULONGLONG at,unsigned epoch){ return at!=0&&epoch==g_trGateEpoch&&GetTickCount64()-at<kTrGateMs; }
 static void TrBiasFill(TrBiasSnap& s,const std::vector<TrBar>& b){ int x[8]; TrBias8(b,x); TrMajorVotes(b,s.maj); for(int v:x){ if(v>0) s.buy++; else if(v<0) s.sell++; } }
 static void TrBiasNote(const std::string& key,const TrBiasSnap& s){
-    static std::map<std::string,int> last; const int dir=TrBiasDir(s.buy,s.sell,g_trBiasNeed); auto it=last.find(key); if(g_trBiasNeed>0&&(it==last.end()||it->second!=dir)){ last[key]=dir; TrLog("Bias "+key+": "+(dir>0?"BUY":dir<0?"SELL":"not set")+" ("+std::to_string(s.buy)+" buy, "+std::to_string(s.sell)+" sell of 8, needs "+std::to_string(g_trBiasNeed)+")"); } }
+    static std::map<std::string,int> last; const int dir=TrBiasDir(s.buy,s.sell,g_trBiasNeed); auto it=last.find(key); if(g_trBiasNeed>0&&(it==last.end()||it->second!=dir)){ last[key]=dir; TrLog("Chart bias "+key+" (information only): "+(dir>0?"BUY":dir<0?"SELL":"not set")+" ("+std::to_string(s.buy)+" buy, "+std::to_string(s.sell)+" sell, "+std::to_string(8-s.buy-s.sell)+" neutral not counted; needs "+TrBiasNeedText(g_trBiasNeed)+")"); } }
 static const TrBiasSnap& TrBiasRead(const std::string& key,const std::vector<TrBar>& b){
     TrBiasSnap& s=g_trBiasSnap[key]; if(TrSnapFresh(s.at,s.epoch)) return s; s=TrBiasSnap(); if(b.size()<80) return s;
     TrBiasFill(s,b); s.at=GetTickCount64(); s.epoch=g_trGateEpoch; TrBiasNote(key,s); return s; }
@@ -6356,12 +6359,13 @@ static const double kStZoneTol=1.0;     // an S&R indicator "says" a level on a 
 static const double kStHalf=0.25;       // zone half width, in 15m ATRs
 static const double kStAt=1.0;          // price is "at" a zone this many 15m ATRs in front of it
 static const double kStBreak=0.25;      // broken: a 15m close this many ATRs beyond the far edge
-static const double kStRange=0.30;      // efficiency ratio below this = ranging
+static const double kStRange=0.30;      // efficiency ratio below this = ranging (shown only, it no longer blocks)
+static const int kStZoneTfs=2;          // an S&R indicator counts for a level when this many of the 6 timeframes show it
 static const int kStSrTf[6]={15,30,60,240,1440,9999};
 static const int kStBiasTf[8]={1,3,5,10,15,30,60,240};
 struct StZone{ double price=0; int votes=0, role=0, breakDir=0; };
 struct StState{ long long zoneDay=-1; int zoneNeed=-1; long long lastBar=0, brokeAt=0; std::vector<StZone> zones; double atr15=0, lo20=0, hi20=0, er=1; int srTfs=0;
-    int biasBuy=0, biasSell=0, biasTfs=0; ULONGLONG at=0; };
+    int biasBuy=0, biasSell=0, biasTfs=0; ULONGLONG at=0; int zoneTfs=0, best=0; };
 static std::map<std::string,StState> g_trStage; static std::string g_trStageNote;
 static long long StDay(long long utc){ return (utc+3600)/86400; }     // a new day zone set from 23:00 UTC (07:00 Manila)
 static std::vector<TrBar> StTenMin(const std::vector<TrBar>& b5){      // 10m candles from pairs of closed 5m candles
@@ -6369,11 +6373,11 @@ static std::vector<TrBar> StTenMin(const std::vector<TrBar>& b5){      // 10m ca
         if(o.empty()||o.back().t!=t){ TrBar y=x; y.t=t; o.push_back(y); } else { TrBar& y=o.back(); y.h=std::max(y.h,x.h); y.l=std::min(y.l,x.l); y.c=x.c; y.v+=x.v; } }
     if(!o.empty()&&!b5.empty()&&b5.back().t%600==0) o.pop_back();       // the newest pair is not complete yet
     return o; }
-// A level counts for an indicator when 4 of the 6 timeframes show one of its levels near it. lv[i][k] = indicator i on timeframe k.
+// A level counts for an indicator when kStZoneTfs of the 6 timeframes show one of its levels near it; timeframes without a level are neutral. lv[i][k] = indicator i on timeframe k.
 static std::vector<StZone> StZones(const std::vector<double> (&lv)[8][6],double tol,double price,int need){
     std::vector<double> all; for(int i=0;i<8;i++) for(int k=0;k<6;k++) all.insert(all.end(),lv[i][k].begin(),lv[i][k].end());
     std::sort(all.begin(),all.end()); std::vector<StZone> out;
-    for(double L:all){ int votes=0; for(int i=0;i<8;i++){ int tfs=0; for(int k=0;k<6;k++) for(double x:lv[i][k]) if(std::fabs(x-L)<=tol){ tfs++; break; } if(tfs>=4) votes++; }
+    for(double L:all){ int votes=0; for(int i=0;i<8;i++){ int tfs=0; for(int k=0;k<6;k++) for(double x:lv[i][k]) if(std::fabs(x-L)<=tol){ tfs++; break; } if(tfs>=kStZoneTfs) votes++; }
         if(votes<std::max(1,std::min(8,need))) continue;
         StZone z; z.price=L; z.votes=votes; z.role=L<=price?1:-1;
         if(!out.empty()&&L-out.back().price<=tol){ if(votes>out.back().votes) out.back()=z; continue; }
@@ -6396,22 +6400,20 @@ static StZoneAt StWhere(const StState& s,double price){
     if(sv>rv){ r.zone=1; r.z=sz; } else if(rv>sv){ r.zone=-1; r.z=rz; }
     return r; }
 static bool StRanging(const StState& s,long long lastBar){ return s.er<kStRange&&!(s.brokeAt&&lastBar-s.brokeAt<20*900); }
-// "" = allowed. overrideOk is only asked for a trade that continues a break straight at the broken level.
+// "" = allowed. Order: Stage 1 (S&R zone), Stage 2 (override, only through a freshly broken level), Stage 3 (Bias). All must pass.
 static std::string StGate(const StState& s,int dir,double price,long long lastBar,int srNeed,int biasNeed,const std::function<bool()>& overrideOk,std::string& note){
-    const int bd=biasNeed<=0?0:((s.biasBuy>=biasNeed&&s.biasBuy>s.biasSell)?1:((s.biasSell>=biasNeed&&s.biasSell>s.biasBuy)?-1:0));
-    const StZoneAt w=srNeed>0?StWhere(s,price):StZoneAt{}; const bool ranging=StRanging(s,lastBar);
-    char m[260]; std::snprintf(m,sizeof m,"zone %s%s%.6g (%d votes) | Bias %d buy %d sell of 8, needs %d | %s (ER %.2f)",
-        w.zone>0?"SUPPORT ":w.zone<0?"RESISTANCE ":"BETWEEN",w.z?"":" ",w.z?w.z->price:0.0,w.z?w.z->votes:0,s.biasBuy,s.biasSell,biasNeed,ranging?"ranging":"trending",s.er); note=m;
-    const bool between=srNeed>0&&w.zone==0;
-    if(biasNeed>0){ if(between&&ranging){ if(bd==-dir) return "Stage 3: Bias is against this "+std::string(dir>0?"buy":"sell"); }
-        else if(bd!=dir) return "Stage 3: Bias does not allow a "+std::string(dir>0?"buy":"sell")+" ("+std::to_string(s.biasBuy)+" buy, "+std::to_string(s.biasSell)+" sell of 8, needs "+std::to_string(biasNeed)+")"; }
-    if(srNeed<=0) return std::string();
+    const int bd=TrBiasDir(s.biasBuy,s.biasSell,biasNeed);
+    const StZoneAt w=srNeed>0?StWhere(s,price):StZoneAt{};
+    const StZone* sup=nullptr; const StZone* res=nullptr; for(const StZone& z:s.zones){ if(z.role>0&&z.price<=price&&(!sup||z.price>sup->price)) sup=&z; if(z.role<0&&z.price>=price&&(!res||z.price<res->price)) res=&z; }
+    std::string where;
+    if(w.z) where=std::string(w.zone>0?"at SUPPORT ":"at RESISTANCE ")+TrFmt(w.z->price,w.z->price<50?5:2)+" ("+std::to_string(w.z->votes)+" of 8)";
+    else { where="between zones"; if(sup) where+=", support "+TrFmt(sup->price,sup->price<50?5:2)+" ("+std::to_string(sup->votes)+" of 8)"; if(res) where+=", resistance "+TrFmt(res->price,res->price<50?5:2)+" ("+std::to_string(res->votes)+" of 8)";
+        if(s.zones.empty()) where+=", no zone yet: strongest level has "+std::to_string(s.best)+" of 8, needs "+std::to_string(srNeed); }
+    char m[200]; std::snprintf(m,sizeof m," | S&R timeframes %d of 6 | Bias %d buy %d sell (neutral not counted), needs %d/8 of votes cast | %s (ER %.2f)",s.srTfs,s.biasBuy,s.biasSell,biasNeed,StRanging(s,lastBar)?"ranging":"trending",s.er); note=(srNeed>0?where:std::string("S&R off"))+m;
     if(w.zone!=0){
-        if(w.z->breakDir==dir){ if(!overrideOk()) return "Stage 2: trading through a freshly broken level needs the Consensus override, and it did not pass"; return std::string(); }
-        if(w.zone!=dir) return std::string("Stage 1: no ")+(dir>0?"buying into RESISTANCE":"selling into SUPPORT")+" at "+TrFmt(w.z->price,w.z->price<50?5:2);
-        return std::string(); }
-    if(ranging){ double lo=0, hi=0; for(const StZone& z:s.zones){ if(z.role>0&&z.price<price&&(lo==0||z.price>lo)) lo=z.price; if(z.role<0&&z.price>price&&(hi==0||z.price<hi)) hi=z.price; }
-        if(lo==0) lo=s.lo20; if(hi==0) hi=s.hi20; if(hi>lo){ const double at=(price-lo)/(hi-lo); if(dir>0?at>1.0/3.0:at<2.0/3.0) return std::string("Stage 1: ranging market, ")+(dir>0?"buys only in the lower third":"sells only in the upper third")+" of the range"; } }
+        if(w.z->breakDir==dir){ if(!overrideOk()) return "Stage 2: trading through a freshly broken level needs the Consensus override, and it did not pass"; }
+        else if(w.zone!=dir) return std::string("Stage 1: no ")+(dir>0?"buying into RESISTANCE":"selling into SUPPORT")+" at "+TrFmt(w.z->price,w.z->price<50?5:2); }
+    if(biasNeed>0&&bd!=dir) return "Stage 3: Bias does not allow a "+std::string(dir>0?"buy":"sell")+" ("+std::to_string(s.biasBuy)+" buy, "+std::to_string(s.biasSell)+" sell, needs "+TrBiasNeedText(biasNeed)+")";
     return std::string(); }
 // Override voters: switched-on indicators with 75% or better overall AND on this symbol, each over 30 closed results.
 static bool StOverride(const std::vector<TrBar>& b,int dir){
@@ -6422,10 +6424,10 @@ static bool StOverride(const std::vector<TrBar>& b,int dir){
         const int v=kTrInd[i].fn(b,atr); if(v==0) continue; voting++; if(v==dir) agree++; }
     return voting>=5&&agree*100>=g_trOvNeed*voting; }
 static std::string StText(const StState& s){
-    char m[200]; std::snprintf(m,sizeof m,"    Bias: %d buy, %d sell of 8 indicators (%d of 8 timeframes loaded), needs %d\n",s.biasBuy,s.biasSell,s.biasTfs,g_trBiasNeed);
+    char m[200]; std::snprintf(m,sizeof m,"    Bias: %d buy, %d sell, %d neutral not counted (%d of 8 timeframes loaded), needs %d/8 of votes cast\n",s.biasBuy,s.biasSell,8-s.biasBuy-s.biasSell,s.biasTfs,g_trBiasNeed);
     std::string t=m; std::snprintf(m,sizeof m,"    Market: %s (ER %.2f)   S&R timeframes loaded: %d of 6   zones: %d\n",s.er<kStRange?"ranging":"trending",s.er,s.srTfs,(int)s.zones.size()); t+=m;
     for(const StZone& z:s.zones){ std::snprintf(m,sizeof m,"      %s %.6g  (%d of 8 S&R indicators)%s\n",z.role>0?"support   ":"resistance",z.price,z.votes,z.breakDir?"  broken today":""); t+=m; }
-    if(s.zones.empty()) t+="      no level reaches the S&R gatekeeper number yet; entries are then judged as between zones\n";
+    if(s.zones.empty()) t+="      no level reaches the S&R gatekeeper number yet (strongest has "+std::to_string(s.best)+" of 8); Bias alone decides\n";
     return t; }
 
 static bool TrWithSym(const std::string& sym,const std::function<void()>& fn);
@@ -6473,9 +6475,9 @@ static void StCompute(TrSrJob& j){
     s.atr15=TrAtr(*b15); s.er=StEr(*b15); s.lo20=s.hi20=b15->back().c; for(size_t i=b15->size()-20;i<b15->size();i++){ s.lo20=std::min(s.lo20,(*b15)[i].l); s.hi20=std::max(s.hi20,(*b15)[i].h); }
     s.srTfs=0; for(int tf:kStSrTf) if(get(tf)) s.srTfs++;
     // Stage 1: the day's zones, worked out once and held
-    if(s.zoneDay!=StDay(j.utc)||s.zoneNeed!=j.need){
+    if(s.zoneDay!=StDay(j.utc)||s.zoneNeed!=j.need||s.srTfs>s.zoneTfs){
         std::vector<double> lv[8][6]; for(int k=0;k<6;k++){ const std::vector<TrBar>* b=get(kStSrTf[k]); if(!b) continue; const double atr=TrAtr(*b); if(atr<=0) continue; for(int i=0;i<8;i++) kTrMajor[i](*b,atr,&lv[i][k]); }
-        s.zones=StZones(lv,kStZoneTol*TrAtr(*b60),j.price,j.need); s.zoneDay=StDay(j.utc); s.zoneNeed=j.need; s.lastBar=b15->back().t; s.brokeAt=0; }
+        s.zones=StZones(lv,kStZoneTol*TrAtr(*b60),j.price,j.need); s.best=0; for(const StZone& z:StZones(lv,kStZoneTol*TrAtr(*b60),j.price,1)) s.best=std::max(s.best,z.votes); s.zoneTfs=s.srTfs; s.zoneDay=StDay(j.utc); s.zoneNeed=j.need; s.lastBar=b15->back().t; s.brokeAt=0; }
     else { int seen[2][8]={{0},{0}}; for(int tf:{15,30,60}){ const std::vector<TrBar>* b=get(tf); if(!b) continue; int v[8]; TrMajorVotes(*b,v); for(int i=0;i<8;i++){ if(v[i]>0) seen[0][i]=1; else if(v[i]<0) seen[1][i]=1; } }
         int votes[2]={0,0}; for(int d=0;d<2;d++) for(int i=0;i<8;i++) votes[d]+=seen[d][i]; StBreaks(s,*b15,votes,j.need); } }
 static void TrSrTick(){
@@ -7102,7 +7104,7 @@ static std::string HudVoteText(int tfm){ static ULONGLONG at=0; static std::stri
 // Strategy log: what each rule group says right now on the chart symbol, and how each indicator has done on closed trades. Text only.
 static std::string TrStrategyText(const std::map<char,TrStat>& by){
     std::string t="\n\nSTRATEGY LOG\n  Default / majority rule: "+(g_trMajPct?std::to_string(g_trMajPct)+"% of indicators":std::string("off (default: "+std::to_string(g_tc.minScore)+" indicators must agree)"))
-      +"\n  Bias condition: "+(g_trBiasNeed?std::to_string(g_trBiasNeed)+" of 8":std::string("off"))+"   S&R gatekeeper: "+(g_trSrNeed?std::to_string(g_trSrNeed):std::string("off"))+"   Consensus override: "+(g_trOvNeed?std::to_string(g_trOvNeed)+"%":std::string("off"))+"\n";
+      +"\n  Bias condition: "+(g_trBiasNeed?TrBiasNeedText(g_trBiasNeed):std::string("off"))+"   S&R gatekeeper: "+(g_trSrNeed?std::to_string(g_trSrNeed):std::string("off"))+"   Consensus override: "+(g_trOvNeed?std::to_string(g_trOvNeed)+"%":std::string("off"))+"\n";
     int on=0; for(int i=0;i<kTrIndN;i++) if(g_tc.indMask[i]) on++;
     t+="  Indicators switched on: "+std::to_string(on)+" of "+std::to_string(kTrIndN)+"\n\n  LIVE ON "+g_ts.symbol+"\n";
     int rows=0; for(int k=0;k<kTrTfN;k++){ if(!((g_tc.tfMask>>k)&1)) continue; auto q=g_ts.tf.find(kTrTfs[k].min); if(q==g_ts.tf.end()||q->second.size()<80) continue; rows++;
@@ -7746,7 +7748,7 @@ static void HudPaint(HDC dc,RECT rc){
           { std::string pxs=!g_trConn?std::string("-"):TrFmt(g_ts.bid,g_ts.bid>=1000?2:g_ts.bid>=10?3:5); RECT pc={st.right-S(82),st.top+S(14),st.right-S(10),st.top+S(36)}; HudBox(dc,pc,Mix(kHBg,kHRed,0.12),Mix(kHBrd,kHRed,0.55),S(8)); HudTxt(dc,pxs,pc,kHRed,g_hudFS,DT_CENTER|DT_VCENTER|DT_SINGLELINE); }
           if(g_trBiasNeed>0&&g_trConn){ auto sb=g_trStage.find(g_ts.symbol);      // Bias count out of the number needed
               if(sb!=g_trStage.end()){ const int up=sb->second.biasBuy, dn=sb->second.biasSell; const int dir=TrBiasDir(up,dn,g_trBiasNeed); RECT bc={st.right-S(82),st.top+S(40),st.right-S(10),st.top+S(58)};
-                  HudTxt(dc,"Bias "+std::to_string(dir>0?up:dir<0?dn:std::max(up,dn))+"/"+std::to_string(g_trBiasNeed),bc,dir>0?kHGrn:dir<0?kHRed:kHMut,g_hudFS,DT_CENTER|DT_VCENTER|DT_SINGLELINE); } }
+                  HudTxt(dc,"Bias "+std::to_string(dir>0?up:dir<0?dn:std::max(up,dn))+"/"+std::to_string(up+dn),bc,dir>0?kHGrn:dir<0?kHRed:kHMut,g_hudFS,DT_CENTER|DT_VCENTER|DT_SINGLELINE); } }
           RECT sp={st.left+S(10),st.top+S(66),st.right-S(10),st.top+S(142)};
           if(rd.ok){ double lo=1e300,hi=-1e300; for(double x:rd.cl){ lo=std::min(lo,x); hi=std::max(hi,x); } if(hi-lo<1e-12) hi=lo+1e-6; const int nn=(int)rd.cl.size(); for(int px=sp.left;px<sp.right;px+=2){ double f=(double)(px-sp.left)/(double)std::max(1,(int)(sp.right-sp.left-1))*(double)(nn-1); int i0=(int)f; if(i0>=nn-1) i0=nn-2; double fr=f-(double)i0; double vv=rd.cl[i0]*(1.0-fr)+rd.cl[i0+1]*fr; int py=sp.bottom-(int)((double)(sp.bottom-sp.top)*(vv-lo)/(hi-lo)); double dep=(double)(py-sp.top)/(double)std::max(1,(int)(sp.bottom-sp.top)); HudLine(dc,px,py,px,sp.bottom,Mix(kHSur,glowC,0.10+0.10*(1.0-dep)),2); }
               HudSpark(dc,sp,rd.cl,glowC,S(2),true); }

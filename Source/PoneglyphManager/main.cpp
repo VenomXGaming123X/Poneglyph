@@ -6559,7 +6559,7 @@ static void TrSyncWl(){ static std::string last; static ULONGLONG at=0; std::str
 static void TrSyncCfg(){ static std::string last; static ULONGLONG at=0; double ml=g_tc.maxLot>=1e5?0.0:g_tc.maxLot; double mo=g_tc.maxOpen>=1000000000?0.0:(double)g_tc.maxOpen; double dl=g_tc.dailyLossPct>=1e8?0.0:g_tc.dailyLossPct; int ar=(g_ts.real&&g_trRealOk)?1:0;
     std::string sig=TrFmt(ml,4)+"|"+TrFmt(mo,0)+"|"+TrFmt(dl,3)+"|"+std::to_string(ar)+"|"+std::to_string(g_trHold?1:0)+"|"+std::to_string(g_trTrail?1:0)+"|"+std::to_string(g_trRun?1:0); ULONGLONG now=GetTickCount64(); if(sig==last&&now-at<120000ull) return; last=sig; at=now; TrSendLine(std::to_string(TrNewId())+"|CFG|"+sig+"\n"); }
 static std::set<std::string> g_trXWarned;
-static void TrFixPoll(); static void TrWatchdog(); static void TrAudit(); static void TrBridgeUpdateTick(); static void TrFixTick(bool connected); static void TrFixStart(bool manual); static void TrStartStop();
+static void TrAutoBrain(); static void TrFixPoll(); static void TrWatchdog(); static void TrAudit(); static void TrBridgeUpdateTick(); static void TrFixTick(bool connected); static void TrFixStart(bool manual); static void TrStartStop();
 // Decides for the symbol that is currently swapped into g_ts.
 // ---- Expected-value gate: a trade is only allowed when signals like it have earned more than the spread costs.
 static std::map<std::string,TrCal> g_trCal; static std::string g_trMathLast; static std::set<std::string> g_trCalDone;
@@ -6653,7 +6653,7 @@ static void TrTick(){
     if(!dir.empty()&&fs::exists(sp,ec)){ auto lw=fs::last_write_time(sp,ec); if(!ec){ auto age=fs::file_time_type::clock::now()-lw; fresh=age<std::chrono::seconds(12); g_trAgeMs=(long long)std::chrono::duration_cast<std::chrono::milliseconds>(age).count(); } }
     g_trConn=false; if(fresh){ TrState s=TrParse(TrReadAll(sp)); if(s.ok){ g_ts=s; g_trConn=true; TrLiveApply(); TrHtfRead(dir); } }
     if(!g_trConn){ if(g_tc.mode==1) g_trWhy="MetaTrader 5 is not answering (the bridge is not running)"; TrFixPoll(); TrFixTick(false); TrRefresh(); return; }
-    TrGuardTick(); TrSetupPoll(); TrFixPoll(); TrFixTick(true); TrSyncCfg(); TrSyncWl(); TrTrainTick(); TrBridgeUpdateTick(); TrWatchdog(); TrAudit(); TrCalibTick(); TrIdleTick(); if(g_trLastSym!=g_ts.symbol){ g_trLastSym=g_ts.symbol; TrSave(); }
+    TrGuardTick(); TrSetupPoll(); TrFixPoll(); TrFixTick(true); TrSyncCfg(); TrSyncWl(); TrTrainTick(); TrBridgeUpdateTick(); TrWatchdog(); TrAudit(); TrAutoBrain(); TrCalibTick(); TrIdleTick(); if(g_trLastSym!=g_ts.symbol){ g_trLastSym=g_ts.symbol; TrSave(); }
     TrNewsKick(false); TrAiMaybeAsk(); for(auto& nsym:TrTargets()) TrWithSym(nsym,[&]{ TrNewsWatch(); });
     if(g_trRemember&&g_ts.login>0){ std::string a=std::to_string(g_ts.login)+(g_ts.server.empty()?std::string():"@"+g_ts.server)+" ("+g_ts.mode+")"; if(std::find(g_trAccts.begin(),g_trAccts.end(),a)==g_trAccts.end()){ g_trAccts.push_back(a); if(g_trAccts.size()>30) g_trAccts.erase(g_trAccts.begin()); TrSave(); } }
     if(g_trPending.dir!=0&&GetTickCount64()-g_trPending.at>180000ull){ g_trPending.dir=0; TrLog("The waiting setup was too old and was dropped."); }
@@ -6755,10 +6755,22 @@ static void TrBoardFill(){ if(!g_trBoard) return; auto v=TrBoard(); std::string 
     for(auto& r:v){ std::wstring c[4]={W("#"+std::to_string(row+1)),W(kTrInd[r.j].name),r.n>0?W(std::to_string((int)(100.0*r.w/r.n+0.5))+"%   ("+std::to_string((int)(r.n+0.5))+")"):std::wstring(L"-"),W(r.eff)}; LVITEMW it{}; it.mask=LVIF_TEXT; it.iItem=row; it.pszText=(LPWSTR)c[0].c_str(); int ix=ListView_InsertItem(g_trBoard,&it); for(int k=1;k<4;k++) ListView_SetItemText(g_trBoard,ix,k,(LPWSTR)c[k].c_str()); row++; } TrListKeepTop(g_trBoard,top); SendMessageW(g_trBoard,WM_SETREDRAW,TRUE,0); InvalidateRect(g_trBoard,nullptr,FALSE); }
 static std::string TrBoardText(){ auto v=TrBoard(); std::string t; int i=0; for(auto& r:v){ i++; t+="#"+std::to_string(i)+" "+kTrInd[r.j].name+": "+(r.n>0?std::to_string((int)(100.0*r.w/r.n+0.5))+"% of "+std::to_string((int)(r.n+0.5)):std::string("no data"))+", best on "+r.eff+". "; } return t; }
 static std::string TrPrimText(){ std::string t; for(auto& kv:g_trPrimMask){ if(kv.second.none()) continue; std::string n; for(int j=0;j<kTrIndN;j++) if(kv.second[j]) n+=(n.empty()?"":", ")+std::string(kTrInd[j].name); t+="  "+kv.first+": "+n+"\n"; } return t; }
-static void TrSendBrain(){
+static void TrBrainLesson(){
     std::map<char,TrStat> by; TrStat all; std::vector<std::string> last; TrStats(by,all,last); std::string pr=TrPrimText(); for(char& ch:pr) if(ch=='\n') ch=';';
     std::string sum="Trading bot indicator ranking (win rate and where each works best). "+TrBoardText()+" Priority indicators per symbol: "+(pr.empty()?std::string("not decided yet."):pr)+(g_trStudyAi.empty()?std::string():" Local AI note: "+g_trStudyAi)+" Advice only: the bot never starts a trade from this, it only weights indicators.";
     BrainLearn("Which indicators rank best for the trading bot?",sum); { std::error_code ec; fs::path bd=appDataDir()/"Brain"; fs::create_directories(bd,ec); std::ofstream o(bd/"trading_lessons.tsv",std::ios::app); if(o){ std::string one=sum; for(char& ch:one) if(ch=='\t'||ch=='\n'||ch=='\r') ch=' '; o<<ProjDate((long long)time(nullptr))<<"\ttrading\t"<<one<<"\n"; } }
+}
+// Same upload as the button, without pressing it: after new closed bot trades, at most every 30 minutes, only while automatic GitHub sync is on.
+static void TrAutoBrain(){
+    static ULONGLONG look=0,last=0; const ULONGLONG now=GetTickCount64(); if(look&&now-look<60000ull) return; look=now;
+    if(g_autoSync<1||g_recOff||g_memBusy||g_memPend||(last&&now-last<30ull*60ull*1000ull)) return;
+    std::map<char,TrStat> by; TrStat all; std::vector<std::string> rows; TrStats(by,all,rows); if(!all.n) return;
+    std::error_code ec; const fs::path mark=appDataDir()/"Brain"/"brain_auto.txt"; int sent=0; { std::ifstream f(mark); f>>sent; } if(all.n==sent) return;
+    std::string tok; if(!GhTokenLoad(tok)) return; last=now;
+    TrBrainLesson(); { std::ofstream o(mark,std::ios::trunc); o<<all.n; }
+    MemPlanSync(true,false,true); TrLog("Trading Brain: new results saved and a GitHub upload started by itself. Trading lessons go only to a private repository."); }
+static void TrSendBrain(){
+    TrBrainLesson(); std::map<char,TrStat> by; TrStat all; std::vector<std::string> last; TrStats(by,all,last); std::string pr=TrPrimText(); for(char& ch:pr) if(ch=='\n') ch=';';
     std::string tok; bool up=(g_autoSync>=1&&!g_memBusy&&!g_memPend&&!g_recOff&&GhTokenLoad(tok)); if(up) MemPlanSync(true,false,true);
     TrBrainStage(up?"ranking saved in the Brain, GitHub upload started (no account numbers, no logins)":"ranking saved in the Brain on this PC (GitHub sync is off)");
     // hot reload: the live bot takes the new ranking at once. Open trades, tick monitoring and trailing keep running; nothing restarts.
@@ -6812,7 +6824,7 @@ static std::string TrJournalText(){
     t+=std::string("\nBEST INDICATORS PER SYMBOL (your real trades)\n"); { bool anyS=false; for(auto& sy:g_trBySym){ std::map<char,TrRep> m; for(auto& q:sy.second){ TrRep r; r.n=q.second.n; r.w=q.second.w; m[q.first]=r; } const TrStat& sa=g_trSymAll[sy.first]; anyS=true; t+="  "+sy.first+": "+std::to_string(sa.n)+" trades, "+std::to_string(sa.w)+" won ("+TrPct(sa.w,sa.n)+"), net "+TrFmt(sa.pnl,2)+"\n      best: "+TrRanked(m,3,true)+"\n      weakest: "+TrRanked(m,2,false)+"\n"; } if(!anyS) t+="  (none yet. New trades are saved with their symbol, indicators and timeframe, so this fills itself.)\n"; }
     t+=std::string("\nTRAINING  (Auto-training: ")+(g_trAutoTrain?"ON":"OFF")+")\nThe bot compares every indicator with what the price really did afterwards, on recent candles and on your real trades, and rests weak indicators for that symbol only (Poneglyph Edge). It runs by itself every 10 minutes while connected, on demo and real accounts alike.\n"+(g_trTrainTxt.empty()?std::string("  Not trained yet.\n"):g_trTrainTxt);
     t+="\nADVICE (nothing is changed by itself)\n"+TrAdvice(by,all)+"\nLAST TRADES (time, why it closed, profit, setup)\n"; for(size_t i=last.size();i-->0;) t+="  "+last[i]+"\n"; if(last.empty()) t+="  (none)\n";
-    t+="\nThe journal file is in your Poneglyph Brain folder (trading_journal.tsv). It is never uploaded."; t+=TrStrategyText(by); t+=TrLossReviewText(); t+=ShReport(); return t; }
+    t+="\nThe journal file is in your Poneglyph Brain folder (trading_journal.tsv). It is never uploaded."; t+=TrStrategyText(by); t+=ShReport(); return TrLossReviewText().substr(2)+"\n"+t; }      // loss review first: long screens cut off the end
 // Journal "Brainstorming": the four voices side by side. Text only: nothing here opens, closes or changes a trade.
 static std::string TrBrainstormText(){
     std::map<char,TrStat> by; TrStat all; std::vector<std::string> last; TrStats(by,all,last); const int rate=all.n?(int)(100.0*all.w/all.n+0.5):0;

@@ -6365,7 +6365,7 @@ static std::vector<ShTrade> ShReadJournal(){
 // Loss review of the journal: where the losing trades come from. Text only; nothing here changes trading.
 static std::string TrLossReview(std::istream& f,long long offset){
     struct G{ int n=0,l=0; double pnl=0; }; std::map<std::string,G> ses,tfs,syms,ways,entries; std::vector<std::pair<double,std::string>> worst;
-    int n=0,w=0,l=0; double sw=0,sl=0; std::string ln;
+    int n=0,w=0,l=0; double sw=0,sl=0; std::string ln; std::map<long long,std::map<int,G>> days; std::map<long long,std::map<int,int>> wins;
     auto add=[](std::map<std::string,G>& m,const std::string& k,double p){ G& g=m[k]; g.n++; if(p<0) g.l++; g.pnl+=p; };
     while(std::getline(f,ln)){ auto v=TrSplit(ln,'\t'); if(v.size()<5) continue;
         const long long t=std::strtoll(v[0].c_str(),nullptr,10); const double p=std::strtod(v[3].c_str(),nullptr); auto cp=TrSplit(v[4],'-');
@@ -6373,6 +6373,7 @@ static std::string TrLossReview(std::istream& f,long long offset){
         const char* tfn=cp.size()>=4?TrTfNameOf(std::atoi(cp.back().c_str())):""; const std::string tf=tfn&&*tfn?tfn:"unknown";
         const std::string entry=cp.size()>=2&&cp[1].size()==2&&cp[1][1]=='O'?"consensus override (Bias / S&R outvoted)":cp.size()>=3&&cp[2]=="M"?"majority rule":cp.size()>=3?"indicator setup":"unknown";
         n++; if(p>0){ w++; sw+=p; } else if(p<0){ l++; sl-=p; }
+        { const long long day=(t-offset)/86400; const int k=ShSessionOf(t-offset); G& g=days[day][k]; g.n++; g.pnl+=p; if(p>0) wins[day][k]++; }
         add(ses,ses0,p); add(tfs,tf,p); add(syms,sym,p); add(ways,v[2],p); add(entries,entry,p);
         if(p<0) worst.push_back({p,sym+" "+tf+", "+ses0+", closed by "+v[2]+", "+entry}); }
     std::string o="\n\nLOSS REVIEW\n"; if(!n) return o+"  no closed bot trades yet\n";
@@ -6382,6 +6383,13 @@ static std::string TrLossReview(std::istream& f,long long offset){
         o+=std::string("  ")+title+" (worst first)\n"; for(auto& q:r) o+="    "+q.first+": "+std::to_string(q.second.l)+" lost of "+std::to_string(q.second.n)+", net "+TrFmt(q.second.pnl,2)+(q.second.n<20?"  (too few to judge)":"")+"\n"; };
     show("By session",ses); show("By timeframe",tfs); show("By symbol",syms); show("By how it closed",ways); show("By how it was entered",entries);
     if(!worst.empty()){ std::sort(worst.begin(),worst.end()); o+="  Largest losses\n"; for(size_t i=0;i<worst.size()&&i<5;i++) o+="    "+TrFmt(worst[i].first,2)+"  "+worst[i].second+"\n"; }
+    o+="\nSESSION HISTORY (UTC days, newest first)\n"; int shown=0;
+    for(auto it=days.rbegin();it!=days.rend()&&shown<14;++it,++shown){
+        long long z=it->first+719468; const long long era=(z>=0?z:z-146096)/146097, doe=z-era*146097, yoe=(doe-doe/1460+doe/36524-doe/146096)/365, doy=doe-(365*yoe+yoe/4-yoe/100), mp=(5*doy+2)/153;
+        const int d=(int)(doy-(153*mp+2)/5+1), m=(int)(mp<10?mp+3:mp-9), yr=(int)(yoe+era*400+(m<=2?1:0));
+        double total=0; for(auto& q:it->second) total+=q.second.pnl;
+        o+="  "+std::to_string(yr)+"-"+(m<10?"0":"")+std::to_string(m)+"-"+(d<10?"0":"")+std::to_string(d)+"  net "+TrFmt(total,2)+"\n";
+        for(auto& q:it->second) o+="    "+std::string(ShSessionName(q.first))+": "+std::to_string(wins[it->first][q.first])+" won of "+std::to_string(q.second.n)+", net "+TrFmt(q.second.pnl,2)+"\n"; }
     return o; }
 static std::string TrLossReviewText(){ std::ifstream f(TrJournal()); return TrLossReview(f,ShBrokerOffset()); }
 struct ShFormula{ const char* id; const char* what; bool built; };

@@ -4,7 +4,7 @@
 //| It enforces its own hard limits, even if Poneglyph stops.         |
 //+------------------------------------------------------------------+
 #property copyright "Poneglyph"
-#property version   "2.01"
+#property version   "2.02"
 #include <Trade\Trade.mqh>
 
 input long   InpMagic           = 20261225;   // trades of this bot carry this number
@@ -23,6 +23,7 @@ long     g_lastCmd   = 0;
 double   g_dayStart  = 0.0;
 long     g_dayKey    = -1;
 bool     g_dayHalt   = false;
+int g_slowMs = 0;                  // milliseconds the last heavy cycle took
 string   g_closed[];                // newest last: "CLS|ticket|reason|profit|time|magic|comment"
 string   g_newsCache = "";          // "NEWS|utc|currency|importance|name|forecast|previous|actual" lines, refreshed once a minute
 datetime g_newsAt    = 0;
@@ -128,6 +129,33 @@ void BackfillExt(CExt *e)
       AddPriceX(e, (long)(t[i].time_msc / 1000), t[i].bid > 0.0 ? t[i].bid : t[i].last);
 }
 
+// Text of closed candles, kept until a new candle appears. Building it again every second made the timer late.
+string g_cId[], g_cStamp[], g_cText[];
+int CacheSlot(const string id)
+{
+   int n = ArraySize(g_cId);
+   for(int i = 0; i < n; i++) if(g_cId[i] == id) return i;
+   ArrayResize(g_cId, n + 1); ArrayResize(g_cStamp, n + 1); ArrayResize(g_cText, n + 1);
+   g_cId[n] = id; g_cStamp[n] = ""; g_cText[n] = "";
+   return n;
+}
+
+string RateLines(const string head, const string sym, const ENUM_TIMEFRAMES tf, const int count, const int dg)
+{
+   int c = CacheSlot(head + sym);
+   string stamp = (string)(long)iTime(sym, tf, 1) + "," + (string)Bars(sym, tf);
+   if(g_cStamp[c] == stamp) return g_cText[c];
+   MqlRates r[];
+   ArraySetAsSeries(r, false);
+   int got = CopyRates(sym, tf, 1, count, r);      // closed candles only, oldest first
+   string s = "";
+   for(int i = 0; i < got; i++)
+      s += head + (string)(long)r[i].time + "|" + DoubleToString(r[i].open, dg) + "|" + DoubleToString(r[i].high, dg) + "|" + DoubleToString(r[i].low, dg) + "|" + DoubleToString(r[i].close, dg) + "|" + (string)r[i].tick_volume + "\n";
+   g_cText[c] = s;
+   g_cStamp[c] = (got > 0) ? stamp : "";
+   return s;
+}
+
 string SecLinesX(SecBar &arr[], const string nm, const int key, const int sec, const int dg)
 {
    string s = "";
@@ -222,11 +250,7 @@ string ExtLines()
          if(key == 10005) { s += SecLinesX(e.s5, n, key, 5, dg); continue; }
          ENUM_TIMEFRAMES tf = KeyToTf(key);
          if(tf == PERIOD_CURRENT) continue;
-         MqlRates r[];
-         ArraySetAsSeries(r, false);
-         int got = CopyRates(n, tf, 1, InpBars, r);
-         for(int i = 0; i < got; i++)
-            s += "XBARS|" + n + "|" + (string)key + "|" + (string)(long)r[i].time + "|" + DoubleToString(r[i].open, dg) + "|" + DoubleToString(r[i].high, dg) + "|" + DoubleToString(r[i].low, dg) + "|" + DoubleToString(r[i].close, dg) + "|" + (string)r[i].tick_volume + "\n";
+         s += RateLines("XBARS|" + n + "|" + (string)key + "|", n, tf, InpBars, dg);
       }
    }
    return s;
@@ -389,7 +413,8 @@ void WriteState()
    s += "MARGINLEVEL=" + D(AccountInfoDouble(ACCOUNT_MARGIN_LEVEL), 2) + "\n";
    s += "LOGIN=" + (string)AccountInfoInteger(ACCOUNT_LOGIN) + "\n";
    s += "SERVER=" + AccountInfoString(ACCOUNT_SERVER) + "\n";
-   s += "EAVER=2.01\n";
+   s += "EAVER=2.02\n";
+   s += "SLOWMS=" + (string)g_slowMs + "\n";
    string syms = "";
    int ns = SymbolsTotal(true);
    for(int q = 0; q < ns && q < 150; q++) syms += (q > 0 ? "," : "") + SymbolName(q, true);
@@ -415,14 +440,7 @@ void WriteState()
    for(int i = 0; i < ArraySize(g_closed); i++) s += g_closed[i] + "\n";
    ENUM_TIMEFRAMES tfs[7] = { PERIOD_M1, PERIOD_M3, PERIOD_M5, PERIOD_M15, PERIOD_H1, PERIOD_H4, PERIOD_D1 };
    int tfMin[7] = { 1, 3, 5, 15, 60, 240, 1440 };
-   for(int k = 0; k < 7; k++)
-   {
-      MqlRates r[];
-      ArraySetAsSeries(r, false);
-      int got = CopyRates(_Symbol, tfs[k], 1, InpBars, r);      // closed candles only, oldest first
-      for(int i = 0; i < got; i++)
-         s += "BARS|" + (string)tfMin[k] + "|" + (string)(long)r[i].time + "|" + D(r[i].open, _Digits) + "|" + D(r[i].high, _Digits) + "|" + D(r[i].low, _Digits) + "|" + D(r[i].close, _Digits) + "|" + (string)r[i].tick_volume + "\n";
-   }
+   for(int k = 0; k < 7; k++) s += RateLines("BARS|" + (string)tfMin[k] + "|", _Symbol, tfs[k], InpBars, _Digits);
    s += SecLines(g_sec0, 10010, g_secTf[0]);
    s += SecLines(g_sec1, 10015, g_secTf[1]);
    s += SecLines(g_sec2, 10030, g_secTf[2]);
@@ -908,7 +926,7 @@ int OnInit()
    g_token = (double)MathRand() * 32768.0 + (double)MathRand() + 1.0;
    GlobalVariableSet("PGB_OWNER", g_token);
    EventSetMillisecondTimer(200);
-   Print("PoneglyphBridge 2.01 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
+   Print("PoneglyphBridge 2.02 started. Mode ", ModeName(), ", max lot ", g_maxLot, ", max open ", g_maxOpen, ", daily loss limit ", g_dayLoss, " % (0 = no limit)");
    return INIT_SUCCEEDED;
 }
 
@@ -993,11 +1011,7 @@ string HtfLines(const string sym)
    string s = "";
    for(int k = 0; k < 8; k++)
    {
-      MqlRates r[];
-      ArraySetAsSeries(r, false);
-      int got = CopyRates(sym, tfs[k], 1, 160, r);
-      for(int i = 0; i < got; i++)
-         s += "HTF|" + sym + "|" + (string)keys[k] + "|" + (string)(long)r[i].time + "|" + DoubleToString(r[i].open, dg) + "|" + DoubleToString(r[i].high, dg) + "|" + DoubleToString(r[i].low, dg) + "|" + DoubleToString(r[i].close, dg) + "|" + (string)r[i].tick_volume + "\n";
+      s += RateLines("HTF|" + sym + "|" + (string)keys[k] + "|", sym, tfs[k], 160, dg);
    }
    return s;
 }
@@ -1073,11 +1087,14 @@ void OnTimer()
    if(GetTickCount() - lastSlow < 950) return;
    if(g_histDirty || GetTickCount() - g_histAt > 600000){ g_histDirty = false; g_histAt = GetTickCount(); WriteHistory(); }
    lastSlow = GetTickCount();
+   uint t0 = GetTickCount();
    AddPrice((long)TimeCurrent(), SymbolInfoDouble(_Symbol, SYMBOL_BID));
    for(int q = 0; q < ArraySize(g_ext); q++) if(g_ext[q] != NULL) AddPriceX(g_ext[q], (long)TimeCurrent(), SymbolInfoDouble(g_ext[q].name, SYMBOL_BID));
    StyleCharts();
    WriteHtf();
    WriteState();
+   g_slowMs = (int)(GetTickCount() - t0);
+   WriteLive();   // the heavy work takes a while, so the fast file is refreshed right after it
 }
 
 void OnTick()

@@ -133,7 +133,7 @@ private:
         if(logSize>60000) f.seek(logSize-60000);
         const QStringList all=QString::fromUtf8(f.readAll()).split('\n',Qt::SkipEmptyParts); QStringList out;
         static const char* keys[]={"bias","s&r","support","resistance","override","consensus","skip","refus","block"};
-        for(int i=all.size()-1;i>=0&&out.size()<150;i--) for(const char* k:keys) if(all[i].contains(k,Qt::CaseInsensitive)){ out<<all[i].trimmed(); break; }
+        for(int i=all.size()-1;i>=0&&out.size()<150;i--) if(!all[i].contains("Chart bias")) for(const char* k:keys) if(all[i].contains(k,Qt::CaseInsensitive)){ out<<all[i].trimmed(); break; }
         eventLog=out.join("\n"); }
     // Figures straight from the MT5 bridge file, so they stay current even when Poneglyph is busy.
     struct Pos{ QString symbol,side; double lots,profit; QString entry,stop; bool bot; };

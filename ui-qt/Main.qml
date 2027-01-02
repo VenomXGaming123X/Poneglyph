@@ -33,7 +33,7 @@ Window {
     function setting(key) { return bridge.setup.find(s => s.indexOf(key) === 0) ?? "" }
     function tips() {
         const out = [], sl = parseFloat(setting("Stop loss").split(":")[1]), tp = parseFloat(setting("Take profit").split(":")[1])
-        for (const k of ["Bias condition", "S&R gatekeeper", "Consensus override"]) if (/:\s*Off/.test(setting(k))) out.push(k + " is off. Turning it on filters more entries.")
+        for (const k of ["Bias condition", "S&R gatekeeper"]) if (/:\s*Off/.test(setting(k))) out.push(k + " is off. Turning it on filters more entries.")
         if (/No limit/.test(setting("Stop loss"))) out.push("No stop loss: one trade can lose without limit. Set one.")
         if (/No limit/.test(setting("Daily loss"))) out.push("No daily loss limit: consider setting one.")
         if (Math.abs(sl) > 0 && Math.abs(tp) > 0 && Math.abs(tp) < Math.abs(sl)) out.push("Take profit is smaller than stop loss: you need over " + Math.round(100 * Math.abs(sl) / (Math.abs(sl) + Math.abs(tp))) + "% winners just to break even, before spread.")

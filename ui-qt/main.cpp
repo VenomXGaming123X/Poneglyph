@@ -175,7 +175,7 @@ private:
             const QString t=text(it.second).trimmed(); if(g_slow) return;   // busy: keep what is on screen
             QString shown=t; const int id=it.first; const QString before=lastText.value(id);
             if(k!="BUTTON"&&!before.isEmpty()&&shown.size()<before.size()/3&&++shortSeen[id]<4) shown=before; else shortSeen[id]=0;
-            if(shown.isEmpty()) continue; lastText[id]=shown; m["text"]=shown;
+            if(shown.isEmpty()) continue; lastText[id]=shown; if(shown.startsWith("Bias condition")) shown.replace(" of 8 agree","/8 of votes cast"); m["text"]=shown;
             if(k=="BUTTON"){ m["kind"]=shown.contains(": ")?"drop":"button"; buttons<<m; } else infos<<m; }
         if(buttons.isEmpty()&&infos.isEmpty()&&tables.isEmpty()) return;
         panelButtons=buttons; panelInfos=infos; panelTables=tables;
